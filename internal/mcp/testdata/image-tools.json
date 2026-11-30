@@ -1,0 +1,691 @@
+{
+  "source": "verdantflare-app-image/services/image-mcp-server/src/server.py",
+  "source_sha256": "455307c235b39856e2c0a63cb8c725c52109cdbbfc069434424c88931a2f4f2d",
+  "tools": [
+    {
+      "name": "image.create",
+      "description": "Create an asynchronous image generation task using Codex (GPT Image 2.6), Gemini, Grok, MOSS-Image, or published ComfyUI local workflow APIs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "Target scene, materials, focal detail and constraints. For natural photographic rendering, describe detail at the intended scale; preserve required texture and style. Avoid unrelated grain, repeated microtexture or sharpening halos only where unwanted. No automatic quality suffix is added."
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "codex",
+              "gemini",
+              "google-flow",
+              "grok",
+              "moss-image",
+              "comfyui"
+            ],
+            "default": "codex"
+          },
+          "model": {
+            "type": "string",
+            "description": "Model identifier, e.g. gpt-image-2.6-sunburst, gpt-image-2.6-flare, gemini-nano-banana-2.1, gemini-3-pro-image, gemini-3.1-flash-image, gemini-3.1-flash-lite-image"
+          },
+          "aspect_ratio": {
+            "type": "string",
+            "enum": [
+              "16:9",
+              "9:16",
+              "1:1",
+              "4:3",
+              "3:4",
+              "2:3",
+              "3:2"
+            ],
+            "default": "16:9"
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "1k",
+              "2k",
+              "4k"
+            ],
+            "description": "Omit for Google Flow"
+          },
+          "quality": {
+            "type": "string",
+            "description": "Engine-specific; omit for Grok"
+          },
+          "background": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "transparent",
+              "opaque"
+            ],
+            "default": "auto"
+          },
+          "instructions": {
+            "type": "string",
+            "description": "Optional instructions for prompt interpreter; not a visual quality or negative-prompt control. Put visual targets and preservation constraints in prompt."
+          },
+          "source_artifact_id": {
+            "type": "string",
+            "description": "Optional primary reference image artifact ID"
+          },
+          "reference_artifact_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional reference image artifact IDs (up to 6 for Gemini multimodal reference, 1 for MOSS-Image Qwen3.5-9B vision reference)"
+          },
+          "face_reference_artifact_id": {
+            "type": "string",
+            "description": "Optional identity/visual reference artifact ID for MOSS-Image Qwen3.5-9B vision conditioning"
+          },
+          "source_identity_artifact_id": {
+            "type": "string",
+            "description": "Alias for face_reference_artifact_id"
+          },
+          "identity_strength": {
+            "type": "number",
+            "default": 0.95,
+            "description": "Face identity fusion strength [0.5, 1.0] (moss-image)"
+          },
+          "restore_face": {
+            "type": "boolean",
+            "default": true,
+            "description": "Preserve face restoration metadata flag (moss-image)"
+          },
+          "restoration_fidelity": {
+            "type": "number",
+            "default": 0.85,
+            "description": "Face restoration fidelity [0.0, 1.0] (moss-image)"
+          },
+          "target_face_index": {
+            "type": "integer",
+            "default": 0,
+            "description": "Target face index sorted by largest area (moss-image)"
+          },
+          "negative_prompt": {
+            "type": "string",
+            "description": "Optional negative prompt for moss-image only; not a shared channel control. Preserve intentional material texture, grain and wear."
+          },
+          "width": {
+            "type": "integer",
+            "description": "Pixel width, multiple of 16 (moss-image)"
+          },
+          "height": {
+            "type": "integer",
+            "description": "Pixel height, multiple of 16 (moss-image)"
+          },
+          "steps": {
+            "type": "integer",
+            "description": "Sampling steps (default 50 for moss-image)"
+          },
+          "cfg_scale": {
+            "type": "number",
+            "description": "Guidance scale (default 3.0 for moss-image)"
+          },
+          "sampler": {
+            "type": "string",
+            "description": "Sampler name (default euler for moss-image)"
+          },
+          "scheduler": {
+            "type": "string",
+            "description": "Scheduler name (default simple for moss-image)"
+          },
+          "shift": {
+            "type": "number",
+            "description": "ModelSamplingFlux/AuraFlow shift (default 5.0 for moss-image)"
+          },
+          "skip_single_layers": {
+            "type": "string",
+            "description": "SkipLayerGuidanceDiTSimple single_layers (default '22' for moss-image)"
+          },
+          "seed": {
+            "type": "integer",
+            "description": "Random seed (moss-image / comfyui)"
+          },
+          "denoise": {
+            "type": "number",
+            "description": "Denoise strength (comfyui)"
+          },
+          "workflow_params": {
+            "type": "object",
+            "description": "Optional exposed_inputs parameter map for published ComfyUI workflow APIs"
+          },
+          "layout": {
+            "type": "object",
+            "description": "Experimental JSON layout (abs_centralized yxyx, <=32 items, moss-image)"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Unique idempotency key"
+          },
+          "channel_account_id": {
+            "type": "string",
+            "description": "Channel account for the selected engine; omitted uses explicit default"
+          },
+          "budget_limit": {
+            "type": "string",
+            "description": "Google Flow integer credit ceiling. Other hosted channels use USD."
+          }
+        },
+        "required": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "name": "image.edit",
+      "description": "Edit an existing reference image with multimodal prompt directives.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "moss_mode": {
+            "type": "string",
+            "enum": [
+              "semantic",
+              "edit"
+            ],
+            "description": "MOSS only: explicit latent scene edit; absent keeps legacy behavior"
+          },
+          "source_artifact_id": {
+            "type": "string",
+            "description": "Base image artifact ID"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Editing target, affected region and preservation constraints. For texture cleanup, retain identity, real material detail, scene state, lighting and intentional grain. Ordinary image editing does not guarantee unchanged pixels outside the target."
+          },
+          "reference_artifact_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mask_artifact_id": {
+            "type": "string"
+          },
+          "aspect_ratio": {
+            "type": "string",
+            "enum": [
+              "16:9",
+              "9:16",
+              "1:1",
+              "4:3",
+              "3:4",
+              "2:3",
+              "3:2"
+            ]
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "1k",
+              "2k",
+              "4k"
+            ],
+            "description": "Target resolution (1k/2k for Grok and MOSS-Image; 2k/4k for Codex)"
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "codex",
+              "gemini",
+              "google-flow",
+              "grok",
+              "moss-image",
+              "comfyui"
+            ],
+            "default": "codex"
+          },
+          "model": {
+            "type": "string"
+          },
+          "denoise": {
+            "type": "number"
+          },
+          "workflow_params": {
+            "type": "object"
+          },
+          "quality": {
+            "type": "string",
+            "description": "Engine-specific; omit for Grok"
+          },
+          "background": {
+            "type": "string",
+            "default": "auto"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "idempotency_key": {
+            "type": "string"
+          },
+          "channel_account_id": {
+            "type": "string",
+            "description": "Channel account for the selected engine; omitted uses explicit default"
+          },
+          "budget_limit": {
+            "type": "string",
+            "description": "Google Flow integer credit ceiling. Other hosted channels use USD."
+          }
+        },
+        "required": [
+          "source_artifact_id",
+          "prompt"
+        ]
+      }
+    },
+    {
+      "name": "image.inpaint",
+      "description": "Inpaint a specified area using a mask artifact.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_artifact_id": {
+            "type": "string",
+            "description": "Base image artifact ID"
+          },
+          "mask_artifact_id": {
+            "type": "string",
+            "description": "Mask image artifact ID"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Describe the masked change and material scale; preserve required texture, lighting and scene state. Inspect mask boundaries and surrounding detail after generation."
+          },
+          "reference_artifact_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "codex",
+              "gemini",
+              "grok",
+              "comfyui"
+            ],
+            "default": "codex"
+          },
+          "model": {
+            "type": "string"
+          },
+          "denoise": {
+            "type": "number"
+          },
+          "workflow_params": {
+            "type": "object"
+          },
+          "background": {
+            "type": "string",
+            "default": "auto"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "idempotency_key": {
+            "type": "string"
+          },
+          "channel_account_id": {
+            "type": "string",
+            "description": "Channel account for the selected engine; omitted uses explicit default"
+          },
+          "budget_limit": {
+            "type": "string",
+            "description": "Google Flow integer credit ceiling. Other hosted channels use USD."
+          }
+        },
+        "required": [
+          "source_artifact_id",
+          "mask_artifact_id",
+          "prompt"
+        ]
+      }
+    },
+    {
+      "name": "image.faceswap",
+      "description": "Swap face identity onto a target image with optional enhancement.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_artifact_id": {
+            "type": "string",
+            "description": "Target image artifact ID"
+          },
+          "source_identity_artifact_id": {
+            "type": "string",
+            "description": "Source identity artifact ID"
+          },
+          "identity_strength": {
+            "type": "number",
+            "default": 0.95
+          },
+          "restore_face": {
+            "type": "boolean",
+            "default": true
+          },
+          "restoration_fidelity": {
+            "type": "number",
+            "default": 0.85
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "target_face_index": {
+            "type": "integer",
+            "default": 0
+          }
+        },
+        "required": [
+          "target_artifact_id",
+          "source_identity_artifact_id"
+        ]
+      }
+    },
+    {
+      "name": "image.status",
+      "description": "Query status and metadata of an image generation task.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task ID"
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      }
+    },
+    {
+      "name": "image.result",
+      "description": "Retrieve final generated image artifact and download path for a completed task.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task ID"
+          },
+          "execution_proof_only": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      }
+    },
+    {
+      "name": "image.rate_content",
+      "description": "Record content rating (general or nsfw) for an image artifact or task version. Add-only; cannot clear an existing nsfw rating.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "description": "Target artifact_id or task_id"
+          },
+          "rating": {
+            "type": "string",
+            "enum": [
+              "general",
+              "nsfw"
+            ],
+            "description": "Content rating"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Reason for rating"
+          },
+          "rubric_version": {
+            "type": "string",
+            "default": "v1.0",
+            "description": "Rubric version"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Optional project_id for cross-project isolation check"
+          }
+        },
+        "required": [
+          "version_id",
+          "rating",
+          "reason"
+        ]
+      }
+    },
+    {
+      "name": "image.capabilities",
+      "description": "Read image engines and configured adapter limits without generating media.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "image.cancel",
+      "description": "Cancel a queued or running image generation task.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task ID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Optional Project ID"
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      }
+    },
+    {
+      "name": "image.import",
+      "description": "Import one PNG/JPEG/WebP of up to 3 MiB as a native project image artifact; never fetches URLs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "expected_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          },
+          "content_base64": {
+            "type": "string",
+            "maxLength": 4194304
+          }
+        },
+        "required": [
+          "project_id",
+          "filename",
+          "expected_sha256",
+          "content_base64"
+        ]
+      }
+    },
+    {
+      "name": "image.import_prepare",
+      "description": "Prepare a resumable image import of up to 20 MiB. A claimed ContentRef is provenance only and grants no central read permission.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "idempotency_key": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "source_content_ref": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "project_id",
+          "idempotency_key",
+          "filename",
+          "size",
+          "sha256",
+          "purpose"
+        ]
+      }
+    },
+    {
+      "name": "image.import_chunk",
+      "description": "Append up to 512 KiB at the confirmed offset; identical repeated bytes are safe.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "import_id": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "content_base64": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          }
+        },
+        "required": [
+          "project_id",
+          "import_id",
+          "offset",
+          "content_base64",
+          "sha256"
+        ]
+      }
+    },
+    {
+      "name": "image.import_status",
+      "description": "Read the durable offset and final immutable identity after an interrupted image import.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "import_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "import_id"
+        ]
+      }
+    },
+    {
+      "name": "image.import_commit",
+      "description": "Verify all bytes and fully decode the image before publishing a native project image artifact.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "import_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "import_id"
+        ]
+      }
+    },
+    {
+      "name": "image.import_delete",
+      "description": "Delete a resumable import's native bytes and previews; retain its key so it cannot be revived.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "import_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "import_id"
+        ]
+      }
+    },
+    {
+      "name": "image.list",
+      "description": "List currently visible image tasks; project authorization is applied before counting and pagination.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "engine": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 50
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0
+          }
+        }
+      }
+    }
+  ]
+}

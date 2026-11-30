@@ -15,6 +15,7 @@ RUN go mod download
 COPY cmd/web/ cmd/web/
 COPY cmd/project/ cmd/project/
 COPY cmd/workspace/ cmd/workspace/
+COPY cmd/identity-admin/ cmd/identity-admin/
 COPY internal/ internal/
 COPY migrations/ migrations/
 COPY frontend/assets.go frontend/assets.go
@@ -22,11 +23,13 @@ COPY --from=frontend /src/frontend/dist/ frontend/dist/
 RUN bash scripts/build.sh web --backend-only
 RUN bash scripts/build.sh project
 RUN bash scripts/build.sh workspace
+RUN bash scripts/build.sh identity-admin
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=backend /src/build/studio-web /studio-web
 COPY --from=backend /src/build/studio-project /studio-project
 COPY --from=backend /src/build/studio-workspace /studio-workspace
+COPY --from=backend /src/build/studio-identity-admin /identity-admin
 ENV STUDIO_LISTEN=0.0.0.0:8000
 EXPOSE 8000
 ENTRYPOINT ["/studio-web"]

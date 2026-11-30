@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { request } from '../platform/client'
 import { useHostStore } from '../platform/hostStore'
+import DesktopOAuthConsent from '../components/DesktopOAuthConsent.vue'
+import WorkBuddyConnection from '../components/WorkBuddyConnection.vue'
 import {
   NSFW_MAX_TTL_MS,
   formatClockTime,
@@ -169,6 +171,8 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
+    <WorkBuddyConnection />
+
     <section class="settings-card" aria-labelledby="settings-content-group-title">
       <header id="settings-content-group-title">内容显示</header>
 
@@ -251,6 +255,7 @@ onBeforeUnmount(() => {
         </div>
       </dialog>
     </Teleport>
+    <DesktopOAuthConsent />
   </main>
 </template>
 

@@ -82,23 +82,36 @@ func (s *Service) HTTPHandler(serviceToken, authorityToken string) (http.Handler
 			}
 			result, err = s.Create(r.Context(), p, req)
 		case "/internal/v1/project/list":
-			var req ListRequest
+			// Preserve an explicitly supplied false through the strict shape
+			// round trip. A plain omitempty bool would incorrectly reject the
+			// value admitted by the public tool schema.
+			var req struct {
+				RequireWrite *bool  `json:"require_write,omitempty"`
+				Category     string `json:"category,omitempty"`
+				Cursor       string `json:"cursor,omitempty"`
+				Limit        int    `json:"limit,omitempty"`
+			}
 			if !decode(&req) {
 				return
 			}
-			result, err = s.List(r.Context(), p, req)
+			result, err = s.List(r.Context(), p, ListRequest{RequireWrite: req.RequireWrite != nil && *req.RequireWrite, Category: req.Category, Cursor: req.Cursor, Limit: req.Limit})
 		case "/internal/v1/project/open":
-			var req OpenRequest
+			var req struct {
+				ProjectID    string `json:"project_id"`
+				RevisionID   string `json:"revision_id,omitempty"`
+				RequireWrite *bool  `json:"require_write,omitempty"`
+			}
 			if !decode(&req) {
 				return
 			}
-			if req.RequireWrite {
+			requireWrite := req.RequireWrite != nil && *req.RequireWrite
+			if requireWrite {
 				err = writable(r.Context(), s.db, p, req.ProjectID)
 			}
 			if err == nil {
 				result, err = s.Open(r.Context(), p, req.ProjectID, req.RevisionID)
 			}
-			if err == nil && req.RequireWrite {
+			if err == nil && requireWrite {
 				err = writable(r.Context(), s.db, p, req.ProjectID)
 			}
 		case "/internal/v1/project/commit":

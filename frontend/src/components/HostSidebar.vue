@@ -136,7 +136,9 @@ function themeKeys(event: KeyboardEvent) {
 }
 function resized() { measureSidebar(); positionTheme() }
 onMounted(() => {
-  void host.init()
+  // Ordinary WorkBuddy users enter business login from the settings card.
+  // Read the current route after the session request finishes, including navigation races.
+  void host.init(() => route.path !== '/settings')
   window.addEventListener('studio:logout', clearNavigation)
   window.addEventListener('resize', resized)
   window.addEventListener('scroll', positionTheme, { passive: true })

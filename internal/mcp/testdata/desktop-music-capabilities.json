@@ -1,0 +1,1123 @@
+{
+  "engine": "vf-production-1",
+  "sample_rate": 48000,
+  "schemas": {
+    "voice.tune": {
+      "$defs": {
+        "Note": {
+          "additionalProperties": false,
+          "properties": {
+            "start_seconds": {
+              "exclusiveMaximum": 300,
+              "minimum": 0,
+              "title": "Start Seconds",
+              "type": "number"
+            },
+            "duration_seconds": {
+              "exclusiveMinimum": 0,
+              "maximum": 30,
+              "title": "Duration Seconds",
+              "type": "number"
+            },
+            "midi": {
+              "maximum": 108,
+              "minimum": 24,
+              "title": "Midi",
+              "type": "integer"
+            },
+            "velocity": {
+              "default": 0.7,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Velocity",
+              "type": "number"
+            }
+          },
+          "required": [
+            "start_seconds",
+            "duration_seconds",
+            "midi"
+          ],
+          "title": "Note",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "start_seconds": {
+          "default": 0,
+          "exclusiveMaximum": 300,
+          "minimum": 0,
+          "title": "Start Seconds",
+          "type": "number"
+        },
+        "end_seconds": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 300,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Seconds"
+        },
+        "mode": {
+          "default": "scale",
+          "enum": [
+            "scale",
+            "notes"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "pitch_classes": {
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 12,
+          "minItems": 1,
+          "title": "Pitch Classes",
+          "type": "array"
+        },
+        "notes": {
+          "items": {
+            "$ref": "#/$defs/Note"
+          },
+          "maxItems": 4096,
+          "title": "Notes",
+          "type": "array"
+        },
+        "strength": {
+          "default": 0.65,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Strength",
+          "type": "number"
+        },
+        "retune_ms": {
+          "default": 45,
+          "maximum": 500,
+          "minimum": 0,
+          "title": "Retune Ms",
+          "type": "number"
+        },
+        "vibrato_preserve": {
+          "default": 0.5,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Vibrato Preserve",
+          "type": "number"
+        },
+        "formant_semitones": {
+          "default": 0,
+          "maximum": 4,
+          "minimum": -4,
+          "title": "Formant Semitones",
+          "type": "number"
+        },
+        "min_periodicity": {
+          "default": 0.65,
+          "maximum": 0.99,
+          "minimum": 0.3,
+          "title": "Min Periodicity",
+          "type": "number"
+        }
+      },
+      "title": "Tune",
+      "type": "object"
+    },
+    "voice.process": {
+      "$defs": {
+        "Delay": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "delay",
+              "default": "delay",
+              "title": "Kind",
+              "type": "string"
+            },
+            "seconds": {
+              "default": 0.12,
+              "maximum": 2,
+              "minimum": 0.001,
+              "title": "Seconds",
+              "type": "number"
+            },
+            "feedback": {
+              "default": 0.15,
+              "maximum": 0.8,
+              "minimum": 0,
+              "title": "Feedback",
+              "type": "number"
+            },
+            "mix": {
+              "default": 0.1,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Mix",
+              "type": "number"
+            }
+          },
+          "title": "Delay",
+          "type": "object"
+        },
+        "Doubler": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "doubler",
+              "default": "doubler",
+              "title": "Kind",
+              "type": "string"
+            },
+            "cents": {
+              "default": 7,
+              "maximum": 25,
+              "minimum": 0,
+              "title": "Cents",
+              "type": "number"
+            },
+            "delay_ms": {
+              "default": 14,
+              "maximum": 50,
+              "minimum": 0,
+              "title": "Delay Ms",
+              "type": "number"
+            },
+            "mix": {
+              "default": 0.15,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Mix",
+              "type": "number"
+            }
+          },
+          "title": "Doubler",
+          "type": "object"
+        },
+        "Dynamics": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "compressor",
+              "default": "compressor",
+              "title": "Kind",
+              "type": "string"
+            },
+            "threshold_db": {
+              "default": -18,
+              "maximum": 0,
+              "minimum": -60,
+              "title": "Threshold Db",
+              "type": "number"
+            },
+            "ratio": {
+              "default": 3,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Ratio",
+              "type": "number"
+            },
+            "attack_ms": {
+              "default": 10,
+              "maximum": 200,
+              "minimum": 0.1,
+              "title": "Attack Ms",
+              "type": "number"
+            },
+            "release_ms": {
+              "default": 100,
+              "maximum": 2000,
+              "minimum": 10,
+              "title": "Release Ms",
+              "type": "number"
+            }
+          },
+          "title": "Dynamics",
+          "type": "object"
+        },
+        "EQ": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "eq",
+              "default": "eq",
+              "title": "Kind",
+              "type": "string"
+            },
+            "highpass_hz": {
+              "default": 80,
+              "maximum": 1000,
+              "minimum": 20,
+              "title": "Highpass Hz",
+              "type": "number"
+            },
+            "frequency_hz": {
+              "default": 3500,
+              "maximum": 16000,
+              "minimum": 100,
+              "title": "Frequency Hz",
+              "type": "number"
+            },
+            "gain_db": {
+              "default": 2,
+              "maximum": 12,
+              "minimum": -12,
+              "title": "Gain Db",
+              "type": "number"
+            },
+            "q": {
+              "default": 0.8,
+              "maximum": 10,
+              "minimum": 0.1,
+              "title": "Q",
+              "type": "number"
+            }
+          },
+          "title": "EQ",
+          "type": "object"
+        },
+        "Formant": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "formant",
+              "default": "formant",
+              "title": "Kind",
+              "type": "string"
+            },
+            "semitones": {
+              "default": 0.5,
+              "maximum": 4,
+              "minimum": -4,
+              "title": "Semitones",
+              "type": "number"
+            },
+            "mix": {
+              "default": 0.5,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Mix",
+              "type": "number"
+            }
+          },
+          "title": "Formant",
+          "type": "object"
+        },
+        "Point": {
+          "additionalProperties": false,
+          "properties": {
+            "seconds": {
+              "maximum": 300,
+              "minimum": 0,
+              "title": "Seconds",
+              "type": "number"
+            },
+            "value": {
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Value",
+              "type": "number"
+            }
+          },
+          "required": [
+            "seconds",
+            "value"
+          ],
+          "title": "Point",
+          "type": "object"
+        },
+        "Reverb": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "reverb",
+              "default": "reverb",
+              "title": "Kind",
+              "type": "string"
+            },
+            "room_size": {
+              "default": 0.2,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Room Size",
+              "type": "number"
+            },
+            "damping": {
+              "default": 0.6,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Damping",
+              "type": "number"
+            },
+            "mix": {
+              "default": 0.08,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Mix",
+              "type": "number"
+            }
+          },
+          "title": "Reverb",
+          "type": "object"
+        },
+        "Vocoder": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "vocoder",
+              "default": "vocoder",
+              "title": "Kind",
+              "type": "string"
+            },
+            "bands": {
+              "default": 24,
+              "maximum": 48,
+              "minimum": 8,
+              "title": "Bands",
+              "type": "integer"
+            },
+            "attack_ms": {
+              "default": 5,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Attack Ms",
+              "type": "number"
+            },
+            "release_ms": {
+              "default": 60,
+              "maximum": 500,
+              "minimum": 5,
+              "title": "Release Ms",
+              "type": "number"
+            },
+            "unvoiced_mix": {
+              "default": 0.15,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Unvoiced Mix",
+              "type": "number"
+            },
+            "mix": {
+              "default": 0.25,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Mix",
+              "type": "number"
+            }
+          },
+          "title": "Vocoder",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "start_seconds": {
+          "default": 0,
+          "exclusiveMaximum": 300,
+          "minimum": 0,
+          "title": "Start Seconds",
+          "type": "number"
+        },
+        "end_seconds": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 300,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Seconds"
+        },
+        "effects": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "compressor": "#/$defs/Dynamics",
+                "delay": "#/$defs/Delay",
+                "doubler": "#/$defs/Doubler",
+                "eq": "#/$defs/EQ",
+                "formant": "#/$defs/Formant",
+                "reverb": "#/$defs/Reverb",
+                "vocoder": "#/$defs/Vocoder"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/EQ"
+              },
+              {
+                "$ref": "#/$defs/Dynamics"
+              },
+              {
+                "$ref": "#/$defs/Delay"
+              },
+              {
+                "$ref": "#/$defs/Reverb"
+              },
+              {
+                "$ref": "#/$defs/Doubler"
+              },
+              {
+                "$ref": "#/$defs/Formant"
+              },
+              {
+                "$ref": "#/$defs/Vocoder"
+              }
+            ]
+          },
+          "maxItems": 12,
+          "title": "Effects",
+          "type": "array"
+        },
+        "wet": {
+          "default": 1,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Wet",
+          "type": "number"
+        },
+        "wet_automation": {
+          "items": {
+            "$ref": "#/$defs/Point"
+          },
+          "maxItems": 512,
+          "title": "Wet Automation",
+          "type": "array"
+        },
+        "tail_seconds": {
+          "default": 1,
+          "maximum": 8,
+          "minimum": 0,
+          "title": "Tail Seconds",
+          "type": "number"
+        }
+      },
+      "title": "Process",
+      "type": "object"
+    },
+    "music.instrument_render": {
+      "$defs": {
+        "Note": {
+          "additionalProperties": false,
+          "properties": {
+            "start_seconds": {
+              "exclusiveMaximum": 300,
+              "minimum": 0,
+              "title": "Start Seconds",
+              "type": "number"
+            },
+            "duration_seconds": {
+              "exclusiveMinimum": 0,
+              "maximum": 30,
+              "title": "Duration Seconds",
+              "type": "number"
+            },
+            "midi": {
+              "maximum": 108,
+              "minimum": 24,
+              "title": "Midi",
+              "type": "integer"
+            },
+            "velocity": {
+              "default": 0.7,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Velocity",
+              "type": "number"
+            }
+          },
+          "required": [
+            "start_seconds",
+            "duration_seconds",
+            "midi"
+          ],
+          "title": "Note",
+          "type": "object"
+        },
+        "Point": {
+          "additionalProperties": false,
+          "properties": {
+            "seconds": {
+              "maximum": 300,
+              "minimum": 0,
+              "title": "Seconds",
+              "type": "number"
+            },
+            "value": {
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Value",
+              "type": "number"
+            }
+          },
+          "required": [
+            "seconds",
+            "value"
+          ],
+          "title": "Point",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "duration_seconds": {
+          "exclusiveMinimum": 0,
+          "maximum": 300,
+          "title": "Duration Seconds",
+          "type": "number"
+        },
+        "notes": {
+          "items": {
+            "$ref": "#/$defs/Note"
+          },
+          "maxItems": 4096,
+          "minItems": 1,
+          "title": "Notes",
+          "type": "array"
+        },
+        "waveform": {
+          "default": "saw",
+          "enum": [
+            "sine",
+            "triangle",
+            "saw",
+            "square"
+          ],
+          "title": "Waveform",
+          "type": "string"
+        },
+        "attack_ms": {
+          "default": 5,
+          "maximum": 5000,
+          "minimum": 1,
+          "title": "Attack Ms",
+          "type": "number"
+        },
+        "decay_ms": {
+          "default": 160,
+          "maximum": 5000,
+          "minimum": 1,
+          "title": "Decay Ms",
+          "type": "number"
+        },
+        "sustain": {
+          "default": 0.2,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Sustain",
+          "type": "number"
+        },
+        "release_ms": {
+          "default": 100,
+          "maximum": 5000,
+          "minimum": 1,
+          "title": "Release Ms",
+          "type": "number"
+        },
+        "cutoff_hz": {
+          "default": 6000,
+          "maximum": 18000,
+          "minimum": 80,
+          "title": "Cutoff Hz",
+          "type": "number"
+        },
+        "cutoff_automation": {
+          "items": {
+            "$ref": "#/$defs/Point"
+          },
+          "maxItems": 512,
+          "title": "Cutoff Automation",
+          "type": "array"
+        },
+        "detune_cents": {
+          "default": 4,
+          "maximum": 30,
+          "minimum": 0,
+          "title": "Detune Cents",
+          "type": "number"
+        },
+        "gain_db": {
+          "default": -12,
+          "maximum": 0,
+          "minimum": -60,
+          "title": "Gain Db",
+          "type": "number"
+        },
+        "pan": {
+          "default": 0,
+          "maximum": 1,
+          "minimum": -1,
+          "title": "Pan",
+          "type": "number"
+        }
+      },
+      "required": [
+        "duration_seconds",
+        "notes"
+      ],
+      "title": "Instrument",
+      "type": "object"
+    },
+    "mix.render": {
+      "$defs": {
+        "Delay": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "delay",
+              "default": "delay",
+              "title": "Kind",
+              "type": "string"
+            },
+            "seconds": {
+              "default": 0.12,
+              "maximum": 2,
+              "minimum": 0.001,
+              "title": "Seconds",
+              "type": "number"
+            },
+            "feedback": {
+              "default": 0.15,
+              "maximum": 0.8,
+              "minimum": 0,
+              "title": "Feedback",
+              "type": "number"
+            },
+            "mix": {
+              "default": 0.1,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Mix",
+              "type": "number"
+            }
+          },
+          "title": "Delay",
+          "type": "object"
+        },
+        "Doubler": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "doubler",
+              "default": "doubler",
+              "title": "Kind",
+              "type": "string"
+            },
+            "cents": {
+              "default": 7,
+              "maximum": 25,
+              "minimum": 0,
+              "title": "Cents",
+              "type": "number"
+            },
+            "delay_ms": {
+              "default": 14,
+              "maximum": 50,
+              "minimum": 0,
+              "title": "Delay Ms",
+              "type": "number"
+            },
+            "mix": {
+              "default": 0.15,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Mix",
+              "type": "number"
+            }
+          },
+          "title": "Doubler",
+          "type": "object"
+        },
+        "Dynamics": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "compressor",
+              "default": "compressor",
+              "title": "Kind",
+              "type": "string"
+            },
+            "threshold_db": {
+              "default": -18,
+              "maximum": 0,
+              "minimum": -60,
+              "title": "Threshold Db",
+              "type": "number"
+            },
+            "ratio": {
+              "default": 3,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Ratio",
+              "type": "number"
+            },
+            "attack_ms": {
+              "default": 10,
+              "maximum": 200,
+              "minimum": 0.1,
+              "title": "Attack Ms",
+              "type": "number"
+            },
+            "release_ms": {
+              "default": 100,
+              "maximum": 2000,
+              "minimum": 10,
+              "title": "Release Ms",
+              "type": "number"
+            }
+          },
+          "title": "Dynamics",
+          "type": "object"
+        },
+        "EQ": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "eq",
+              "default": "eq",
+              "title": "Kind",
+              "type": "string"
+            },
+            "highpass_hz": {
+              "default": 80,
+              "maximum": 1000,
+              "minimum": 20,
+              "title": "Highpass Hz",
+              "type": "number"
+            },
+            "frequency_hz": {
+              "default": 3500,
+              "maximum": 16000,
+              "minimum": 100,
+              "title": "Frequency Hz",
+              "type": "number"
+            },
+            "gain_db": {
+              "default": 2,
+              "maximum": 12,
+              "minimum": -12,
+              "title": "Gain Db",
+              "type": "number"
+            },
+            "q": {
+              "default": 0.8,
+              "maximum": 10,
+              "minimum": 0.1,
+              "title": "Q",
+              "type": "number"
+            }
+          },
+          "title": "EQ",
+          "type": "object"
+        },
+        "Formant": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "formant",
+              "default": "formant",
+              "title": "Kind",
+              "type": "string"
+            },
+            "semitones": {
+              "default": 0.5,
+              "maximum": 4,
+              "minimum": -4,
+              "title": "Semitones",
+              "type": "number"
+            },
+            "mix": {
+              "default": 0.5,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Mix",
+              "type": "number"
+            }
+          },
+          "title": "Formant",
+          "type": "object"
+        },
+        "Point": {
+          "additionalProperties": false,
+          "properties": {
+            "seconds": {
+              "maximum": 300,
+              "minimum": 0,
+              "title": "Seconds",
+              "type": "number"
+            },
+            "value": {
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Value",
+              "type": "number"
+            }
+          },
+          "required": [
+            "seconds",
+            "value"
+          ],
+          "title": "Point",
+          "type": "object"
+        },
+        "Reverb": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "reverb",
+              "default": "reverb",
+              "title": "Kind",
+              "type": "string"
+            },
+            "room_size": {
+              "default": 0.2,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Room Size",
+              "type": "number"
+            },
+            "damping": {
+              "default": 0.6,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Damping",
+              "type": "number"
+            },
+            "mix": {
+              "default": 0.08,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Mix",
+              "type": "number"
+            }
+          },
+          "title": "Reverb",
+          "type": "object"
+        },
+        "Track": {
+          "additionalProperties": false,
+          "properties": {
+            "gain_db": {
+              "default": 0,
+              "maximum": 12,
+              "minimum": -60,
+              "title": "Gain Db",
+              "type": "number"
+            },
+            "pan": {
+              "default": 0,
+              "maximum": 1,
+              "minimum": -1,
+              "title": "Pan",
+              "type": "number"
+            },
+            "offset_seconds": {
+              "default": 0,
+              "maximum": 300,
+              "minimum": 0,
+              "title": "Offset Seconds",
+              "type": "number"
+            },
+            "source_start_seconds": {
+              "default": 0,
+              "maximum": 300,
+              "minimum": 0,
+              "title": "Source Start Seconds",
+              "type": "number"
+            },
+            "source_end_seconds": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 300,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Source End Seconds"
+            },
+            "gain_automation": {
+              "items": {
+                "$ref": "#/$defs/Point"
+              },
+              "maxItems": 512,
+              "title": "Gain Automation",
+              "type": "array"
+            },
+            "effects": {
+              "items": {
+                "discriminator": {
+                  "mapping": {
+                    "compressor": "#/$defs/Dynamics",
+                    "delay": "#/$defs/Delay",
+                    "doubler": "#/$defs/Doubler",
+                    "eq": "#/$defs/EQ",
+                    "formant": "#/$defs/Formant",
+                    "reverb": "#/$defs/Reverb",
+                    "vocoder": "#/$defs/Vocoder"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/EQ"
+                  },
+                  {
+                    "$ref": "#/$defs/Dynamics"
+                  },
+                  {
+                    "$ref": "#/$defs/Delay"
+                  },
+                  {
+                    "$ref": "#/$defs/Reverb"
+                  },
+                  {
+                    "$ref": "#/$defs/Doubler"
+                  },
+                  {
+                    "$ref": "#/$defs/Formant"
+                  },
+                  {
+                    "$ref": "#/$defs/Vocoder"
+                  }
+                ]
+              },
+              "maxItems": 12,
+              "title": "Effects",
+              "type": "array"
+            },
+            "duck_from_track": {
+              "anyOf": [
+                {
+                  "maximum": 15,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Duck From Track"
+            },
+            "duck_db": {
+              "default": 6,
+              "maximum": 18,
+              "minimum": 0,
+              "title": "Duck Db",
+              "type": "number"
+            }
+          },
+          "title": "Track",
+          "type": "object"
+        },
+        "Vocoder": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "vocoder",
+              "default": "vocoder",
+              "title": "Kind",
+              "type": "string"
+            },
+            "bands": {
+              "default": 24,
+              "maximum": 48,
+              "minimum": 8,
+              "title": "Bands",
+              "type": "integer"
+            },
+            "attack_ms": {
+              "default": 5,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Attack Ms",
+              "type": "number"
+            },
+            "release_ms": {
+              "default": 60,
+              "maximum": 500,
+              "minimum": 5,
+              "title": "Release Ms",
+              "type": "number"
+            },
+            "unvoiced_mix": {
+              "default": 0.15,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Unvoiced Mix",
+              "type": "number"
+            },
+            "mix": {
+              "default": 0.25,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Mix",
+              "type": "number"
+            }
+          },
+          "title": "Vocoder",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "tracks": {
+          "items": {
+            "$ref": "#/$defs/Track"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "title": "Tracks",
+          "type": "array"
+        },
+        "duration_seconds": {
+          "exclusiveMinimum": 0,
+          "maximum": 300,
+          "title": "Duration Seconds",
+          "type": "number"
+        },
+        "output_gain_db": {
+          "default": -3,
+          "maximum": 12,
+          "minimum": -60,
+          "title": "Output Gain Db",
+          "type": "number"
+        }
+      },
+      "required": [
+        "tracks",
+        "duration_seconds"
+      ],
+      "title": "Mix",
+      "type": "object"
+    }
+  },
+  "limits": {
+    "max_audio_seconds": 300,
+    "max_tracks": 16,
+    "max_polyphony": 32
+  },
+  "timing": "All events use seconds; vocal note times are relative to the selected source region.",
+  "licensing": "Built-in original additive synth; WORLD MIT; scipy BSD; Pedalboard GPL-3.0.",
+  "content_rating": {
+    "supported": true,
+    "tool": "music.rate_content",
+    "rubric_version": "rubric v1.0",
+    "add_only": true
+  }
+}

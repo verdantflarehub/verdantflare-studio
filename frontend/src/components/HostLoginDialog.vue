@@ -1,16 +1,28 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useHostStore } from '../platform/hostStore'
 import { request } from '../platform/client'
+import { parseOAuthEntry } from '../platform/desktopOAuth'
 
 const hostStore = useHostStore()
 const dialog = ref<HTMLDialogElement | null>(null)
+const route = useRoute()
+const businessOAuth = computed(() => route.path === '/settings' && parseOAuthEntry(route.query).kind !== 'none')
+let suppressedCloses = 0
 const username = ref(''), password = ref(''), error = ref(''), pending = ref(false)
-watch([() => hostStore.loginOpen, dialog], ([open, element]) => {
+watch([() => hostStore.loginOpen && !businessOAuth.value, dialog], ([open, element]) => {
   if (!element) return
   if (open && !element.open) element.showModal()
-  else if (!open && element.open) element.close()
+  else if (!open && element.open) {
+    if (businessOAuth.value) suppressedCloses++
+    element.close()
+  }
 }, { flush: 'post' })
+function onClose() {
+  if (suppressedCloses > 0) { suppressedCloses--; return }
+  hostStore.loginOpen = false
+}
 async function submit() {
   if (pending.value) return
   pending.value = true; error.value = ''
@@ -33,7 +45,7 @@ async function submit() {
 </script>
 
 <template>
-  <dialog ref="dialog" id="loginDialog" aria-labelledby="loginTitle" @close="hostStore.loginOpen = false" @cancel="hostStore.loginOpen = false">
+  <dialog ref="dialog" id="loginDialog" aria-labelledby="loginTitle" @close="onClose" @cancel="hostStore.loginOpen = false">
     <form id="loginForm" @submit.prevent="submit">
       <div class="login-brand-header">
         <div class="login-logo-badge">

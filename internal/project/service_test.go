@@ -514,6 +514,12 @@ func TestHTTPClientsAndCentralContracts(t *testing.T) {
 	if opened.ManifestRef != created.ManifestRef {
 		t.Fatal("second HTTP client opened different content")
 	}
+	for _, field := range []string{`"require_write":null`, `"require_write":"false"`, `"require_write":0`, `"require_write":false,"require_write":true`, `"Require_Write":false`, `"require_write":false,"unexpected":true`} {
+		call(1, "list", []byte(`{`+field+`}`), 400, nil)
+		call(1, "open", []byte(`{"project_id":"`+created.ProjectID+`",`+field+`}`), 400, nil)
+	}
+	call(1, "open", []byte(`{"project_id":"`+created.ProjectID+`","require_write":false}`), 200, nil)
+	call(1, "list", []byte(`{"require_write":false}`), 200, nil)
 	call(1, "open", body(project.OpenRequest{ProjectID: created.ProjectID, RevisionID: created.RevisionID, RequireWrite: true}), 200, nil)
 	var editable project.ListResult
 	if e := json.Unmarshal(call(1, "list", body(project.ListRequest{RequireWrite: true}), 200, nil), &editable); e != nil || len(editable.Items) != 1 || editable.Items[0].ProjectID != created.ProjectID {
@@ -523,6 +529,7 @@ func TestHTTPClientsAndCentralContracts(t *testing.T) {
 		t.Fatal(e)
 	}
 	call(1, "open", body(project.OpenRequest{ProjectID: created.ProjectID, RevisionID: created.RevisionID}), 200, nil)
+	call(1, "open", []byte(`{"project_id":"`+created.ProjectID+`","require_write":false}`), 200, nil)
 	call(1, "open", body(project.OpenRequest{ProjectID: created.ProjectID, RevisionID: created.RevisionID, RequireWrite: true}), 403, nil)
 	if e := json.Unmarshal(call(1, "list", body(project.ListRequest{RequireWrite: true}), 200, nil), &editable); e != nil || len(editable.Items) != 0 {
 		t.Fatal("reader project in writable list")

@@ -16,7 +16,7 @@ export function withHedge<T>(run: (signal: AbortSignal) => Promise<T>, signal: A
     const finish = (settle: () => void, winner?: AbortController) => {
       if (settled) return
       settled = true
-      clearTimeout(hedge)
+      if (hedge !== undefined) clearTimeout(hedge)
       signal.removeEventListener('abort', cancelled)
       for (const controller of controllers) if (controller !== winner) controller.abort()
       settle()
@@ -42,7 +42,7 @@ export function withHedge<T>(run: (signal: AbortSignal) => Promise<T>, signal: A
         }
         finish(() => reject(error))
       }).finally(() => clearTimeout(limit))
-      clearTimeout(hedge)
+      if (hedge !== undefined) clearTimeout(hedge)
       hedge = setTimeout(launch, hedgeMs)
     }
     launch()

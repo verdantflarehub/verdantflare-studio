@@ -1,0 +1,49 @@
+{
+  "service_version": "0.2.14",
+  "engines": [
+    {
+      "engine": "indextts2",
+      "ready": false,
+      "model_manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "languages": [
+        "zh-CN"
+      ],
+      "max_text_chars": 300,
+      "reference_audio": {
+        "min_seconds": 3,
+        "max_seconds": 15,
+        "max_bytes": 10485760,
+        "sample_rates_hz": [
+          16000,
+          22050,
+          24000,
+          44100,
+          48000
+        ],
+        "channels": 1
+      },
+      "emotion_inputs": [
+        "emotion_vector",
+        "emotion_text",
+        "emotion_reference"
+      ],
+      "unsupported": [
+        "exact_duration",
+        "speed",
+        "cancel",
+        "non_verbal",
+        "streaming"
+      ]
+    }
+  ],
+  "content_rating": {
+    "supported": true,
+    "tool": "speech.rate_content",
+    "rubric_version": "rubric v1.0",
+    "ratings": [
+      "general",
+      "nsfw"
+    ],
+    "mcp_clear_supported": false
+  }
+}

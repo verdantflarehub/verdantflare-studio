@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
+	"github.com/verdantflarehub/verdantflare-studio/internal/strictjson"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
@@ -66,7 +67,7 @@ func NewGatewayWithClient(cli *clientv3.Client) *Gateway {
 }
 
 var domainPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
-var toolPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`)
+var toolPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
 var versionPattern = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+.*$`)
 
 func endpointValid(raw string) bool {
@@ -82,7 +83,7 @@ func validRegistration(key string, r ServiceRegistration) bool {
 	}
 	seen := map[string]bool{}
 	for _, t := range r.Tools {
-		if !toolPattern.MatchString(t.Name) || !strings.HasPrefix(t.Name, r.Domain+".") || t.Description == "" || t.InputSchema == nil || seen[t.Name] {
+		if !toolPattern.MatchString(t.Name) || !strings.HasPrefix(t.Name, r.Domain+".") || (t.Description == "" && !(r.Domain == "video" && videoToolAllowed(t.Name))) || t.InputSchema == nil || seen[t.Name] {
 			return false
 		}
 		seen[t.Name] = true
@@ -292,6 +293,15 @@ func (g *Gateway) call(ctx context.Context, name string, args map[string]any, he
 	return g.callVersion(ctx, name, args, headers, "")
 }
 func (g *Gateway) callVersion(ctx context.Context, name string, args map[string]any, headers map[string]string, expectedVersion string) (any, int, error) {
+	return g.callPinned(ctx, name, args, headers, expectedVersion, "")
+}
+func (g *Gateway) callPinned(ctx context.Context, name string, args map[string]any, headers map[string]string, expectedVersion, expectedDefinition string) (any, int, error) {
+	return g.callPinnedCredential(ctx, name, args, headers, expectedVersion, expectedDefinition, "")
+}
+
+// credential is supplied only by the verified multi-domain Music consumer.
+// It is never taken from tool parameters or caller headers.
+func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args map[string]any, headers map[string]string, expectedVersion, expectedDefinition, credential string) (any, int, error) {
 	if !toolPattern.MatchString(name) {
 		return nil, 400, errors.New("invalid tool name")
 	}
@@ -308,6 +318,9 @@ func (g *Gateway) callVersion(ctx context.Context, name string, args map[string]
 	found := false
 	for _, tool := range svc.Tools {
 		if tool.Name == name {
+			if expectedDefinition != "" && imageDefinitionSHA(tool) != expectedDefinition {
+				return nil, 409, errors.New("approved tool schema changed")
+			}
 			found = true
 			break
 		}
@@ -319,6 +332,12 @@ func (g *Gateway) callVersion(ctx context.Context, name string, args map[string]
 		return nil, 503, errors.New("invalid registered endpoint")
 	}
 	token := g.resolveToken(domain)
+	if credential != "" {
+		token = credential
+	}
+	if expectedDefinition != "" && (len(token) < 32 || strings.ContainsAny(token, " \t\r\n")) {
+		return nil, 503, errors.New("internal service credential unavailable")
+	}
 	if Managed(name) && token == "" {
 		return nil, 503, errors.New("internal service credential unavailable")
 	}
@@ -359,6 +378,11 @@ func (g *Gateway) callVersion(ctx context.Context, name string, args map[string]
 		copy.Timeout = ImageFaceSwapTimeout
 		client = &copy
 	}
+	if expectedDefinition != "" {
+		copy := *client
+		copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &copy
+	}
 	started := time.Now()
 	fail := func(message, stage, reason string, status int) (any, int, error) {
 		g.recordCallFailure(ctx, headers["X-Request-Id"], name, stage, reason, status, started)
@@ -384,6 +408,11 @@ func (g *Gateway) callVersion(ctx context.Context, name string, args map[string]
 	}
 	if len(b) > responseLimit {
 		return fail("invalid downstream response", "read", "response_too_large", resp.StatusCode)
+	}
+	if expectedDefinition != "" {
+		if _, err := strictjson.ReadValue(bytes.NewReader(b), int64(responseLimit)); err != nil {
+			return fail("invalid downstream response", "protocol", "invalid_json", resp.StatusCode)
+		}
 	}
 	var envelope map[string]json.RawMessage
 	if json.Unmarshal(b, &envelope) != nil {

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>返回 VF</title>
+<style nonce="@@NONCE@@">
+:root{color-scheme:light dark;--bg:#eef2ef;--panel:#f7faf7;--ink:#18241f;--muted:#69756e;--line:rgba(21,35,30,.12);--accent:#087e60}
+@media(prefers-color-scheme:dark){:root{--bg:#111310;--panel:#1a1c19;--ink:#f1f3ee;--muted:#9a9f98;--line:rgba(236,241,234,.09);--accent:#75c7ab}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif}main{min-height:100dvh;display:grid;place-items:center;padding:24px}article{width:min(100%,440px);padding:32px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}.brand{font-size:12px;color:var(--accent);letter-spacing:1px}h1{font-size:22px;line-height:1.35;margin:16px 0}p{color:var(--muted);line-height:1.7}a{display:inline-block;margin-top:16px;padding:10px 14px;border:1px solid var(--line);border-radius:8px;color:inherit;text-decoration:none}a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.progress{width:24px;height:24px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:spin 1s linear infinite;margin:18px 0}[hidden]{display:none!important}@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.progress{animation:none}}
+</style></head><body><main><article aria-labelledby="title"><span class="brand">VERDANTFLARE</span><h1 id="title">正在返回 VF</h1><div id="progress" class="progress" aria-hidden="true" hidden></div><p id="message" role="status" aria-busy="false">正在核对本次登录，请稍候。此时尚未完成连接。</p><noscript><p>请启用 JavaScript 后重试。此返回页需要 JavaScript 完成本次登录。请先返回设置，再从原请求继续。</p></noscript><a href="/#/settings?oauth_result=unconfirmed">返回设置</a></article></main>
+<script nonce="@@NONCE@@">
+(() => {
+ 'use strict';
+ const title=document.getElementById('title'),message=document.getElementById('message'),progress=document.getElementById('progress');
+ const states={
+ invalid:['本次登录无法继续','返回信息已失效或不完整。请返回设置，核对原请求后重新开始。'],
+ lost:['请回到原浏览器继续','未找到本次登录的原浏览器关联。请回到发起登录的浏览器；不要复制此页面地址继续。'],
+ unavailable:['暂时无法完成登录','服务暂不可用，结果尚未确认。请返回设置恢复原请求，不要重复登录。'],
+ undelivered:['登录结果尚未确认','浏览器尚未确认收到登录凭据。请返回设置恢复原请求；此提示不表示连接成功。']};
+ function fail(state){title.textContent=states[state][0];message.textContent=states[state][1];message.setAttribute('role','alert');message.setAttribute('aria-busy','false');progress.hidden=true;}
+ let fragment;
+ try{fragment=location.hash;history.replaceState(null,'',location.pathname);}catch{fail('invalid');return;}
+ function parse(raw){
+  if(raw.length>2048||!raw.startsWith('#'))return null;
+  const parts=raw.slice(1).split('&');if(parts.length!==2)return null;
+  const values=Object.create(null);
+  try{for(const part of parts){const at=part.indexOf('=');if(at<1)return null;const key=decodeURIComponent(part.slice(0,at).replace(/\+/g,' ')),value=decodeURIComponent(part.slice(at+1).replace(/\+/g,' '));if(!['state','handoff_ref'].includes(key)||Object.hasOwn(values,key))return null;values[key]=value;}}catch{return null;}
+  if(!/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(values.state||'')||!validRef(values.handoff_ref))return null;
+  return {state:values.state,handoff_ref:values.handoff_ref};
+ }
+ function validRef(value){return typeof value==='string'&&value.length>0&&value.length<=256&&/^[\x21-\x7e]+$/.test(value)&&!/[\\/?#]/.test(value);}
+ const input=parse(fragment);fragment=null;
+ if(!input){fail('invalid');return;}
+ message.setAttribute('aria-busy','true');progress.hidden=false;
+ const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),6000);
+ async function bounded(response){
+  if(response.redirected||response.headers.get('Content-Type')?.split(';')[0].trim()!=='application/json'||!response.body)throw Error();
+  const reader=response.body.getReader();const chunks=[];let size=0;
+  try{while(true){const next=await reader.read();if(next.done)break;size+=next.value.length;if(size>16384){await reader.cancel();throw Error();}chunks.push(next.value);}const all=new Uint8Array(size);let offset=0;for(const chunk of chunks){all.set(chunk,offset);offset+=chunk.length;}return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(all));}finally{reader.releaseLock();}
+ }
+ (async()=>{
+  try{
+   const response=await fetch(location.pathname,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal:abort.signal,headers:{'Content-Type':'application/json','X-VF-Browser-Request':'handoff'},body:JSON.stringify(input)});
+   if(response.status!==200){await response.body?.cancel();fail(response.status===403?'lost':response.status===409?'undelivered':'unavailable');return;}
+   const value=await bounded(response);
+   const id='[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+   if(abort.signal.aborted||value===null||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==2||value.status!=='cookie_pending'||typeof value.location!=='string'||!new RegExp('^/#/settings\\?browser_intent='+id+'(?:&oauth_request='+id+')?$').test(value.location))throw Error();
+   location.replace(value.location);
+  }catch{fail('unavailable');}finally{clearTimeout(timer);}
+ })();
+})();
+</script></body></html>

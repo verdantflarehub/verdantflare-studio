@@ -1,0 +1,2203 @@
+[
+  {
+    "name": "video.cancel",
+    "description": "Cancel an in-flight asynchronous video generation task.",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "default": "",
+          "title": "Video Task Id",
+          "type": "string"
+        },
+        "task_id": {
+          "default": "",
+          "title": "Task Id",
+          "type": "string"
+        }
+      },
+      "title": "video_cancelArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.capabilities",
+    "description": "Read adapter limits and live Singularity readiness; readiness is not GPU acceptance.",
+    "inputSchema": {
+      "properties": {},
+      "title": "video_capabilitiesArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.character_swap",
+    "description": "Replace one person in a project video using its target character image.",
+    "inputSchema": {
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "title": "Idempotency Key",
+          "type": "string"
+        },
+        "source_artifact_id": {
+          "title": "Source Artifact Id",
+          "type": "string"
+        },
+        "character_image_artifact_id": {
+          "title": "Character Image Artifact Id",
+          "type": "string"
+        },
+        "prompt": {
+          "title": "Prompt",
+          "type": "string"
+        },
+        "seed": {
+          "default": 7,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "character_lora_version": {
+          "default": "v1.5",
+          "title": "Character Lora Version",
+          "type": "string"
+        },
+        "lora_strength": {
+          "default": 1.0,
+          "title": "Lora Strength",
+          "type": "number"
+        },
+        "turbo_variant": {
+          "default": "fl2v_turbo_8step",
+          "title": "Turbo Variant",
+          "type": "string"
+        },
+        "resolution_preset": {
+          "default": "768p",
+          "title": "Resolution Preset",
+          "type": "string"
+        },
+        "seed_mode": {
+          "default": "fixed",
+          "title": "Seed Mode",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "idempotency_key",
+        "source_artifact_id",
+        "character_image_artifact_id",
+        "prompt"
+      ],
+      "title": "video_character_swapArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.character_swap.generate",
+    "description": "Replace one person in a project video using its target character image.",
+    "inputSchema": {
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "title": "Idempotency Key",
+          "type": "string"
+        },
+        "source_artifact_id": {
+          "title": "Source Artifact Id",
+          "type": "string"
+        },
+        "character_image_artifact_id": {
+          "title": "Character Image Artifact Id",
+          "type": "string"
+        },
+        "prompt": {
+          "title": "Prompt",
+          "type": "string"
+        },
+        "seed": {
+          "default": 7,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "character_lora_version": {
+          "default": "v1.5",
+          "title": "Character Lora Version",
+          "type": "string"
+        },
+        "lora_strength": {
+          "default": 1.0,
+          "title": "Lora Strength",
+          "type": "number"
+        },
+        "turbo_variant": {
+          "default": "fl2v_turbo_8step",
+          "title": "Turbo Variant",
+          "type": "string"
+        },
+        "resolution_preset": {
+          "default": "768p",
+          "title": "Resolution Preset",
+          "type": "string"
+        },
+        "seed_mode": {
+          "default": "fixed",
+          "title": "Seed Mode",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "idempotency_key",
+        "source_artifact_id",
+        "character_image_artifact_id",
+        "prompt"
+      ],
+      "title": "video_character_swapArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.character_swap.preview",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video_task_id"
+      ],
+      "title": "video_character_swap_previewArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.character_swap.result",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video_task_id"
+      ],
+      "title": "video_character_swap_resultArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.character_swap.status",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video_task_id"
+      ],
+      "title": "video_character_swap_statusArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.create",
+    "description": "Create an asynchronous video generation task.",
+    "inputSchema": {
+      "properties": {
+        "prompt": {
+          "title": "Prompt",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "title": "Idempotency Key",
+          "type": "string"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "duration_seconds": {
+          "default": 5,
+          "title": "Duration Seconds",
+          "type": "integer"
+        },
+        "aspect_ratio": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Aspect Ratio"
+        },
+        "references": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "items": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "References"
+        },
+        "route": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Route"
+        },
+        "quality_profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Quality Profile"
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mode"
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolution"
+        },
+        "postprocess": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Postprocess"
+        },
+        "title": {
+          "default": null,
+          "title": "Title"
+        },
+        "channel_account_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Channel Account Id"
+        },
+        "budget_limit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Budget Limit"
+        },
+        "price_ceiling": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Price Ceiling"
+        },
+        "audio_guidance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Audio Guidance"
+        },
+        "image_guidance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Local H3 (h3-fasth3 / h3-singularity) only; experimental frame-0 conditioning. Exact output canvas required; not pixel preservation. Single-image frame-0 consumption is verified, but multi-reference cross-style conversion acts as soft conditioning without hard geometry lock (render a matching photoreal first-frame keyframe before motion generation).",
+          "title": "Image Guidance"
+        },
+        "image_guides": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Experimental h3-fasth3 single-image time anchors. Zero-based indices address references.images and base resolved_output frames, never postprocessed delivery_output. Exact base canvas required; not pixel preservation, a camera lock or a continuous hold guarantee.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "image_index": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "frame_index": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "image_index",
+              "frame_index"
+            ],
+            "type": "object"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Image Guides",
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "workflow_params": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Workflow Params"
+        },
+        "upscale": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Upscale"
+        }
+      },
+      "required": [
+        "prompt",
+        "project_id",
+        "idempotency_key"
+      ],
+      "title": "video_createArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.depth",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "source_artifact_id": {
+          "title": "Source Artifact Id",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "default": "",
+          "title": "Idempotency Key",
+          "type": "string"
+        },
+        "model": {
+          "default": "video-depth-anything",
+          "title": "Model",
+          "type": "string"
+        },
+        "output_format": {
+          "default": "mp4",
+          "title": "Output Format",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_artifact_id",
+        "project_id"
+      ],
+      "title": "video_depthArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.depth.generate",
+    "description": "Queue temporal RGB-to-depth conversion of a registered project video.",
+    "inputSchema": {
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "title": "Idempotency Key",
+          "type": "string"
+        },
+        "source_artifact_id": {
+          "title": "Source Artifact Id",
+          "type": "string"
+        },
+        "model": {
+          "default": "video-depth-anything",
+          "title": "Model",
+          "type": "string"
+        },
+        "output_format": {
+          "default": "mp4",
+          "title": "Output Format",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "idempotency_key",
+        "source_artifact_id"
+      ],
+      "title": "video_depth_generateArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.depth.preview",
+    "description": "Get an immutable side-by-side source RGB / grayscale depth MP4.",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video_task_id"
+      ],
+      "title": "video_depth_previewArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.depth.result",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video_task_id"
+      ],
+      "title": "video_depth_resultArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.depth.status",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video_task_id"
+      ],
+      "title": "video_depth_statusArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.generate",
+    "description": "Generate with a business model and an explicitly selected runtime route.\n\n    `route` selects a configured channel such as h3-sol, h3-vdn, or fal.\n    The fal and self-hosted H3 channels use `model=minimax-h3-ref2va`.\n    References must be registered project artifacts.\n    Routes never fall back; retain the returned task id.\n    ",
+    "inputSchema": {
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "title": "Idempotency Key",
+          "type": "string"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "prompt": {
+          "title": "Prompt",
+          "type": "string"
+        },
+        "duration_seconds": {
+          "title": "Duration Seconds",
+          "type": "integer"
+        },
+        "aspect_ratio": {
+          "title": "Aspect Ratio",
+          "type": "string"
+        },
+        "references": {
+          "additionalProperties": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "title": "References",
+          "type": "object"
+        },
+        "route": {
+          "title": "Route",
+          "type": "string"
+        },
+        "quality_profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Quality Profile"
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mode"
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolution"
+        },
+        "postprocess": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Postprocess"
+        },
+        "title": {
+          "default": null,
+          "title": "Title"
+        },
+        "channel_account_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Channel Account Id"
+        },
+        "budget_limit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Budget Limit"
+        },
+        "price_ceiling": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Price Ceiling"
+        },
+        "audio_guidance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Audio Guidance"
+        },
+        "image_guidance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Local H3 (h3-fasth3 / h3-singularity) only; experimental frame-0 conditioning. Exact output canvas required; not pixel preservation. Single-image frame-0 consumption is verified, but multi-reference cross-style conversion acts as soft conditioning without hard geometry lock (render a matching photoreal first-frame keyframe before motion generation).",
+          "title": "Image Guidance"
+        },
+        "image_guides": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Experimental h3-fasth3 single-image time anchors. Zero-based indices address references.images and base resolved_output frames, never postprocessed delivery_output. Exact base canvas required; not pixel preservation, a camera lock or a continuous hold guarantee.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "image_index": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "frame_index": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "image_index",
+              "frame_index"
+            ],
+            "type": "object"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Image Guides",
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "workflow_params": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Workflow Params"
+        },
+        "upscale": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Upscale"
+        }
+      },
+      "required": [
+        "project_id",
+        "idempotency_key",
+        "model",
+        "prompt",
+        "duration_seconds",
+        "aspect_ratio",
+        "references",
+        "route"
+      ],
+      "title": "video_generateArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.h3.latent.upscale.generate",
+    "description": "Post-process a completed H3 task using retained same-node latent resources; never accept MP4 input.",
+    "inputSchema": {
+      "properties": {
+        "source_video_task_id": {
+          "title": "Source Video Task Id",
+          "type": "string"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Id"
+        },
+        "idempotency_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Idempotency Key"
+        },
+        "profile_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Profile Id"
+        },
+        "target_width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Width"
+        },
+        "target_height": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Height"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed"
+        }
+      },
+      "required": [
+        "source_video_task_id"
+      ],
+      "title": "video_h3_latent_generateArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.h3.latent.upscale.preview",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video_task_id"
+      ],
+      "title": "video_h3_latent_previewArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.h3.latent.upscale.result",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video_task_id"
+      ],
+      "title": "video_h3_latent_resultArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.h3.latent.upscale.status",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video_task_id"
+      ],
+      "title": "video_h3_latent_statusArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.import",
+    "description": "Import exactly one allowed HTTPS source or <=3 MiB image payload; never resolve central IDs.",
+    "inputSchema": {
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "filename": {
+          "title": "Filename",
+          "type": "string"
+        },
+        "expected_sha256": {
+          "title": "Expected Sha256",
+          "type": "string"
+        },
+        "source_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Url"
+        },
+        "content_base64": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Content Base64"
+        }
+      },
+      "required": [
+        "project_id",
+        "filename",
+        "expected_sha256"
+      ],
+      "title": "video_importArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.import_chunk",
+    "description": "Append up to 512 KiB at the confirmed offset; identical repeated bytes are safe.",
+    "inputSchema": {
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "import_id": {
+          "title": "Import Id",
+          "type": "string"
+        },
+        "offset": {
+          "title": "Offset",
+          "type": "integer"
+        },
+        "content_base64": {
+          "title": "Content Base64",
+          "type": "string"
+        },
+        "sha256": {
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "import_id",
+        "offset",
+        "content_base64",
+        "sha256"
+      ],
+      "title": "video_import_chunkArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.import_commit",
+    "description": "Verify all bytes and decode media before publishing a native Video artifact.",
+    "inputSchema": {
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "import_id": {
+          "title": "Import Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "import_id"
+      ],
+      "title": "video_import_commitArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.import_prepare",
+    "description": "Prepare resumable media import. A claimed ContentRef grants no central read permission.",
+    "inputSchema": {
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "title": "Idempotency Key",
+          "type": "string"
+        },
+        "filename": {
+          "title": "Filename",
+          "type": "string"
+        },
+        "size": {
+          "title": "Size",
+          "type": "integer"
+        },
+        "sha256": {
+          "title": "Sha256",
+          "type": "string"
+        },
+        "purpose": {
+          "title": "Purpose",
+          "type": "string"
+        },
+        "source_content_ref": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Content Ref"
+        }
+      },
+      "required": [
+        "project_id",
+        "idempotency_key",
+        "filename",
+        "size",
+        "sha256",
+        "purpose"
+      ],
+      "title": "video_import_prepareArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.import_status",
+    "description": "Read the durable offset and final immutable identity after an interrupted upload.",
+    "inputSchema": {
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "import_id": {
+          "title": "Import Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "import_id"
+      ],
+      "title": "video_import_statusArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.interpolate",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "source_artifact_id": {
+          "title": "Source Artifact Id",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "title": "Idempotency Key",
+          "type": "string"
+        },
+        "target_fps_num": {
+          "default": 48,
+          "title": "Target Fps Num",
+          "type": "integer"
+        },
+        "target_fps_den": {
+          "default": 1,
+          "title": "Target Fps Den",
+          "type": "integer"
+        },
+        "backend": {
+          "default": "rife",
+          "title": "Backend",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_artifact_id",
+        "project_id",
+        "idempotency_key"
+      ],
+      "title": "video_interpolateArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.interpolate.generate",
+    "description": "Double a project video's CFR frame rate with RIFE, preserving duration and dimensions.",
+    "inputSchema": {
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "title": "Idempotency Key",
+          "type": "string"
+        },
+        "source_artifact_id": {
+          "title": "Source Artifact Id",
+          "type": "string"
+        },
+        "target_fps_num": {
+          "default": 48,
+          "title": "Target Fps Num",
+          "type": "integer"
+        },
+        "target_fps_den": {
+          "default": 1,
+          "title": "Target Fps Den",
+          "type": "integer"
+        },
+        "backend": {
+          "default": "rife",
+          "title": "Backend",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "idempotency_key",
+        "source_artifact_id"
+      ],
+      "title": "video_interpolate_generateArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.interpolate.preview",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video_task_id"
+      ],
+      "title": "video_interpolate_previewArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.interpolate.result",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video_task_id"
+      ],
+      "title": "video_interpolate_resultArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.interpolate.status",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video_task_id"
+      ],
+      "title": "video_interpolate_statusArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.list",
+    "description": "List video generation tasks (NSFW-rated tasks are unconditionally excluded from MCP).",
+    "inputSchema": {
+      "properties": {
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Id"
+        },
+        "service": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Service"
+        },
+        "route": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Route"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status"
+        },
+        "limit": {
+          "default": 50,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "title": "video_listArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.preflight",
+    "description": "Validate exact media and parameters and read the selected channel's real pricing and admission.",
+    "inputSchema": {
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "prompt": {
+          "default": "",
+          "title": "Prompt",
+          "type": "string"
+        },
+        "references": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "items": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "References"
+        },
+        "duration_seconds": {
+          "default": 5,
+          "title": "Duration Seconds",
+          "type": "integer"
+        },
+        "aspect_ratio": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Aspect Ratio"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "route": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Route"
+        },
+        "quality_profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Quality Profile"
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mode"
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolution"
+        },
+        "postprocess": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Postprocess"
+        },
+        "channel_account_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Channel Account Id"
+        },
+        "budget_limit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Budget Limit"
+        },
+        "price_ceiling": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Price Ceiling"
+        },
+        "audio_guidance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Audio Guidance"
+        },
+        "image_guidance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Local H3 (h3-fasth3 / h3-singularity) only; experimental frame-0 conditioning. Exact output canvas required; not pixel preservation. Single-image frame-0 consumption is verified, but multi-reference cross-style conversion acts as soft conditioning without hard geometry lock (render a matching photoreal first-frame keyframe before motion generation).",
+          "title": "Image Guidance"
+        },
+        "image_guides": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Experimental h3-fasth3 single-image time anchors. Zero-based indices address references.images and base resolved_output frames, never postprocessed delivery_output. Exact base canvas required; not pixel preservation, a camera lock or a continuous hold guarantee.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "image_index": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "frame_index": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "image_index",
+              "frame_index"
+            ],
+            "type": "object"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Image Guides",
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "source_artifact_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Artifact Id"
+        },
+        "character_image_artifact_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Character Image Artifact Id"
+        },
+        "character_lora_version": {
+          "default": "v1.5",
+          "title": "Character Lora Version",
+          "type": "string"
+        },
+        "turbo_variant": {
+          "default": "fl2v_turbo_8step",
+          "title": "Turbo Variant",
+          "type": "string"
+        },
+        "lora_strength": {
+          "default": 1.0,
+          "title": "Lora Strength",
+          "type": "number"
+        },
+        "resolution_preset": {
+          "default": "768p",
+          "title": "Resolution Preset",
+          "type": "string"
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Profile"
+        },
+        "grid_mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Grid Mode"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed"
+        },
+        "workflow_params": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Workflow Params"
+        },
+        "upscale": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Upscale"
+        }
+      },
+      "required": [
+        "project_id"
+      ],
+      "title": "video_preflightArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.rate_content",
+    "description": "Record an add-only content rating (general | nsfw) for a generated video version.",
+    "inputSchema": {
+      "properties": {
+        "version_id": {
+          "title": "Version Id",
+          "type": "string"
+        },
+        "rating": {
+          "title": "Rating",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "rubric_version": {
+          "default": "rubric v1.0",
+          "title": "Rubric Version",
+          "type": "string"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Id"
+        }
+      },
+      "required": [
+        "version_id",
+        "rating",
+        "reason"
+      ],
+      "title": "video_rate_contentArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.regenerate_2k",
+    "description": "Regenerate a 24 FPS H3 video into strict aspect-preserving 2K via Open-H3-Regenerate-2K-IC.",
+    "inputSchema": {
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "title": "Idempotency Key",
+          "type": "string"
+        },
+        "source_artifact_id": {
+          "title": "Source Artifact Id",
+          "type": "string"
+        },
+        "profile": {
+          "default": "open_h3_2k_ic",
+          "title": "Profile",
+          "type": "string"
+        },
+        "grid_mode": {
+          "default": "budget_1440p",
+          "title": "Grid Mode",
+          "type": "string"
+        },
+        "prompt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prompt"
+        },
+        "seed": {
+          "default": 7,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "postprocess": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Postprocess"
+        }
+      },
+      "required": [
+        "project_id",
+        "idempotency_key",
+        "source_artifact_id"
+      ],
+      "title": "video_regenerate_2kArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.regenerate_2k.generate",
+    "description": "Regenerate an existing 24 FPS H3 video into strict aspect-preserving 2K.",
+    "inputSchema": {
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "title": "Idempotency Key",
+          "type": "string"
+        },
+        "source_artifact_id": {
+          "title": "Source Artifact Id",
+          "type": "string"
+        },
+        "profile": {
+          "default": "open_h3_2k_ic",
+          "title": "Profile",
+          "type": "string"
+        },
+        "grid_mode": {
+          "default": "budget_1440p",
+          "title": "Grid Mode",
+          "type": "string"
+        },
+        "prompt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prompt"
+        },
+        "seed": {
+          "default": 7,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "postprocess": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Postprocess"
+        }
+      },
+      "required": [
+        "project_id",
+        "idempotency_key",
+        "source_artifact_id"
+      ],
+      "title": "video_regenerate_2k_generateArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.regenerate_2k.preview",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video_task_id"
+      ],
+      "title": "video_regenerate_2k_previewArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.regenerate_2k.result",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video_task_id"
+      ],
+      "title": "video_regenerate_2k_resultArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.regenerate_2k.status",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video_task_id"
+      ],
+      "title": "video_regenerate_2k_statusArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.result",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "default": "",
+          "title": "Video Task Id",
+          "type": "string"
+        },
+        "task_id": {
+          "default": "",
+          "title": "Task Id",
+          "type": "string"
+        },
+        "execution_proof_only": {
+          "default": false,
+          "title": "Execution Proof Only",
+          "type": "boolean"
+        }
+      },
+      "title": "video_resultArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.sr",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "source_artifact_id": {
+          "title": "Source Artifact Id",
+          "type": "string"
+        },
+        "target_width": {
+          "title": "Target Width",
+          "type": "integer"
+        },
+        "target_height": {
+          "title": "Target Height",
+          "type": "integer"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "default": "",
+          "title": "Idempotency Key",
+          "type": "string"
+        },
+        "quality_mode": {
+          "default": "standard",
+          "title": "Quality Mode",
+          "type": "string"
+        },
+        "backend": {
+          "default": "seedvr2",
+          "title": "Backend",
+          "type": "string"
+        },
+        "seed": {
+          "default": 666,
+          "title": "Seed",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source_artifact_id",
+        "target_width",
+        "target_height",
+        "project_id"
+      ],
+      "title": "video_srArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.sr.generate",
+    "description": "Restore a project video with SeedVR2; preserve CFR timing and aspect ratio.",
+    "inputSchema": {
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "title": "Idempotency Key",
+          "type": "string"
+        },
+        "source_artifact_id": {
+          "title": "Source Artifact Id",
+          "type": "string"
+        },
+        "target_width": {
+          "title": "Target Width",
+          "type": "integer"
+        },
+        "target_height": {
+          "title": "Target Height",
+          "type": "integer"
+        },
+        "quality_mode": {
+          "default": "standard",
+          "title": "Quality Mode",
+          "type": "string"
+        },
+        "backend": {
+          "default": "seedvr2",
+          "title": "Backend",
+          "type": "string"
+        },
+        "seed": {
+          "default": 666,
+          "title": "Seed",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id",
+        "idempotency_key",
+        "source_artifact_id",
+        "target_width",
+        "target_height"
+      ],
+      "title": "video_sr_generateArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.sr.preview",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video_task_id"
+      ],
+      "title": "video_sr_previewArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.sr.result",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video_task_id"
+      ],
+      "title": "video_sr_resultArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.sr.status",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video_task_id"
+      ],
+      "title": "video_sr_statusArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.status",
+    "description": "",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "default": "",
+          "title": "Video Task Id",
+          "type": "string"
+        },
+        "task_id": {
+          "default": "",
+          "title": "Task Id",
+          "type": "string"
+        }
+      },
+      "title": "video_statusArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "video.title_update",
+    "description": "Rename an authorized project task with optimistic concurrency; never resubmit generation.",
+    "inputSchema": {
+      "properties": {
+        "video_task_id": {
+          "title": "Video Task Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "expected_title_revision": {
+          "title": "Expected Title Revision",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "video_task_id",
+        "title",
+        "expected_title_revision"
+      ],
+      "title": "video_title_updateArguments",
+      "type": "object"
+    }
+  }
+]

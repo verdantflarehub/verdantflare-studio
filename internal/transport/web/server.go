@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -207,7 +208,7 @@ func New(station *application.Station, origin string, assets fs.FS, video ...Vid
 func NewServer(station *application.Station, origin string, assets fs.FS, video ...VideoConfig) (*gin.Engine, *Server) {
 	s := &Server{station: station, origin: origin, secure: strings.HasPrefix(origin, "https://"), sessions: map[string]session{}}
 	r := gin.New()
-	r.Use(gin.Recovery())
+	r.Use(requestRecovery(slog.Default()))
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(200, gin.H{"status": "ok", "service": "verdantflare-studio", "entrypoint": "gin", "version": buildinfo.Version})
 	})

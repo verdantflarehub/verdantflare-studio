@@ -49,14 +49,14 @@ export const useHostStore = defineStore('host', () => {
     healthRequest++; healthLoading.value = false
   }
 
-  async function fetchSession() {
+  async function fetchSession(shouldPromptLogin: () => boolean = () => true) {
     const epoch = identityEpoch
     sessionStatus.value = 'loading'
     const result = await readHostSession(() => withHedge(signal => request({ path: 'me', method: 'GET' }, { realOnly: true, signal }), new AbortController().signal, 600, 3, 4000), () => epoch === identityEpoch)
     if (epoch !== identityEpoch || result.status === 'superseded') return null
     if (result.status === 'authenticated') { setIdentity(result.identity); return result.identity }
     setIdentity({}); sessionStatus.value = result.status
-    if (result.status === 'anonymous') loginOpen.value = true
+    if (result.status === 'anonymous' && shouldPromptLogin()) loginOpen.value = true
     return null
   }
 
@@ -77,8 +77,8 @@ export const useHostStore = defineStore('host', () => {
     finally { clearTimeout(timeout); if (current === healthRequest) healthLoading.value = false }
   }
 
-  async function init() {
-    const s = await fetchSession()
+  async function init(shouldPromptLogin: () => boolean = () => true) {
+    const s = await fetchSession(shouldPromptLogin)
     if (s) {
       await fetchCluster()
     }

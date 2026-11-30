@@ -135,8 +135,11 @@ export function mountMarket(options = {}) {
   }
 
   async function api(path, options = {}) {
-    const r = await request({ path, method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : undefined });
+    controller.signal.throwIfAborted();
+    const r = await request({ path, method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : undefined }, { signal: controller.signal });
     const data = r.status === 204 ? {} : await r.json();
+    // A former page must not reopen the global login dialog or replace identity.
+    controller.signal.throwIfAborted();
     if (r.status === 401 && path !== 'login') {
       login();
       const error = Error('请先登录');
@@ -283,6 +286,7 @@ export function mountMarket(options = {}) {
         if (a) drawDetail(a);
       }
     } catch (e) {
+      if (controller.signal.aborted) return;
       connected = false;
       dashboards = [];
       apps = mergeCatalogWithLive([]);

@@ -1,0 +1,662 @@
+[
+  {
+    "name": "asset.export",
+    "description": "Export the current scene to an approved GLB asset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "asset_id": {
+          "type": "string",
+          "description": "Destination asset ID under exports/."
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "glb"
+          ]
+        },
+        "editing_session_id": {
+          "type": "string"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "asset_id",
+        "format",
+        "editing_session_id",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "asset.import",
+    "description": "Import an approved GLB or glTF asset into the scene.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "asset_id": {
+          "type": "string",
+          "description": "Approved workspace asset ID."
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "glb",
+            "gltf"
+          ]
+        },
+        "scene_version": {
+          "type": "integer",
+          "description": "Current optimistic-lock scene version."
+        },
+        "editing_session_id": {
+          "type": "string"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "asset_id",
+        "format",
+        "scene_version",
+        "editing_session_id",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "instance.release_gpu",
+    "description": "Checkpoint and hibernate the active Blender GPU process into zero-VRAM standby without closing existing editing sessions.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "editing_session_id": {
+          "type": "string",
+          "description": "Optional active editing session ID; preserved across GPU release and wake."
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "object.create",
+    "description": "Create a primitive object.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "object_id": {
+          "type": "string",
+          "description": "Stable object name."
+        },
+        "primitive": {
+          "type": "string",
+          "enum": [
+            "cube",
+            "sphere",
+            "cylinder"
+          ],
+          "description": "Allowed primitive."
+        },
+        "location": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "scene_version": {
+          "type": "integer",
+          "description": "Current optimistic-lock scene version."
+        },
+        "editing_session_id": {
+          "type": "string"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "object_id",
+        "primitive",
+        "scene_version",
+        "editing_session_id",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "object.delete",
+    "description": "Delete an object by stable name.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "object_id": {
+          "type": "string",
+          "description": "Stable object name."
+        },
+        "scene_version": {
+          "type": "integer",
+          "description": "Current optimistic-lock scene version."
+        },
+        "editing_session_id": {
+          "type": "string"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "object_id",
+        "scene_version",
+        "editing_session_id",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "object.get",
+    "description": "Read one object by stable name.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "object_id": {
+          "type": "string",
+          "description": "Stable Blender object name."
+        },
+        "editing_session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "object_id",
+        "editing_session_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "object.update_transform",
+    "description": "Update an object's transform.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "object_id": {
+          "type": "string",
+          "description": "Stable object name."
+        },
+        "location": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rotation": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "scale": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "scene_version": {
+          "type": "integer",
+          "description": "Current optimistic-lock scene version."
+        },
+        "editing_session_id": {
+          "type": "string"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "object_id",
+        "scene_version",
+        "editing_session_id",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "operation.get",
+    "description": "Recover a previous operation result; unknown operations must not be blindly retried.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "project.export_assets",
+    "description": "Export generated workspace assets (.blend, .mp4, .json, .log, etc.) to a target Studio Project (verifying caller write permission) and commit a new revision. Poll operation.get for completion.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "editing_session_id": {
+          "type": "string"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "target_project_id": {
+          "type": "string",
+          "description": "Target Project UUID to commit files into; defaults to the instance's bound project."
+        },
+        "batch_operation_id": {
+          "type": "string",
+          "description": "Optional operation_id of the script.run_project batch that produced these assets, recorded for provenance."
+        },
+        "provenance_path": {
+          "type": "string",
+          "description": "Optional target Project relative .json path (e.g. blender/provenance.json) to write structured export provenance into the target Project."
+        },
+        "commit_message": {
+          "type": "string",
+          "description": "Optional commit message note."
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "properties": {
+              "asset_id": {
+                "type": "string",
+                "description": "Worker workspace asset path, e.g. exports/saw-bathroom-v1/SAW_bathroom_set_v1.blend"
+              },
+              "project_path": {
+                "type": "string",
+                "description": "Target Project relative path, e.g. blender/SAW_bathroom_set_v1.blend"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "source",
+                  "output",
+                  "doc"
+                ]
+              }
+            },
+            "required": [
+              "asset_id",
+              "project_path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "editing_session_id",
+        "idempotency_key",
+        "files"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "project.save",
+    "description": "Save an immutable Blender checkpoint through Artifact and commit a Project revision. Poll operation.get for completion; conflicts preserve the checkpoint.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "editing_session_id": {
+          "type": "string"
+        },
+        "scene_version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "editing_session_id",
+        "scene_version",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "scene.checkpoint",
+    "description": "Create a recoverable checkpoint.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "scene_version": {
+          "type": "integer",
+          "description": "Current optimistic-lock scene version."
+        },
+        "editing_session_id": {
+          "type": "string"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "scene_version",
+        "editing_session_id",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "scene.get",
+    "description": "Read the current scene summary.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "editing_session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "editing_session_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "scene.inspect_file",
+    "description": "Inspect scene settings, cameras, labels, and object bounds in a workspace .blend or active scene.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "asset_id": {
+          "type": "string",
+          "description": "Optional workspace .blend asset_id under project/ or exports/. Omit to inspect active scene."
+        },
+        "editing_session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "editing_session_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "scene.list_objects",
+    "description": "List objects in the current scene.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "editing_session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "editing_session_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "scene.open_file",
+    "description": "Open a workspace .blend file into the active Blender instance after creating a checkpoint.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "asset_id": {
+          "type": "string",
+          "description": "Workspace .blend asset_id under project/ or exports/."
+        },
+        "save_as_project_main": {
+          "type": "boolean",
+          "description": "Whether to also save as project/main.blend."
+        },
+        "scene_version": {
+          "type": "integer",
+          "description": "Current optimistic-lock scene version."
+        },
+        "editing_session_id": {
+          "type": "string"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "asset_id",
+        "scene_version",
+        "editing_session_id",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "scene.save",
+    "description": "Save the current project.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "scene_version": {
+          "type": "integer",
+          "description": "Current optimistic-lock scene version."
+        },
+        "editing_session_id": {
+          "type": "string"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "scene_version",
+        "editing_session_id",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "script.run_project",
+    "description": "Run a Project Python (.py) batch script in an isolated /workspace/exports/<output_subdir> directory on the worker. Poll operation.get for completion.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "editing_session_id": {
+          "type": "string"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "source_project_id": {
+          "type": "string",
+          "description": "Optional source Project UUID containing script_path; defaults to the instance's bound project."
+        },
+        "revision_id": {
+          "type": "string",
+          "description": "Optional fixed Project revision UUID; defaults to latest revision."
+        },
+        "script_path": {
+          "type": "string",
+          "description": "Project-relative .py path, e.g. blender/scripts/saw_set_v1.py."
+        },
+        "output_subdir": {
+          "type": "string",
+          "description": "Subdirectory under /workspace/exports/ where outputs and build.log are written."
+        },
+        "clean_output_subdir": {
+          "type": "boolean",
+          "description": "Whether to clean output_subdir before running."
+        },
+        "load_blend_as_active": {
+          "type": "string",
+          "description": "Optional .blend filename inside output_subdir to open as the active scene upon completion."
+        },
+        "scene_version": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Current scene_version (required when load_blend_as_active is set)."
+        },
+        "timeout_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 10,
+          "maximum": 600,
+          "description": "Per-batch timeout (default 300, range 10..600). Explicit null uses the existing worker's configured timeout for legacy protocol compatibility; it is not a 300-second guarantee."
+        }
+      },
+      "required": [
+        "editing_session_id",
+        "idempotency_key",
+        "script_path",
+        "output_subdir"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "session.close",
+    "description": "Release an editing session. Does not stop Blender.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "editing_session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "editing_session_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "session.open",
+    "description": "Open an editing or observation session on this instance's assigned project.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "read",
+            "edit"
+          ]
+        }
+      },
+      "required": [
+        "project_id",
+        "mode"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "workspace.clean",
+    "description": "Preview or clean allowlisted stray $HOME entries and specified subdirectories under exports/.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "remove_stray_home_c_drive": {
+          "type": "boolean",
+          "description": "Deprecated alias for including C: in stray_home_names; defaults to false."
+        },
+        "stray_home_names": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "C:",
+              "D:"
+            ]
+          },
+          "description": "Controlled allowlist of stray $HOME entries to clean; defaults to []."
+        },
+        "export_subdirs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Subdirectories under exports/ to clean."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "When true, only preview would_clean_paths without deleting anything."
+        },
+        "editing_session_id": {
+          "type": "string"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "editing_session_id",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

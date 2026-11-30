@@ -1,0 +1,514 @@
+{
+  "provenance": "Actual Image capability assembly on 5090 with explicit synthetic workflow discovery; no live provider or generation.",
+  "source_hashes": {
+    "src/artifacts.py": "8efc81e1007dad85571bb41dd5dcf224c6e955c611a44d05cc5224cb7a5fa293",
+    "src/business_authority.py": "4656e277c8591775fd8796258bff49f669ff674828b0a2435c0ee4b58460f38a",
+    "src/channel_authority.py": "a3e5594a85e5da7d209b71b95074f5c51d013d85414915de760f6ab59da74ba9",
+    "src/channel_discovery.py": "4ae64ffc53dd642edb38aa118d04303136d7dd0da3a9e6bc77befd65873c0614",
+    "src/channel_discovery_client.py": "5e2347653add961050e6c8779a30790ccf32953776a3707a04ecd29859ffa5c9",
+    "src/content_rating.py": "f84ec30dea1c08eeca92830e56d39297d3e034581516bdb9b42f2357fd587239",
+    "src/dashboard.py": "b65ee4d8ea56db120d2db1958cdb773d47e032580b6e1be3a2f87f977e31ebc3",
+    "src/execution_proof.py": "9b561e3553fbbd48140892bcdf39b81bc413d0c18179a0aebe5ee164d1a4ea42",
+    "src/faceswap.py": "bf28e358c1becc90c27e68ebbce773b4d02cc1e9902763a9357b89d17a22dc03",
+    "src/gpu_lease.py": "84d123c296994e3aef511d55942fdeb531f523feabc7404dce3a41b8b0cf1442",
+    "src/imports.py": "71526dc3d5859b4eb0e45f7b2ea8eba889beee1ea9f9febe81a7b876eaa69c65",
+    "src/project_paths.py": "bd19bb9105966571d4b495bd167bb0f075ac0be01ff6d89d33b83366723f1dcc",
+    "src/project_scope.py": "8e9497736e6d1ca3bc05aceb7cfa02303388854a888e7186dabaa15c72c21a7d",
+    "src/providers/__init__.py": "5384bfdb2df380b6557cc7a71d16891415bccaa87699406e236f752c6415389f",
+    "src/providers/channel.py": "e936efa0c28c01afefc67656fe2e1b01d76e6f2b759cdf2ec3c412cc6be1395c",
+    "src/providers/codex.py": "73ae4534b62add271e2d46420a79692565363aae28def5b9178fa2e771ed593b",
+    "src/providers/comfyui.py": "298aaef0e6b4827dd5db050a549eed5741b8fa544b1ff5a622b6c4e12ec9b058",
+    "src/providers/gemini.py": "4290a618f3b3b6e77733c37647a206722aa0bb7f4a27a1186def62f97323a734",
+    "src/providers/google_channel.py": "a8d619f300245293384cd083e03c306b2d8032221aad0336ef82a4299fc1e208",
+    "src/providers/google_flow.py": "1f92660aa5dfcc505a276af9ad9c8d539da494d340333e3e176ca635be08d190",
+    "src/providers/grok.py": "16376240983efd521b6a9437231acf7b604a52a5f7b0d18b9feb10f2943e7794",
+    "src/providers/moss.py": "afd19acbffa87e4c19c5a0271f9866f116649cf7f2cca64e98d73af059cf9376",
+    "src/queue.py": "c805b24a6ad7e624113022d8dd63f2a1cec05819262367682b9974e301347400",
+    "src/registry.py": "6f61ca6f1a05a1826301b192a72c5b7a91e18003d5fdf10204c9c9613663f64e",
+    "src/result_read.py": "2fb89f1a00392ea09efd61de2314d3d364a9c88c8aeecbc916648ed41b333394",
+    "src/server.py": "455307c235b39856e2c0a63cb8c725c52109cdbbfc069434424c88931a2f4f2d",
+    "src/static/index.html": "b67a7c6cbd01d4551709fd9303cad5f1184b012d461271cb2118e5a3e9c156b3",
+    "src/static/nano-banana.png": "1ef745873599fbefccf858aedf8211b8a7d406563d9c1d56464568e57366726b",
+    "src/tasks.py": "7933fda21dc9f046c3513fe054cf9685786f0ce7072fc0a01690d33a3fd8d556",
+    "src/transfer_authority.py": "12ddcee5a12adf759f4cbc18836ec845bc763a6329e1a0b76fc5203fb24ba690",
+    "pyproject.toml": "470daf8ad040cfa021cf3fd88c9f6000f50a45ea880ffbc04d1d95201bd250ac",
+    "tests/test_artifacts.py": "e0cc0094e2b63ad6e745126114e26043d0eb27fcb5744fafbbde426fbc81fdd3",
+    "tests/test_channel_authority.py": "c5ada366232bab811ca0575fd1b2f1f29fe77f2fe07096a79dc1de8de5dcfabb",
+    "tests/test_channel_discovery.py": "1d66308ccbbe33957feecb1873ae7e22dff7bef67cee9605e2868821118fae96",
+    "tests/test_channel_discovery_client.py": "4ba1d0fe03e72a7cf56a8224cf872adae373a4fbe19900d0ebce69a8ac80e6e6",
+    "tests/test_chatgpt_channel_queue.py": "2bb7cb581607df33041bed01f248b2da758228d597431b1e1fe4b5fd2e87de9d",
+    "tests/test_codex_provider.py": "057b52cc5a02f097452b6b01896300a3db4d004b2d73c2b13519107ed423e217",
+    "tests/test_comfyui_local_channel.py": "bf8be93c67e71baa3c4569020ccb52c191e4599ee9ffdcc9ee9a220e703d204f",
+    "tests/test_comfyui_step_authority.py": "46af786cbf79ff79502a239e2f8f69b6fb18dc47dc9093a913d4b21dd7a8c61f",
+    "tests/test_content_rating.py": "64442a822f597bfd5946f647d20aec3b52995544bfc2ca741d715b1df6d2bb00",
+    "tests/test_dashboard.py": "db6c1519e3471881bd3ba9aeade88a06e812749ba922e013d0d900e609b1d8bb",
+    "tests/test_dashboard_edit_inputs.py": "87d6de96c447b675b4bca8ea7c2912745a1afa4f515c98656de081f4af8339cb",
+    "tests/test_desktop_contract.py": "4e6818d9bbc06eea395fc32f73fda7ab184eef6abbacf722d8d7e7aa1c0ea516",
+    "tests/test_execution_proof.py": "37554e4d6b660505bbaa77e643cfd02eea322a95791973854ffd7463f0486dd5",
+    "tests/test_faceswap.py": "5614653d5cbfd93eca844309f64d97e49748047e921567bfcdb39976912f3124",
+    "tests/test_gemini_provider.py": "5e060e2681962447f85a2b59dba1519e7330b15abcef123bb901c3ec43852495",
+    "tests/test_google_channel.py": "fb9a995a24a241f74c3d1ff19e151beca82015fe02072883b2b25ccc7ef6d7cb",
+    "tests/test_google_flow.py": "29e5a13daae67a5b0fd4432f64350ef7e8d992b30a5d5ef7acbbe0d79015714f",
+    "tests/test_google_queue.py": "3fc4c541384226a00aab52520e11243f53d5677d71be1ccd135a940b0d786ef7",
+    "tests/test_grok.py": "0ac036003b420dced01af63013ebd8fc01a0f1b4d81e4014bba7eedcb82f69de",
+    "tests/test_grok_channel_queue.py": "512325f450a6044040de9d02336163b51cef0c04c670f9a9751e104fd940c8f4",
+    "tests/test_import_delete.py": "177ab0d390cef53fec5bd5a6be18a8091da044772ba2c78dc524f715dbce2e8a",
+    "tests/test_imports.py": "e3b243f73bf1a66ae522f2aa2afa909d849160b4cd2088924f451ad692232883",
+    "tests/test_moss_provider.py": "195d6f23123290c72e28a4d0c2f376c375cbb85ce0622e5d835fa56163e54ef1",
+    "tests/test_moss_scene_edit.py": "652d245a086ed109b0e769f61e3803d5037646b19e745100c4c3ba22e361b6ba",
+    "tests/test_project_scope.py": "d502db41d916346e47c50de5f156b3cd30f81b38b33589de26bcbcdfc8fce3ea",
+    "tests/test_queue.py": "720eeed6c0198e654528770eb737ebb20b9c6e20c45d0ebf8bdb4b9fa4d8b738",
+    "tests/test_registry.py": "81f0fd77319a3acf41a84b99d300a0b06b04b8dd7fdb2d2cda81728f6a69f922",
+    "tests/test_registry_auth.py": "b5bae361a4c25b2066232c5fade9f33f7eb300df76a6e257e696414c8d31f9d3",
+    "tests/test_result_read.py": "a650c84a2b568acedca4b4922d0f949d07cfa8ba9233a6140f8593cc95bd46d5",
+    "tests/test_scheduler_p1b.py": "57f8cd27566e0428c3cb187897b555867709660ec6cc10940d2cfe2b117d6c39",
+    "tests/test_server.py": "a4b38b2e22bf3d695b266f428572449daac9d3648da67e8479a90f631e8e67ea",
+    "tests/test_surface_authority.py": "a70ea91dc2a213a72f6a49033981485567beb8456f5e2a5fba0335d437c05aa9",
+    "tests/test_task_execution_guard.py": "4641f750c6aa560bd894b7c2deafc842a5f32fb1f5aa6143ffe8b3f9593ec19c",
+    "tests/test_task_search.py": "713242a1a84c64d03a61dd295fdcc30e46c16f40b150bd71a918723af5e3d4ff",
+    "tests/test_task_timing.py": "ac49c71dee4e4e10486ffcb6c7c8fe876333c9bf9c795c7d02d52e0d1c870814",
+    "tests/test_tasks.py": "c3d9dd5dbfc2385587c4720184b9210a488261a9443cd31820a13b409d25b821",
+    "tests/test_transfer_authority.py": "4bc9d5fc022433331b3525bf57fbe17169ac49a549de068ab45f84ebba42f040"
+  },
+  "data": {
+    "default_engine": "codex",
+    "engines": [
+      {
+        "engine": "codex",
+        "model": "gpt-image-2.6-sunburst",
+        "enabled": true
+      },
+      {
+        "engine": "gemini",
+        "model": "gemini-nano-banana-2.1",
+        "enabled": true,
+        "supported_models": [
+          "gemini-nano-banana-2.1",
+          "gemini-3-pro-image",
+          "gemini-3.1-flash-image",
+          "gemini-3.1-flash-lite-image"
+        ],
+        "model_catalog": [
+          {
+            "model_id": "gemini-nano-banana-2.1",
+            "display_name": "Nano Banana 2.1",
+            "official_title": "Gemini Nano Banana 2.1",
+            "model_logo": "nano-banana.png",
+            "model_logo_mime": "image/png",
+            "mark": "NB2",
+            "biz": "主力图像生成（默认）",
+            "price_per_image_usd": "0.0336",
+            "pricing_line": "Text: $1.50 / $7.50 · Image: Input $1.50 / Output $0.0336/张",
+            "release_meta": "发布: 2026-10-06 · 知识截止: 2025-01",
+            "desc": "Google 新一代 Flash 级高保真多模态生图与编辑模型 (Gemini Nano Banana 2.1)，兼具增强事实准确性、高视觉保真度与多轮一致性。"
+          },
+          {
+            "model_id": "gemini-3-pro-image",
+            "display_name": "Nano Banana Pro",
+            "official_title": "Gemini 3 Pro Image",
+            "model_logo": "nano-banana.png",
+            "model_logo_mime": "image/png",
+            "mark": "GP3",
+            "biz": "旗舰图像生成",
+            "price_per_image_usd": "0.134",
+            "pricing_line": "Text: $2.00 / $12.00 · Image: Input $2.00 / Output $0.134/张",
+            "release_meta": "发布: 2026-05-29 · 知识截止: 2025-01",
+            "desc": "Google 旗舰光学摄影感多模态生图与编辑模型 (Gemini 3 Pro Image)，具备强空间肢体理解与复杂长提示词遵循能力。"
+          },
+          {
+            "model_id": "gemini-3.1-flash-image",
+            "display_name": "Nano Banana 2",
+            "official_title": "Gemini 3.1 Flash Image",
+            "model_logo": "nano-banana.png",
+            "model_logo_mime": "image/png",
+            "mark": "GF3",
+            "biz": "极速图像生成",
+            "price_per_image_usd": "0.0672",
+            "pricing_line": "Text: $0.50 / $3.00 · Image: Input $0.50 / Output $0.0672/张",
+            "release_meta": "发布: 2026-05-29 · 知识截止: 2025-01",
+            "desc": "Google Pro 级视觉智能与 Flash 级效率生图底座 (Gemini 3.1 Flash Image)，支持多参考图融合与现实锚定生成。"
+          },
+          {
+            "model_id": "gemini-3.1-flash-lite-image",
+            "display_name": "Nano Banana 2 Lite",
+            "official_title": "Gemini 3.1 Flash Lite Image",
+            "model_logo": "nano-banana.png",
+            "model_logo_mime": "image/png",
+            "mark": "GFL",
+            "biz": "轻量规模生成",
+            "price_per_image_usd": "0.0336",
+            "pricing_line": "Text: $0.25 / $1.50 · Image: Input $0.25 / Output $0.0336/张",
+            "release_meta": "发布: 2026-07-01 · 知识截止: 2025-01",
+            "desc": "Google 最具性价比的轻量级图像生成与编辑底座 (Gemini 3.1 Flash Lite Image)，面向大规模高并发草图与分镜出图。"
+          }
+        ]
+      },
+      {
+        "engine": "grok",
+        "provider": "xai",
+        "model": "grok-imagine-image-2.0",
+        "enabled": false,
+        "configured": false,
+        "readiness": "not_checked",
+        "verification_status": "not_recorded",
+        "adapter_version": "grok-image-v1",
+        "modes": [
+          "generate",
+          "edit"
+        ],
+        "aspect_ratios": [
+          "16:9",
+          "9:16",
+          "1:1",
+          "4:3",
+          "3:4",
+          "2:3",
+          "3:2"
+        ],
+        "resolutions": [
+          "1k",
+          "2k"
+        ],
+        "max_reference_images": 1,
+        "inpaint": false
+      },
+      {
+        "engine": "google-flow",
+        "channel": "google-flow",
+        "model": "nano2",
+        "supported_models": [
+          "nano2",
+          "nano21",
+          "nano-pro"
+        ],
+        "adapter_version": "google-flow-channel-v1",
+        "enabled": false,
+        "budget_currency": "credits",
+        "project_write_authorization_required": true
+      },
+      {
+        "engine": "moss-image",
+        "model": "moss-image-sft-int8-convrot",
+        "provider": "self-hosted",
+        "enabled": true,
+        "requires_channel_account": false,
+        "budget_limit_required": false,
+        "capabilities": [
+          "text_to_image",
+          "reference_to_image",
+          "layout_to_image",
+          "bilingual_typography",
+          "face_identity_reference"
+        ],
+        "scene_edit": {
+          "configured": true,
+          "runtime_readiness": "not_checked",
+          "mode": "edit",
+          "entrypoint": "image.edit",
+          "max_style_references": 1,
+          "requires_runtime_edit": true,
+          "geometry_guarantee": false
+        },
+        "limits": {
+          "min_dimension": 512,
+          "max_dimension": 2048,
+          "dimension_multiple": 16,
+          "max_pixels": 2097152,
+          "default_width": 1024,
+          "default_height": 1024,
+          "min_steps": 1,
+          "max_steps": 50,
+          "default_steps": 50,
+          "default_cfg_scale": 3.0,
+          "default_sampler": "euler",
+          "default_scheduler": "simple",
+          "default_shift": 5.0,
+          "default_skip_single_layers": "22",
+          "max_layout_items": 32,
+          "max_reference_images": 3,
+          "max_face_references": 1,
+          "aspect_ratios": [
+            "1:1",
+            "16:9",
+            "9:16",
+            "4:3",
+            "3:4",
+            "2:3",
+            "3:2"
+          ],
+          "resolutions": [
+            "1k",
+            "2k"
+          ]
+        }
+      },
+      {
+        "engine": "comfyui",
+        "channel": "local",
+        "channel_name": "本地",
+        "source_badge": "本地",
+        "model": "comfyui:example@1.0.0",
+        "enabled": true,
+        "configured": true,
+        "supported_models": [
+          "comfyui:example@1.0.0"
+        ],
+        "model_catalog": [
+          {
+            "model_id": "comfyui:example@1.0.0",
+            "display_name": "example",
+            "official_name": "example@1.0.0",
+            "channel": "local",
+            "channel_name": "本地",
+            "source_badge": "本地",
+            "mark": "LOC",
+            "biz": "本地工作流 API",
+            "pricing_line": "本地算力 · 共享 GPU",
+            "release_meta": "v1.0.0 · strict · 显存预算 0 MiB",
+            "input_summary": "纯文本生成 (T2I) · 无参考图槽位",
+            "desc": "ComfyUI 已发布工作流 API（example@1.0.0），来源：本地。",
+            "operations": [
+              "generate"
+            ],
+            "endpoint_slug": "example",
+            "version": "1.0.0",
+            "published_api_id": null,
+            "vram_budget_mib": 0,
+            "reproducibility_level": "strict",
+            "seed_policy": "caller_or_random",
+            "exposed_inputs": [
+              {
+                "name": "steps",
+                "param_type": "integer",
+                "value_type": "integer",
+                "required": true,
+                "default": 20,
+                "minimum": 1,
+                "maximum": 50
+              },
+              {
+                "name": "strength",
+                "param_type": "number",
+                "value_type": "number",
+                "required": false,
+                "default": 0.5,
+                "min": 0,
+                "max": 1
+              },
+              {
+                "name": "prompt",
+                "param_type": "string",
+                "value_type": "string",
+                "required": true,
+                "min_length": 1,
+                "max_length": 4000
+              },
+              {
+                "name": "mode",
+                "param_type": "enum",
+                "value_type": "enum",
+                "required": false,
+                "default": "fast",
+                "enum_values": [
+                  "fast",
+                  "quality"
+                ]
+              },
+              {
+                "name": "flag",
+                "param_type": "boolean",
+                "value_type": "boolean",
+                "required": false,
+                "default": false
+              }
+            ],
+            "available": true,
+            "digest_compatible": "compatible",
+            "reason": null,
+            "worker_image_digest": null,
+            "expected_worker_image_digest": null,
+            "current_worker_image_digest": null,
+            "status_detail": "摘要一致（就绪）"
+          }
+        ],
+        "models": [
+          {
+            "model_id": "comfyui:example@1.0.0",
+            "display_name": "example",
+            "official_name": "example@1.0.0",
+            "channel": "local",
+            "channel_name": "本地",
+            "source_badge": "本地",
+            "mark": "LOC",
+            "biz": "本地工作流 API",
+            "pricing_line": "本地算力 · 共享 GPU",
+            "release_meta": "v1.0.0 · strict · 显存预算 0 MiB",
+            "input_summary": "纯文本生成 (T2I) · 无参考图槽位",
+            "desc": "ComfyUI 已发布工作流 API（example@1.0.0），来源：本地。",
+            "operations": [
+              "generate"
+            ],
+            "endpoint_slug": "example",
+            "version": "1.0.0",
+            "published_api_id": null,
+            "vram_budget_mib": 0,
+            "reproducibility_level": "strict",
+            "seed_policy": "caller_or_random",
+            "exposed_inputs": [
+              {
+                "name": "steps",
+                "param_type": "integer",
+                "value_type": "integer",
+                "required": true,
+                "default": 20,
+                "minimum": 1,
+                "maximum": 50
+              },
+              {
+                "name": "strength",
+                "param_type": "number",
+                "value_type": "number",
+                "required": false,
+                "default": 0.5,
+                "min": 0,
+                "max": 1
+              },
+              {
+                "name": "prompt",
+                "param_type": "string",
+                "value_type": "string",
+                "required": true,
+                "min_length": 1,
+                "max_length": 4000
+              },
+              {
+                "name": "mode",
+                "param_type": "enum",
+                "value_type": "enum",
+                "required": false,
+                "default": "fast",
+                "enum_values": [
+                  "fast",
+                  "quality"
+                ]
+              },
+              {
+                "name": "flag",
+                "param_type": "boolean",
+                "value_type": "boolean",
+                "required": false,
+                "default": false
+              }
+            ],
+            "available": true,
+            "digest_compatible": "compatible",
+            "reason": null,
+            "worker_image_digest": null,
+            "expected_worker_image_digest": null,
+            "current_worker_image_digest": null,
+            "status_detail": "摘要一致（就绪）"
+          }
+        ],
+        "published_workflows": [
+          {
+            "model_id": "comfyui:example@1.0.0",
+            "display_name": "example",
+            "official_name": "example@1.0.0",
+            "channel": "local",
+            "channel_name": "本地",
+            "source_badge": "本地",
+            "mark": "LOC",
+            "biz": "本地工作流 API",
+            "pricing_line": "本地算力 · 共享 GPU",
+            "release_meta": "v1.0.0 · strict · 显存预算 0 MiB",
+            "input_summary": "纯文本生成 (T2I) · 无参考图槽位",
+            "desc": "ComfyUI 已发布工作流 API（example@1.0.0），来源：本地。",
+            "operations": [
+              "generate"
+            ],
+            "endpoint_slug": "example",
+            "version": "1.0.0",
+            "published_api_id": null,
+            "vram_budget_mib": 0,
+            "reproducibility_level": "strict",
+            "seed_policy": "caller_or_random",
+            "exposed_inputs": [
+              {
+                "name": "steps",
+                "param_type": "integer",
+                "value_type": "integer",
+                "required": true,
+                "default": 20,
+                "minimum": 1,
+                "maximum": 50
+              },
+              {
+                "name": "strength",
+                "param_type": "number",
+                "value_type": "number",
+                "required": false,
+                "default": 0.5,
+                "min": 0,
+                "max": 1
+              },
+              {
+                "name": "prompt",
+                "param_type": "string",
+                "value_type": "string",
+                "required": true,
+                "min_length": 1,
+                "max_length": 4000
+              },
+              {
+                "name": "mode",
+                "param_type": "enum",
+                "value_type": "enum",
+                "required": false,
+                "default": "fast",
+                "enum_values": [
+                  "fast",
+                  "quality"
+                ]
+              },
+              {
+                "name": "flag",
+                "param_type": "boolean",
+                "value_type": "boolean",
+                "required": false,
+                "default": false
+              }
+            ],
+            "available": true,
+            "digest_compatible": "compatible",
+            "reason": null,
+            "worker_image_digest": null,
+            "expected_worker_image_digest": null,
+            "current_worker_image_digest": null,
+            "status_detail": "摘要一致（就绪）"
+          }
+        ]
+      }
+    ],
+    "content_rating": {
+      "supported": true,
+      "tool": "image.rate_content",
+      "rubric_version": "rubric v1.0",
+      "add_only": true
+    },
+    "service_version": "0.7.0",
+    "import": {
+      "formats": [
+        "image/jpeg",
+        "image/png",
+        "image/webp"
+      ],
+      "max_image_bytes": 20971520,
+      "max_single_call_bytes": 3145728,
+      "max_chunk_bytes": 524288,
+      "max_pixels": 50000000,
+      "stale_import_seconds": 86400,
+      "source_url": false,
+      "delete_tool": "image.import_delete"
+    }
+  }
+}

@@ -1,0 +1,1116 @@
+[
+  {
+    "name": "asset.import",
+    "description": "Import an approved S3 audio object into project-scoped Artifact storage after integrity verification.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "source_url": {
+          "title": "Source Url",
+          "type": "string"
+        },
+        "filename": {
+          "title": "Filename",
+          "type": "string"
+        },
+        "expected_sha256": {
+          "title": "Expected Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "source_url",
+        "filename",
+        "expected_sha256"
+      ],
+      "title": "asset_importArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "duet.instrumental",
+    "description": "Generate an instrumental on the approved duet timeline with ACE-Step base.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "plan_asset_id": {
+          "title": "Plan Asset Id",
+          "type": "string"
+        },
+        "seed": {
+          "default": 7,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "resume_task_asset_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resume Task Asset Id"
+        }
+      },
+      "required": [
+        "project_id",
+        "plan_asset_id"
+      ],
+      "title": "duet_instrumentalArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "duet.plan",
+    "description": "Save an immutable lyric-by-lyric female, male, and shared vocal timeline.",
+    "inputSchema": {
+      "$defs": {
+        "DuetLine": {
+          "properties": {
+            "section": {
+              "enum": [
+                "Intro",
+                "Verse",
+                "Pre-Chorus",
+                "Chorus",
+                "Bridge",
+                "Outro"
+              ],
+              "title": "Section",
+              "type": "string"
+            },
+            "voice": {
+              "enum": [
+                "female",
+                "male",
+                "both",
+                "instrumental"
+              ],
+              "title": "Voice",
+              "type": "string"
+            },
+            "text": {
+              "default": "",
+              "title": "Text",
+              "type": "string"
+            },
+            "bars": {
+              "default": 2,
+              "title": "Bars",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "section",
+            "voice"
+          ],
+          "title": "DuetLine",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/DuetLine"
+          },
+          "title": "Lines",
+          "type": "array"
+        },
+        "bpm": {
+          "title": "Bpm",
+          "type": "number"
+        },
+        "style": {
+          "title": "Style",
+          "type": "string"
+        },
+        "candidate_number": {
+          "title": "Candidate Number",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id",
+        "lines",
+        "bpm",
+        "style",
+        "candidate_number"
+      ],
+      "title": "duet_planArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "duet.preview",
+    "description": "Create a listening preview from the two distinct vocal tracks and instrumental.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "plan_asset_id": {
+          "title": "Plan Asset Id",
+          "type": "string"
+        },
+        "instrumental_asset_id": {
+          "title": "Instrumental Asset Id",
+          "type": "string"
+        },
+        "female_asset_id": {
+          "title": "Female Asset Id",
+          "type": "string"
+        },
+        "male_asset_id": {
+          "title": "Male Asset Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "plan_asset_id",
+        "instrumental_asset_id",
+        "female_asset_id",
+        "male_asset_id"
+      ],
+      "title": "duet_previewArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "duet.vocal",
+    "description": "Generate one independent female or male vocal layer over the duet instrumental.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "plan_asset_id": {
+          "title": "Plan Asset Id",
+          "type": "string"
+        },
+        "instrumental_asset_id": {
+          "title": "Instrumental Asset Id",
+          "type": "string"
+        },
+        "voice": {
+          "title": "Voice",
+          "type": "string"
+        },
+        "seed": {
+          "default": 7,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "resume_task_asset_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resume Task Asset Id"
+        }
+      },
+      "required": [
+        "project_id",
+        "plan_asset_id",
+        "instrumental_asset_id",
+        "voice"
+      ],
+      "title": "duet_vocalArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "lyrics.align",
+    "description": "Force-align approved lyric lines to a persisted project vocal artifact.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "vocal_asset_id": {
+          "title": "Vocal Asset Id",
+          "type": "string"
+        },
+        "lyrics": {
+          "title": "Lyrics",
+          "type": "string"
+        },
+        "language": {
+          "default": "zh",
+          "title": "Language",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "vocal_asset_id",
+        "lyrics"
+      ],
+      "title": "lyrics_alignArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "mix.master",
+    "description": "Mix and master approved project artifacts with aligned LRC text.\n\nMusic production rules:\nGenerate songs, whole-song candidates and new song sections with Music3 only. ACE-Step is for bounded edits of existing audio, not new composition or song extension. Current Music3 does not support reference-audio continuation; never silently switch models or call a new composition preservation of an accepted performance. For full-song requests generate a complete structure and review an internal excerpt; do not compose a closed short song and append unrelated tails.\nPreserving an accepted vocal means retaining that fixed performance, not merely its voice style. Before rearranging, establish the actual melody, tempo/beat grid, chord-change timeline and phrase boundaries from the source; prompt BPM/key are not measurements. A conditioned redraw can change harmony, rhythm and phrasing inside its region. Equal duration, unchanged vocal bytes and successful mixing do not prove musical compatibility.\nBefore presenting a rearranged song candidate, verify vocal-note/chord compatibility, beat phase, chord-change timing, phrase cadences and edit joins, and actually audition the combined section. Record evidence and unresolved items separately from technical checks. Diagnostic mixes may support this review but are not delivery candidates. If constraints or listening evidence are unavailable, report the gap and stop dependent generation/delivery; do not keep drawing random accompaniments or claim to have listened. User rejection prevents reuse as an accepted baseline and automatic mastering/selection.\nUse concise display names: work title, version number and necessary purpose only. Store parameters, lineage and lessons in metadata or concise records. Mark rejected versions rejected in the source Project and remove them from ordinary preview/results; retain immutable history without presenting failed work as a current candidate. Do not delete shared assets or historical bytes.\nThese are agent execution/review instructions, not server-side musical quality detection. Tool success and technical preflight readiness never constitute artistic approval.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "instrumental_asset_id": {
+          "title": "Instrumental Asset Id",
+          "type": "string"
+        },
+        "vocal_asset_id": {
+          "title": "Vocal Asset Id",
+          "type": "string"
+        },
+        "lyrics_lrc": {
+          "title": "Lyrics Lrc",
+          "type": "string"
+        },
+        "bpm": {
+          "title": "Bpm",
+          "type": "number"
+        },
+        "backing_vocal_asset_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Backing Vocal Asset Id"
+        },
+        "backing_gain_db": {
+          "default": -6.0,
+          "title": "Backing Gain Db",
+          "type": "number"
+        },
+        "additional_vocal_asset_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Additional Vocal Asset Ids"
+        },
+        "additional_vocal_gains_db": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Additional Vocal Gains Db"
+        },
+        "vocal_mode": {
+          "default": "solo",
+          "title": "Vocal Mode",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "instrumental_asset_id",
+        "vocal_asset_id",
+        "lyrics_lrc",
+        "bpm"
+      ],
+      "title": "mix_masterArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "mix.render",
+    "description": "Queue explicit multitrack premix without automatic mastering or vocal processing. Config tracks match artifact order; read music.production_capabilities.\n\nMusic production rules:\nGenerate songs, whole-song candidates and new song sections with Music3 only. ACE-Step is for bounded edits of existing audio, not new composition or song extension. Current Music3 does not support reference-audio continuation; never silently switch models or call a new composition preservation of an accepted performance. For full-song requests generate a complete structure and review an internal excerpt; do not compose a closed short song and append unrelated tails.\nPreserving an accepted vocal means retaining that fixed performance, not merely its voice style. Before rearranging, establish the actual melody, tempo/beat grid, chord-change timeline and phrase boundaries from the source; prompt BPM/key are not measurements. A conditioned redraw can change harmony, rhythm and phrasing inside its region. Equal duration, unchanged vocal bytes and successful mixing do not prove musical compatibility.\nBefore presenting a rearranged song candidate, verify vocal-note/chord compatibility, beat phase, chord-change timing, phrase cadences and edit joins, and actually audition the combined section. Record evidence and unresolved items separately from technical checks. Diagnostic mixes may support this review but are not delivery candidates. If constraints or listening evidence are unavailable, report the gap and stop dependent generation/delivery; do not keep drawing random accompaniments or claim to have listened. User rejection prevents reuse as an accepted baseline and automatic mastering/selection.\nUse concise display names: work title, version number and necessary purpose only. Store parameters, lineage and lessons in metadata or concise records. Mark rejected versions rejected in the source Project and remove them from ordinary preview/results; retain immutable history without presenting failed work as a current candidate. Do not delete shared assets or historical bytes.\nThese are agent execution/review instructions, not server-side musical quality detection. Tool success and technical preflight readiness never constitute artistic approval.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "audio_asset_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Audio Asset Ids",
+          "type": "array"
+        },
+        "config": {
+          "additionalProperties": true,
+          "title": "Config",
+          "type": "object"
+        }
+      },
+      "required": [
+        "project_id",
+        "request_id",
+        "audio_asset_ids",
+        "config"
+      ],
+      "title": "mix_renderArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "music.conditioning_check",
+    "description": "Validate ACE-Step local-edit conditioning without inference. Returns valid plus token counts and limits; valid=false requires explicit shortening before editing. Caption budget 192 tokens, formatted lyrics 1800; no silent truncation. Set ja for Japanese. This is not the Music3 generation budget.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "instructions": {
+          "title": "Instructions",
+          "type": "string"
+        },
+        "lyrics": {
+          "default": "",
+          "title": "Lyrics",
+          "type": "string"
+        },
+        "vocal_language": {
+          "default": "unknown",
+          "title": "Vocal Language",
+          "type": "string"
+        }
+      },
+      "required": [
+        "instructions"
+      ],
+      "title": "conditioning_checkArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "music.extend_resume",
+    "description": "Recover a failed/interrupted continuation from its recorded backend task. Never submits new inference or changes inputs. Completed/cancelled/active requests are returned unchanged. Partial publication requires inspection.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "request_id"
+      ],
+      "title": "music_extend_resumeArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "music.generate",
+    "description": "Generate an original song from lyrics and instructions; this is not performance-preserving rearrangement.\n\nMusic production rules:\nGenerate songs, whole-song candidates and new song sections with Music3 only. ACE-Step is for bounded edits of existing audio, not new composition or song extension. Current Music3 does not support reference-audio continuation; never silently switch models or call a new composition preservation of an accepted performance. For full-song requests generate a complete structure and review an internal excerpt; do not compose a closed short song and append unrelated tails.\nPreserving an accepted vocal means retaining that fixed performance, not merely its voice style. Before rearranging, establish the actual melody, tempo/beat grid, chord-change timeline and phrase boundaries from the source; prompt BPM/key are not measurements. A conditioned redraw can change harmony, rhythm and phrasing inside its region. Equal duration, unchanged vocal bytes and successful mixing do not prove musical compatibility.\nBefore presenting a rearranged song candidate, verify vocal-note/chord compatibility, beat phase, chord-change timing, phrase cadences and edit joins, and actually audition the combined section. Record evidence and unresolved items separately from technical checks. Diagnostic mixes may support this review but are not delivery candidates. If constraints or listening evidence are unavailable, report the gap and stop dependent generation/delivery; do not keep drawing random accompaniments or claim to have listened. User rejection prevents reuse as an accepted baseline and automatic mastering/selection.\nUse concise display names: work title, version number and necessary purpose only. Store parameters, lineage and lessons in metadata or concise records. Mark rejected versions rejected in the source Project and remove them from ordinary preview/results; retain immutable history without presenting failed work as a current candidate. Do not delete shared assets or historical bytes.\nThese are agent execution/review instructions, not server-side musical quality detection. Tool success and technical preflight readiness never constitute artistic approval.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "lyrics": {
+          "title": "Lyrics",
+          "type": "string"
+        },
+        "instructions": {
+          "title": "Instructions",
+          "type": "string"
+        },
+        "candidate_number": {
+          "title": "Candidate Number",
+          "type": "integer"
+        },
+        "seed": {
+          "default": 7,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "max_duration_seconds": {
+          "default": 200.0,
+          "title": "Max Duration Seconds",
+          "type": "number"
+        }
+      },
+      "required": [
+        "project_id",
+        "lyrics",
+        "instructions",
+        "candidate_number"
+      ],
+      "title": "music_generateArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "music.instrument_render",
+    "description": "Render an original synth stem from timed notes. Read music.production_capabilities; derive timing and harmony from the actual source when adding to an existing performance.\n\nMusic production rules:\nGenerate songs, whole-song candidates and new song sections with Music3 only. ACE-Step is for bounded edits of existing audio, not new composition or song extension. Current Music3 does not support reference-audio continuation; never silently switch models or call a new composition preservation of an accepted performance. For full-song requests generate a complete structure and review an internal excerpt; do not compose a closed short song and append unrelated tails.\nPreserving an accepted vocal means retaining that fixed performance, not merely its voice style. Before rearranging, establish the actual melody, tempo/beat grid, chord-change timeline and phrase boundaries from the source; prompt BPM/key are not measurements. A conditioned redraw can change harmony, rhythm and phrasing inside its region. Equal duration, unchanged vocal bytes and successful mixing do not prove musical compatibility.\nBefore presenting a rearranged song candidate, verify vocal-note/chord compatibility, beat phase, chord-change timing, phrase cadences and edit joins, and actually audition the combined section. Record evidence and unresolved items separately from technical checks. Diagnostic mixes may support this review but are not delivery candidates. If constraints or listening evidence are unavailable, report the gap and stop dependent generation/delivery; do not keep drawing random accompaniments or claim to have listened. User rejection prevents reuse as an accepted baseline and automatic mastering/selection.\nUse concise display names: work title, version number and necessary purpose only. Store parameters, lineage and lessons in metadata or concise records. Mark rejected versions rejected in the source Project and remove them from ordinary preview/results; retain immutable history without presenting failed work as a current candidate. Do not delete shared assets or historical bytes.\nThese are agent execution/review instructions, not server-side musical quality detection. Tool success and technical preflight readiness never constitute artistic approval.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "config": {
+          "additionalProperties": true,
+          "title": "Config",
+          "type": "object"
+        }
+      },
+      "required": [
+        "project_id",
+        "request_id",
+        "config"
+      ],
+      "title": "instrument_renderArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "music.list",
+    "description": "List music tasks and artifacts with pagination (NSFW items are unconditionally excluded).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Id"
+        },
+        "operation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Operation"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status"
+        },
+        "limit": {
+          "default": 50,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "title": "music_listArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "music.production_cancel",
+    "description": "Cancel queued work or suppress output publication after an active bounded DSP call returns. Cancelling is not yet cancelled.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "request_id"
+      ],
+      "title": "production_cancelArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "music.production_capabilities",
+    "description": "Read live JSON Schemas and limits for voice.tune/process, music.instrument_render and mix.render. Config must match the selected schema.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "production_capabilitiesArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "music.production_status",
+    "description": "Recover a production request and its immutable artifacts. Poll the original request_id; never resubmit unknown work.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "request_id"
+      ],
+      "title": "production_statusArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "music.rate_content",
+    "description": "Record an add-only assessment using the real current project writer.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "version_id": {
+          "title": "Version Id",
+          "type": "string"
+        },
+        "rating": {
+          "title": "Rating",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "reasons": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reasons"
+        },
+        "rubric_version": {
+          "default": "rubric v1.0",
+          "title": "Rubric Version",
+          "type": "string"
+        },
+        "evaluator_model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Evaluator Model"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Id"
+        }
+      },
+      "required": [
+        "version_id",
+        "rating"
+      ],
+      "title": "music_rate_contentArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "music.redraw",
+    "description": "ACE-Step edits an existing bounded region only; never use it to compose new verses or extend a song. Use music.conditioning_check first (caption 192 tokens, lyrics 1800), and set vocal_language explicitly (ja for Japanese). Crossfade_seconds governs the final local PCM splice; backend preservation_mode resolves its own latent blending. In-region harmony and rhythm are not guaranteed preserved.\n\nMusic production rules:\nGenerate songs, whole-song candidates and new song sections with Music3 only. ACE-Step is for bounded edits of existing audio, not new composition or song extension. Current Music3 does not support reference-audio continuation; never silently switch models or call a new composition preservation of an accepted performance. For full-song requests generate a complete structure and review an internal excerpt; do not compose a closed short song and append unrelated tails.\nPreserving an accepted vocal means retaining that fixed performance, not merely its voice style. Before rearranging, establish the actual melody, tempo/beat grid, chord-change timeline and phrase boundaries from the source; prompt BPM/key are not measurements. A conditioned redraw can change harmony, rhythm and phrasing inside its region. Equal duration, unchanged vocal bytes and successful mixing do not prove musical compatibility.\nBefore presenting a rearranged song candidate, verify vocal-note/chord compatibility, beat phase, chord-change timing, phrase cadences and edit joins, and actually audition the combined section. Record evidence and unresolved items separately from technical checks. Diagnostic mixes may support this review but are not delivery candidates. If constraints or listening evidence are unavailable, report the gap and stop dependent generation/delivery; do not keep drawing random accompaniments or claim to have listened. User rejection prevents reuse as an accepted baseline and automatic mastering/selection.\nUse concise display names: work title, version number and necessary purpose only. Store parameters, lineage and lessons in metadata or concise records. Mark rejected versions rejected in the source Project and remove them from ordinary preview/results; retain immutable history without presenting failed work as a current candidate. Do not delete shared assets or historical bytes.\nThese are agent execution/review instructions, not server-side musical quality detection. Tool success and technical preflight readiness never constitute artistic approval.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "audio_asset_id": {
+          "title": "Audio Asset Id",
+          "type": "string"
+        },
+        "start_seconds": {
+          "title": "Start Seconds",
+          "type": "number"
+        },
+        "end_seconds": {
+          "title": "End Seconds",
+          "type": "number"
+        },
+        "instructions": {
+          "title": "Instructions",
+          "type": "string"
+        },
+        "revision_number": {
+          "title": "Revision Number",
+          "type": "integer"
+        },
+        "lyrics": {
+          "default": "",
+          "title": "Lyrics",
+          "type": "string"
+        },
+        "seed": {
+          "default": 7,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "crossfade_seconds": {
+          "default": 1.0,
+          "title": "Crossfade Seconds",
+          "type": "number"
+        },
+        "preservation_mode": {
+          "default": "balanced",
+          "title": "Preservation Mode",
+          "type": "string"
+        },
+        "edit_strength": {
+          "default": 0.5,
+          "title": "Edit Strength",
+          "type": "number"
+        },
+        "vocal_language": {
+          "default": "unknown",
+          "title": "Vocal Language",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "audio_asset_id",
+        "start_seconds",
+        "end_seconds",
+        "instructions",
+        "revision_number"
+      ],
+      "title": "music_redrawArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "music.result",
+    "description": "Retrieve generated music artifacts, LRC lyrics, and download paths for a completed task (NSFW items are excluded).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "title": "music_resultArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "music.status",
+    "description": "Query status and metadata of a music task (NSFW tasks return NOT_FOUND).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "title": "music_statusArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "stems.separate",
+    "description": "Separate a persisted project audio artifact into instrumental and dry vocal artifacts.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "audio_asset_id": {
+          "title": "Audio Asset Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "audio_asset_id"
+      ],
+      "title": "stems_separateArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "voice.convert",
+    "description": "Convert a dry vocal artifact with an installed approved RVC model and explicit quality controls.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "audio_asset_id": {
+          "title": "Audio Asset Id",
+          "type": "string"
+        },
+        "model_id": {
+          "title": "Model Id",
+          "type": "string"
+        },
+        "pitch_shift": {
+          "default": 0,
+          "title": "Pitch Shift",
+          "type": "integer"
+        },
+        "f0_method": {
+          "default": "rmvpe",
+          "title": "F0 Method",
+          "type": "string"
+        },
+        "index_rate": {
+          "default": 0.66,
+          "title": "Index Rate",
+          "type": "number"
+        },
+        "filter_radius": {
+          "default": 3,
+          "title": "Filter Radius",
+          "type": "integer"
+        },
+        "rms_mix_rate": {
+          "default": 1.0,
+          "title": "Rms Mix Rate",
+          "type": "number"
+        },
+        "protect": {
+          "default": 0.33,
+          "title": "Protect",
+          "type": "number"
+        }
+      },
+      "required": [
+        "project_id",
+        "audio_asset_id",
+        "model_id"
+      ],
+      "title": "voice_convertArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "voice.prepare",
+    "description": "Prepare 1-20 authorized recordings as deterministic RVC training material for human review.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "audio_asset_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Audio Asset Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "project_id",
+        "audio_asset_ids"
+      ],
+      "title": "voice_prepareArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "voice.process",
+    "description": "Queue an ordered vocal effect chain. Vocoder requires a separate carrier artifact; no reference-singer cloning. Discover config via music.production_capabilities.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "audio_asset_id": {
+          "title": "Audio Asset Id",
+          "type": "string"
+        },
+        "config": {
+          "additionalProperties": true,
+          "title": "Config",
+          "type": "object"
+        },
+        "carrier_asset_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Carrier Asset Id"
+        }
+      },
+      "required": [
+        "project_id",
+        "request_id",
+        "audio_asset_id",
+        "config"
+      ],
+      "title": "vocal_processArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "voice.train",
+    "description": "Train a new RVC model from an authorized recording artifact and persist its package outputs.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "audio_asset_id": {
+          "title": "Audio Asset Id",
+          "type": "string"
+        },
+        "model_id": {
+          "title": "Model Id",
+          "type": "string"
+        },
+        "epochs": {
+          "default": 200,
+          "title": "Epochs",
+          "type": "integer"
+        },
+        "batch_size": {
+          "default": 4,
+          "title": "Batch Size",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id",
+        "audio_asset_id",
+        "model_id"
+      ],
+      "title": "voice_trainArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "voice.tune",
+    "description": "Queue independent WORLD pitch correction. Read music.production_capabilities for config, including target notes, scale, retune speed and formants.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "audio_asset_id": {
+          "title": "Audio Asset Id",
+          "type": "string"
+        },
+        "config": {
+          "additionalProperties": true,
+          "title": "Config",
+          "type": "object"
+        }
+      },
+      "required": [
+        "project_id",
+        "request_id",
+        "audio_asset_id",
+        "config"
+      ],
+      "title": "vocal_tuneArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "workflow.preflight",
+    "description": "Check technical readiness, voice-model availability and redraw capability. Readiness is not musical approval.\n\nMusic production rules:\nGenerate songs, whole-song candidates and new song sections with Music3 only. ACE-Step is for bounded edits of existing audio, not new composition or song extension. Current Music3 does not support reference-audio continuation; never silently switch models or call a new composition preservation of an accepted performance. For full-song requests generate a complete structure and review an internal excerpt; do not compose a closed short song and append unrelated tails.\nPreserving an accepted vocal means retaining that fixed performance, not merely its voice style. Before rearranging, establish the actual melody, tempo/beat grid, chord-change timeline and phrase boundaries from the source; prompt BPM/key are not measurements. A conditioned redraw can change harmony, rhythm and phrasing inside its region. Equal duration, unchanged vocal bytes and successful mixing do not prove musical compatibility.\nBefore presenting a rearranged song candidate, verify vocal-note/chord compatibility, beat phase, chord-change timing, phrase cadences and edit joins, and actually audition the combined section. Record evidence and unresolved items separately from technical checks. Diagnostic mixes may support this review but are not delivery candidates. If constraints or listening evidence are unavailable, report the gap and stop dependent generation/delivery; do not keep drawing random accompaniments or claim to have listened. User rejection prevents reuse as an accepted baseline and automatic mastering/selection.\nUse concise display names: work title, version number and necessary purpose only. Store parameters, lineage and lessons in metadata or concise records. Mark rejected versions rejected in the source Project and remove them from ordinary preview/results; retain immutable history without presenting failed work as a current candidate. Do not delete shared assets or historical bytes.\nThese are agent execution/review instructions, not server-side musical quality detection. Tool success and technical preflight readiness never constitute artistic approval.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "workflow": {
+          "title": "Workflow",
+          "type": "string"
+        },
+        "voice_source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voice Source"
+        },
+        "voice_model_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voice Model Id"
+        },
+        "require_local_redraw": {
+          "default": false,
+          "title": "Require Local Redraw",
+          "type": "boolean"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Id"
+        }
+      },
+      "required": [
+        "workflow"
+      ],
+      "title": "workflow_preflightArguments",
+      "type": "object"
+    }
+  }
+]
