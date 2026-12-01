@@ -175,6 +175,7 @@ func (g *Gateway) ListTools() []ToolDefinition {
 	out := []ToolDefinition{}
 	for _, r := range g.services {
 		for _, tool := range r.Tools {
+			tool.InputSchema = explicitComposedObjectDefault(tool.InputSchema)
 			if archiveGuidanceDomain(r.Domain) {
 				tool.Description += "\n\n" + projectArchiveToolHint
 			}

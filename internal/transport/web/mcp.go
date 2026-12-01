@@ -49,11 +49,16 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		if gateway != nil {
 			tools = gateway.ListTools()
 		}
+		tools = s.withBlenderBridgeTools(tools)
 		mcprpc.Result(c.Writer, request, map[string]any{"tools": tools})
 	case "tools/call":
-		name, args, _, e := request.Call()
+		name, args, raw, e := request.Call()
 		if e != nil {
 			mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Invalid tool parameters")
+			return
+		}
+		if mcp.BlenderBridgeTool(name) {
+			s.callBlenderBridge(c, request, principal, name, raw)
 			return
 		}
 		if gateway == nil {

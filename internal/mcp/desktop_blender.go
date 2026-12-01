@@ -61,12 +61,7 @@ func NewDesktopBlender(g *Gateway, c *desktopconnection.CredentialConsumer, p De
 		return nil, project.ErrInvalid
 	}
 	d := &DesktopBlender{gateway: g, consumer: c, policy: p, definitions: map[string]ToolDefinition{}, validators: map[string]*jsonschema.Schema{}}
-	alias := map[string]any{"type": "string", "pattern": desktopBlenderAlias.String()}
-	for _, tool := range []ToolDefinition{
-		{Name: "blender.instances", Description: "List Blender instances currently authorized for you. Use the instance explicitly requested by the user; never switch instances on failure.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}},
-		{Name: "blender.tools", Description: "Discover the original tools for a specified authorized Blender instance before calling them.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"instance_alias": alias}, "required": []string{"instance_alias"}, "additionalProperties": false}},
-		{Name: "blender.call", Description: "Call an original tool on the specified Blender instance. Use tool_name and unchanged arguments from blender.tools, preserving session and idempotency keys. Recover unknown operations instead of repeating writes.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"instance_alias": alias, "tool_name": map[string]any{"type": "string", "enum": desktopBlenderNames}, "arguments": map[string]any{"type": "object"}}, "required": []string{"instance_alias", "tool_name", "arguments"}, "additionalProperties": false}},
-	} {
+	for _, tool := range BlenderBridgeTools() {
 		// Normalize constructed arrays to JSON values, as with discovered schemas.
 		raw, err := json.Marshal(tool)
 		if err != nil || json.Unmarshal(raw, &tool) != nil {
