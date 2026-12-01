@@ -67,7 +67,11 @@ func TestNonManagerCanReachOnlyExactContentBusinessRules(t *testing.T) {
 		release.DeclarationDigest = sum(data)
 		prefix := "/api/v1/" + app + "/"
 		release.Rules = []Rule{}
-		for _, op := range []string{"review/open", "review/append", "review/status", "list"} {
+		operations := []string{"review/open", "review/append", "review/status", "list"}
+		if app == "project" {
+			operations = append(operations, "crew_task_list", "crew_task_opinions")
+		}
+		for _, op := range operations {
 			release.Rules = append(release.Rules, Rule{Method: "POST", Path: prefix + op, UpstreamPath: prefix + op, MaxBody: 1024})
 		}
 		release.Rules = append(release.Rules,
@@ -77,17 +81,20 @@ func TestNonManagerCanReachOnlyExactContentBusinessRules(t *testing.T) {
 			Rule{Method: "GET", Path: "/management", UpstreamPath: "/management", RequireManage: true})
 		f.write(t)
 		binding, err := f.source.Lookup(context.Background(), f.actor, "install-a")
-		if err != nil || len(binding.Rules) != 4 {
+		if err != nil || len(binding.Rules) != len(operations) {
 			t.Fatal("business permissions mixed with installation management", err, len(binding.Rules))
 		}
 		for _, rule := range binding.Rules {
-			if !strings.HasPrefix(rule.Path, prefix+"review/") && rule.Path != prefix+"list" {
+			if !strings.HasPrefix(rule.Path, prefix+"review/") && rule.Path != prefix+"list" &&
+				rule.Path != prefix+"crew_task_list" && rule.Path != prefix+"crew_task_opinions" {
 				t.Fatal("unexpected rule retained")
 			}
 		}
 		for _, rule := range []Rule{
 			{Method: "POST", Path: prefix + "review/open", UpstreamPath: prefix + "review/open", RequireManage: true},
 			{Method: "POST", Path: prefix + "review/open", UpstreamPath: "/other"},
+			{Method: "POST", Path: prefix + "crew_task_list", UpstreamPath: "/other"},
+			{Method: "POST", Path: prefix + "crew_task_opinions", UpstreamPath: prefix + "crew_task_opinions", RequireManage: true},
 		} {
 			if contentBusinessRule(app, rule) {
 				t.Fatal("explicit restriction bypassed")

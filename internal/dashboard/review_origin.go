@@ -51,7 +51,8 @@ func contentBusinessRule(appID string, rule Rule) bool {
 	}
 	switch appID {
 	case "project":
-		return rule.Path == "/api/v1/project/list" || rule.Path == "/api/v1/project/open"
+		return rule.Path == "/api/v1/project/list" || rule.Path == "/api/v1/project/open" ||
+			rule.Path == "/api/v1/project/crew_task_list" || rule.Path == "/api/v1/project/crew_task_opinions"
 	case "world":
 		return rule.Path == "/api/v1/world/list" || rule.Path == "/api/v1/world/get"
 	}
