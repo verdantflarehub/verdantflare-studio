@@ -189,8 +189,8 @@ onBeforeUnmount(() => {
     </nav>
     <div class="side-spacer"></div>
     <div class="utilities">
-      <button class="utility account" :title="host.displayName + '，' + loginStatus" :aria-label="host.displayName + '，' + loginStatus + '，账号与设置'" :aria-current="route.path === '/settings' ? 'page' : undefined" @click="account">
-        <span class="avatar">{{ host.avatar }}</span><span class="utility-label username">{{ host.displayName }}</span><span class="status-text">{{ loginStatus }}</span><NavigationIcon name="chevron" />
+      <button class="utility account" :title="'账号与设置 · ' + host.displayName + '，' + loginStatus" :aria-label="host.displayName + '，' + loginStatus + '，账号与设置'" :aria-current="route.path === '/settings' ? 'page' : undefined" @click="account">
+        <span class="avatar">{{ host.avatar }}</span><span class="utility-label account-copy"><span class="username">{{ host.displayName }}</span><small>账号与设置</small></span><span class="status-text" hidden>{{ loginStatus }}</span><NavigationIcon name="chevron" />
       </button>
       <button class="utility station" :title="host.clusterName + '，' + stationStatus" :aria-label="host.clusterName + '，' + stationStatus + '，查看状态'" @click="station">
         <NavigationIcon name="server" /><span class="utility-label station-name">{{ host.clusterName }}</span><span class="status-text">{{ stationStatus }}</span><i class="status-dot" :class="{ ready: stationStatus === '已就绪' }" aria-hidden="true"></i>
@@ -245,7 +245,9 @@ onBeforeUnmount(() => {
 .utility>.chevron { width:14px; height:14px; }
 .utility-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .username,.station-name { color:var(--ink); }
-.account { margin:4px 0 10px; }
+.account { margin:4px 0 10px; grid-template-columns:30px minmax(0,1fr) 14px; }
+.account-copy { display:flex; flex-direction:column; }
+.account-copy small { font-size:11px; color:var(--muted); line-height:1.6; }
 .avatar { width:30px; height:30px; border-radius:50%; background:var(--shell-button); display:grid; place-items:center; color:var(--ink); font-size:12px; }
 .status-text { font-size:11px; text-align:left; line-height:16px; }
 .status-dot { justify-self:center; width:5px; height:5px; border-radius:50%; background:var(--muted); }

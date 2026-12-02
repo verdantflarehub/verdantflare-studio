@@ -135,6 +135,15 @@ func (s *Station) Call(ctx context.Context, token string, in Request) Result {
 	if err != nil {
 		return Error(503, "SERVICE_UNAVAILABLE")
 	}
+	if path == "/identity/me" && resp.StatusCode == 403 {
+		resp.Body.Close()
+		business := req.Clone(ctx)
+		business.URL.Path = "/identity/business-me"
+		resp, err = client.Do(business)
+		if err != nil {
+			return Error(503, "SERVICE_UNAVAILABLE")
+		}
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode == 204 {
 		return Result{Status: 204, Data: json.RawMessage(`{}`), RequestID: id}

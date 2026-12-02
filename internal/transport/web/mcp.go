@@ -33,12 +33,34 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		mcprpc.Reject(c.Writer, c.Request, empty, 400, -32700, "Invalid JSON-RPC request")
 		return
 	}
-	if mcprpc.CommonWithInstructions(c.Writer, request, "verdantflare-studio", "0.1.0", mcp.ProjectArchiveInstructions) {
-		return
-	}
 	s.mu.Lock()
 	gateway := s.mcpGateway
 	s.mu.Unlock()
+	profiles := c.Request.Header.Values("X-VF-MCP-Tool-Names")
+	if len(profiles) > 1 || (len(profiles) == 1 && profiles[0] != mcp.PortableToolNameProfile) {
+		mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Unsupported tool-name profile")
+		return
+	}
+	portable := len(profiles) == 1
+	var directory mcp.PortableToolDirectory
+	var meta map[string]any
+	instructions := mcp.ProjectArchiveInstructions
+	if portable {
+		tools := []mcp.ToolDefinition{}
+		if gateway != nil {
+			tools = gateway.ListTools()
+		}
+		directory, e = mcp.PortableTools(s.withBlenderBridgeTools(tools))
+		if e != nil {
+			mcprpc.Reject(c.Writer, c.Request, request, 503, -32001, "Tool-name profile unavailable")
+			return
+		}
+		meta = map[string]any{mcp.ToolNameProfileKey: mcp.PortableToolNameProfile}
+		instructions += "\nUse the loaded tool marked 'VF canonical tool: <canonical name>.' when a skill names that canonical operation. Never guess aliases or change arguments."
+	}
+	if mcprpc.CommonWithMetadata(c.Writer, request, "verdantflare-studio", "0.1.0", instructions, meta) {
+		return
+	}
 	switch request.Method {
 	case "tools/list":
 		if len(request.ID) == 0 {
@@ -50,12 +72,24 @@ func (s *Server) mcpHandler(c *gin.Context) {
 			tools = gateway.ListTools()
 		}
 		tools = s.withBlenderBridgeTools(tools)
+		if portable {
+			mcprpc.Result(c.Writer, request, map[string]any{"tools": directory.Tools, "_meta": map[string]any{mcp.ToolNameProfileKey: mcp.PortableToolNameProfile, mcp.ToolNameDigestKey: directory.Digest}})
+			return
+		}
 		mcprpc.Result(c.Writer, request, map[string]any{"tools": tools})
 	case "tools/call":
 		name, args, raw, e := request.Call()
 		if e != nil {
 			mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Invalid tool parameters")
 			return
+		}
+		if portable {
+			canonical, ok := directory.Canonical[name]
+			if !ok {
+				mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Unknown tool name for selected profile")
+				return
+			}
+			name = canonical
 		}
 		if mcp.BlenderBridgeTool(name) {
 			s.callBlenderBridge(c, request, principal, name, raw)

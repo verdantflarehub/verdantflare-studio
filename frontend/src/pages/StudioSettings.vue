@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { request } from '../platform/client'
 import { useHostStore } from '../platform/hostStore'
 import DesktopOAuthConsent from '../components/DesktopOAuthConsent.vue'
-import WorkBuddyConnection from '../components/WorkBuddyConnection.vue'
+import DesktopSkillOnboarding from '../components/DesktopSkillOnboarding.vue'
 import {
   NSFW_MAX_TTL_MS,
   formatClockTime,
@@ -146,7 +146,7 @@ onBeforeUnmount(() => {
   <main class="main settings-main">
     <header class="page-heading">
       <h1>账号与设置</h1>
-      <p>管理当前账号与本机内容显示偏好。</p>
+      <p>管理当前账号、智能体连接与本机内容显示偏好。</p>
     </header>
 
     <section class="settings-card" aria-labelledby="settings-account-title">
@@ -171,7 +171,7 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <WorkBuddyConnection />
+    <DesktopSkillOnboarding />
 
     <section class="settings-card" aria-labelledby="settings-content-group-title">
       <header id="settings-content-group-title">内容显示</header>

@@ -106,10 +106,15 @@ func TestProjectDiscoveryAndCallsNeedOnlyUserBearer(t *testing.T) {
 	}
 	router, server := NewServer(bearerStation(t, token), "https://studio.example", fstest.MapFS{})
 	server.SetMCPGateway(gateway)
+	profile := ""
+	requestPath := "/mcp"
 	call := func(body string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("POST", "/mcp", strings.NewReader(body))
+		r := httptest.NewRequest("POST", requestPath, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Authorization", "Bearer "+token)
+		if profile != "" {
+			r.Header.Set("X-VF-MCP-Tool-Names", profile)
+		}
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, r)
 		return w
@@ -134,5 +139,33 @@ func TestProjectDiscoveryAndCallsNeedOnlyUserBearer(t *testing.T) {
 	}
 	if len(calls) != 3 {
 		t.Fatal("business calls missing or repeated")
+	}
+	profile = mcp.PortableToolNameProfile
+	w = call(`{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), mcp.ToolNameProfileKey) {
+		t.Fatal("profile not negotiated", w.Code)
+	}
+	w = call(`{"jsonrpc":"2.0","id":4,"method":"tools/list"}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"name":"project__list"`) || !strings.Contains(w.Body.String(), mcp.ToolNameDigestKey) {
+		t.Fatal("portable directory unavailable", w.Code)
+	}
+	w = call(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"project__list","arguments":{}}}`)
+	if w.Code != 200 || len(calls) != 4 || calls[3] != "project.list" {
+		t.Fatal("portable dispatch did not preserve canonical operation", w.Code)
+	}
+	w = call(`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"project.list","arguments":{}}}`)
+	if w.Code != 400 || len(calls) != 4 {
+		t.Fatal("wrong-profile tool reached provider", w.Code)
+	}
+	profile = "portable-v1, portable-v1"
+	w = call(`{"jsonrpc":"2.0","id":7,"method":"tools/list"}`)
+	if w.Code != 400 || len(calls) != 4 {
+		t.Fatal("merged profile accepted", w.Code)
+	}
+	profile = ""
+	requestPath = "/studio/mcp/portable-v1"
+	w = call(`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"project__list","arguments":{}}}`)
+	if w.Code != 200 || len(calls) != 5 || calls[4] != "project.list" {
+		t.Fatal("fixed compatibility entry failed", w.Code)
 	}
 }

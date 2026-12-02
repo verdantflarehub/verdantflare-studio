@@ -203,6 +203,15 @@ func (s *Station) verifiedIdentity(ctx context.Context, token, requestID string)
 	if err != nil {
 		return identityContext{}, 503
 	}
+	if result.StatusCode == 403 {
+		result.Body.Close()
+		business := request.Clone(ctx)
+		business.URL.Path = "/identity/business-me"
+		result, err = s.client.Do(business)
+		if err != nil {
+			return identityContext{}, 503
+		}
+	}
 	defer result.Body.Close()
 	if result.StatusCode == 401 || result.StatusCode == 403 {
 		return identityContext{}, 401

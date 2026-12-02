@@ -172,6 +172,11 @@ func Common(w http.ResponseWriter, r Request, name, version string) bool {
 
 // CommonWithInstructions exposes host workflow guidance during MCP initialization.
 func CommonWithInstructions(w http.ResponseWriter, r Request, name, version, instructions string) bool {
+	return CommonWithMetadata(w, r, name, version, instructions, nil)
+}
+
+// CommonWithMetadata preserves the legacy response when no profile is selected.
+func CommonWithMetadata(w http.ResponseWriter, r Request, name, version, instructions string, meta map[string]any) bool {
 	switch r.Method {
 	case "initialize":
 		if len(r.ID) == 0 {
@@ -192,6 +197,9 @@ func CommonWithInstructions(w http.ResponseWriter, r Request, name, version, ins
 		result := map[string]any{"protocolVersion": v, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]string{"name": name, "version": version}}
 		if instructions != "" {
 			result["instructions"] = instructions
+		}
+		if len(meta) > 0 {
+			result["_meta"] = meta
 		}
 		Result(w, r, result)
 	case "notifications/initialized":
