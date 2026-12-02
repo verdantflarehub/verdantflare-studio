@@ -28,6 +28,10 @@ const DefaultTimeout = 30 * time.Second
 // window. Keep this exception local to that tool and honor request cancellation.
 const ImageFaceSwapTimeout = 3 * time.Minute
 
+// Image long-poll wait (image.wait and optional wait_seconds on create/edit/inpaint)
+// caps server-side wait at 120 seconds; allow headroom for transport and serialization.
+const ImageWaitTimeout = 3 * time.Minute
+
 type ToolDefinition struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
@@ -377,6 +381,10 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	} else if name == "image.faceswap" {
 		copy := *client
 		copy.Timeout = ImageFaceSwapTimeout
+		client = &copy
+	} else if name == "image.wait" || name == "image.create" || name == "image.generate" || name == "image.edit" || name == "image.inpaint" {
+		copy := *client
+		copy.Timeout = ImageWaitTimeout
 		client = &copy
 	}
 	if expectedDefinition != "" {
