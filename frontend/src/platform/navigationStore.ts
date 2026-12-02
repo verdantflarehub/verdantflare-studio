@@ -33,6 +33,20 @@ export const useNavigationStore = defineStore('navigation', () => {
     if (state.value.value?.mode === 'preinstalled') void controller.refresh()
   })
   let lastInstallSignature = ''
+  let lastEpochMismatch = ''
+  watch(() => {
+    const navScope = state.value.value?.mode === 'preinstalled' ? state.value.value.projection.scope : null
+    const viewScope = appcenter?.state.status === 'ready' ? appcenter.state.value?.scope : null
+    if (!navScope || !viewScope) return ''
+    if (navScope.userId !== viewScope.userId || navScope.organizationId !== viewScope.organizationId || navScope.stationId !== viewScope.stationId) return ''
+    return navScope.authorizationEpoch !== viewScope.authorizationEpoch ? `${navScope.authorizationEpoch}|${viewScope.authorizationEpoch}` : ''
+  }, mismatch => {
+    if (!mismatch) { lastEpochMismatch = ''; return }
+    if (mismatch !== lastEpochMismatch) {
+      lastEpochMismatch = mismatch
+      void controller.refresh()
+    }
+  })
   watch(() => {
     const items = appcenter?.state.value?.items
     if (!items) return ''

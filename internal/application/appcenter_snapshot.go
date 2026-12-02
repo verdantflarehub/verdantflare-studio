@@ -11,7 +11,12 @@ import (
 
 // snapshotMaxAge bounds how long a cached scope may go without any Core
 // notification before one background-free re-read on the next request.
-const snapshotMaxAge = 60 * time.Second
+// degradedSnapshotMaxAge bounds snapshots where an installed App's runtime
+// observation is unknown so recovery retries see restored readiness promptly.
+const (
+	snapshotMaxAge         = 60 * time.Second
+	degradedSnapshotMaxAge = 2 * time.Second
+)
 
 // snapshotInput is everything a view needs except the evaluation time. It is
 // read from Core and the host registries once, then shared read-only.
@@ -44,6 +49,22 @@ func (in snapshotInput) at(now time.Time, requestID string) appcenter.Facts {
 		facts.Items[i] = item
 	}
 	return facts
+}
+
+func (in snapshotInput) maxAge() time.Duration {
+	for _, item := range in.facts.Items {
+		if item.Origin != "installation" || item.Installation == nil || item.Installation.State != "installed" || item.Service.Quality == "known" {
+			continue
+		}
+		if len(in.metadata) > 0 {
+			meta := in.metadata[item.CardKey]
+			if meta.Entry == nil || meta.Entry.Transport != "dashboard" {
+				continue
+			}
+		}
+		return degradedSnapshotMaxAge
+	}
+	return snapshotMaxAge
 }
 
 type snapshotEntry struct {
@@ -130,7 +151,7 @@ func (a *AppCenter) snapshot(ctx context.Context, token, id string, scope appcen
 	org := organizationKey(scope.StationID, scope.OrganizationID)
 	c.mu.Lock()
 	generation := c.generations[org]
-	if entry, ok := c.entries[scope]; ok && entry.generation == generation && entry.files == files && now.Sub(entry.input.fetched) < snapshotMaxAge {
+	if entry, ok := c.entries[scope]; ok && entry.generation == generation && entry.files == files && now.Sub(entry.input.fetched) < entry.input.maxAge() {
 		c.mu.Unlock()
 		return entry.input, Result{Status: 200, RequestID: id}
 	}
@@ -163,7 +184,7 @@ func (a *AppCenter) snapshot(ctx context.Context, token, id string, scope appcen
 		}
 		if len(c.entries) >= 1024 {
 			for key, entry := range c.entries {
-				if now.Sub(entry.input.fetched) >= snapshotMaxAge {
+				if now.Sub(entry.input.fetched) >= entry.input.maxAge() {
 					delete(c.entries, key)
 				}
 			}

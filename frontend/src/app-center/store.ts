@@ -5,6 +5,7 @@ import { createAppCenterController } from './controller'
 import { createAppCenterTransport, prefetchView } from './transport'
 import { createSharedRefresh } from './refresh'
 import { createStateCalibration, subscribeStateHints } from './state-hints'
+import { needsRecoveryRefresh, nextRefreshDelay } from './recovery-schedule'
 import { isDesktopHost } from '../platform/desktop'
 import { probeServerBuild } from '../platform/versionGuard'
 import { createCommands } from './commands'
@@ -59,11 +60,14 @@ export const useAppCenterStore = defineStore('appcenter', () => {
   function takeOpenBinding(id: string) { const binding = openBindings.get(id); openBindings.delete(id); return binding?.revision }
   function takeOpenEntry<T = unknown>(id: string) { const binding = openBindings.get(id); openBindings.delete(id); return binding as { revision: string; payload?: T } | undefined }
   let timer: ReturnType<typeof setTimeout> | undefined
+  let recoveryAttempts = 0
+  const visible = () => consumers.size > 0 && !document.hidden
   controller.subscribe(next => {
     state.value = next; progress.select(next.value?.items.find(card => card.cardKey === detailKey))
+    if (next.status === 'ready' && !needsRecoveryRefresh(next)) recoveryAttempts = 0
     if (next.error === 'UNAUTHENTICATED' && host.connected && host.sessionStatus !== 'loading') void host.init()
+    if (!next.refreshing && visible() && host.connected) schedule()
   })
-  const visible = () => consumers.size > 0 && !document.hidden
   const sharedRefresh = createSharedRefresh(async () => {
     const current = new AbortController(); readCycle = current
     try {
@@ -101,13 +105,19 @@ export const useAppCenterStore = defineStore('appcenter', () => {
   }
   function schedule() {
     timer !== undefined && clearTimeout(timer)
-    if (!visible() || !host.connected || !hasPageConsumer()) return
-    const hasActiveOp = commandState.value.items.some(item => item.busy || (item.record.operationId && (!item.operation || !['succeeded', 'failed'].includes(item.operation.status))))
-      || (state.value.value?.items.some(card => card.operation.blocking) ?? false)
-    // Only a running operation is polled for progress; App state otherwise
-    // changes through server hints, never on a validity timer.
-    if (!hasActiveOp) return
-    timer = setTimeout(() => { void refresh() }, 1500)
+    timer = undefined
+    if (!visible() || !host.connected) return
+    const hasActiveOp = hasPageConsumer() && (commandState.value.items.some(item => item.busy || (item.record.operationId && (!item.operation || !['succeeded', 'failed'].includes(item.operation.status))))
+      || (state.value.value?.items.some(card => card.operation.blocking) ?? false))
+    // Poll active operations for progress, and retry with bounded backoff when
+    // the view is in error or an installed dashboard App has unknown service state.
+    const delay = nextRefreshDelay(state.value, hasActiveOp, recoveryAttempts)
+    if (delay === null) return
+    const isRecovery = !hasActiveOp
+    timer = setTimeout(() => {
+      if (isRecovery) recoveryAttempts++
+      void refresh()
+    }, delay)
   }
   /** Opening needs only a current view, not command or progress reconciliation. */
   function ensureView(): Promise<void> {
@@ -121,9 +131,10 @@ export const useAppCenterStore = defineStore('appcenter', () => {
   }
   function changedVisibility() {
     timer !== undefined && clearTimeout(timer)
+    timer = undefined
     syncCalibration()
-    if (visible()) void refresh()
-    else { sharedRefresh.invalidate(); controller.suspend(); stopReads() }
+    if (visible()) { recoveryAttempts = 0; void refresh() }
+    else { recoveryAttempts = 0; sharedRefresh.invalidate(); controller.suspend(); stopReads() }
   }
   function setVisible(owner: string, active: boolean) {
     const wasVisible = visible()
@@ -131,7 +142,7 @@ export const useAppCenterStore = defineStore('appcenter', () => {
     if (wasVisible !== visible()) changedVisibility()
     else if (visible()) schedule()
   }
-  function clear() { calibration.activate(null); timer !== undefined && clearTimeout(timer); sharedRefresh.invalidate(); stopReads(); progress.clear(null); openBindings.clear(); controller.clear() }
+  function clear() { recoveryAttempts = 0; calibration.activate(null); timer !== undefined && clearTimeout(timer); timer = undefined; sharedRefresh.invalidate(); stopReads(); progress.clear(null); openBindings.clear(); controller.clear() }
   watch(() => JSON.stringify([host.identity.user_id, host.identity.organization_id, host.identity.station_id, host.identity.session_id, host.identity.policy_version, host.identity.revocation_version, host.identity.roles, host.identity.scopes]), () => {
     const who = host.identity
     sharedRefresh.invalidate()

@@ -239,4 +239,34 @@ func TestAppCenterSnapshotFollowsRegistryChanges(t *testing.T) {
 	}
 }
 
+func TestAppCenterSnapshotCacheShortensDegradedTTL(t *testing.T) {
+	start := time.Now().UTC()
+	facts, id := refreshFixture(t, start)
+	facts.Items[0].Service.Quality = "unknown"
+	facts.Items[0].Service.State = "unknown"
+	facts.Items[0].Service.ObservedAt = nil
+	facts.Items[0].Service.ReasonCode = appcenter.Text("OBSERVATION_EXPIRED")
+	clock := start
+	core := &refreshCore{facts: facts, identity: id, now: func() time.Time { return clock }}
+	a := NewAppCenter(core.station(identityCacheTTL), "").WithSnapshotCache()
+	a.now = func() time.Time { return clock }
+	read := func() {
+		t.Helper()
+		if _, _, out := a.read(context.Background(), "test-session"); out.Status != 200 {
+			t.Fatal("read failed", out.Status, string(out.Data))
+		}
+	}
+	read()
+	clock = start.Add(degradedSnapshotMaxAge - time.Second)
+	read()
+	if core.factCalls.Load() != 1 {
+		t.Fatalf("degraded snapshot should still coalesce within short TTL: calls=%d", core.factCalls.Load())
+	}
+	clock = start.Add(degradedSnapshotMaxAge)
+	read()
+	if core.factCalls.Load() != 2 {
+		t.Fatalf("degraded snapshot outlived short TTL: calls=%d", core.factCalls.Load())
+	}
+}
+
 func reqID(i int) string { return fmt.Sprintf("01a19092-0000-7000-8000-%012x", i) }

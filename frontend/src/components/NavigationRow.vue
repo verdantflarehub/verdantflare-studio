@@ -13,6 +13,7 @@ const props = defineProps<{
   child?: boolean
   count?: string | number
   badge?: string
+  badgeTitle?: string
 }>()
 const emit = defineEmits<{ activate: []; toggle: [] }>()
 function activate(event: MouseEvent) {
@@ -32,7 +33,7 @@ function activate(event: MouseEvent) {
       <span v-if="icon" class="icon-slot"><NavigationIcon :name="icon" /></span>
       <span class="label">{{ label }}</span>
       <span v-if="count !== undefined" class="count">{{ count }}</span>
-      <span v-if="badge" class="badge">{{ badge }}</span>
+      <span v-if="badge" class="badge" :title="badgeTitle">{{ badge }}</span>
       <NavigationIcon v-if="children && !href" name="chevron" />
     </component>
     <button v-if="children && href" type="button" class="row-toggle" :aria-label="(expanded ? '收起' : '展开') + label"

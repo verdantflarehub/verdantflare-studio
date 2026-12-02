@@ -175,6 +175,7 @@ onBeforeUnmount(() => {
             :href="entryMenu(entry).navigable ? router.resolve(entryLocation(entry)).href : undefined"
             :current="entryMenu(entry).parentCurrent" :parent-current="entrySelected(entry)" :expanded="expanded.has(branchKey(entry))"
             :controls="'children-' + entry.installationId" :badge="entry.availability !== 'ready' ? (entry.availability === 'offline' ? '离线' : '待确认') : undefined"
+            :badge-title="entry.availability !== 'ready' ? entryReason(entry) : undefined"
             @activate="openEntry(entry)" @toggle="toggleBranch(branchKey(entry))" />
           <div v-if="entry.children?.length" :hidden="!expanded.has(branchKey(entry))" :inert="!expanded.has(branchKey(entry))" :id="'children-' + entry.installationId" class="children">
             <NavigationRow v-for="child in entry.children" :key="child.entryId" child :label="child.title" :href="router.resolve(entryLocation(entry, child.route)).href"
