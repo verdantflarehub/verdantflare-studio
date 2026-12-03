@@ -32,7 +32,7 @@ func reviewOperation(appID, method, path string) bool {
 		return false
 	}
 	prefix := "/api/v1/" + appID + "/"
-	if appID == "project" && path == prefix+"crew_task" {
+	if appID == "project" && (path == prefix+"crew_task" || path == prefix+"character_review") {
 		return true
 	}
 	return path == prefix+"review/open" || path == prefix+"review/append" || path == prefix+"review/status"
@@ -52,7 +52,8 @@ func contentBusinessRule(appID string, rule Rule) bool {
 	switch appID {
 	case "project":
 		return rule.Path == "/api/v1/project/list" || rule.Path == "/api/v1/project/open" ||
-			rule.Path == "/api/v1/project/crew_task_list" || rule.Path == "/api/v1/project/crew_task_opinions"
+			rule.Path == "/api/v1/project/crew_task_list" || rule.Path == "/api/v1/project/crew_task_opinions" ||
+			rule.Path == "/api/v1/project/character_import"
 	case "world":
 		return rule.Path == "/api/v1/world/list" || rule.Path == "/api/v1/world/get"
 	}

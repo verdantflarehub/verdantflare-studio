@@ -17,6 +17,9 @@ func TestReviewOriginRequiresAuthenticatedContextAndExactAppRoute(t *testing.T) 
 		{"project", "/api/v1/project/review/append", "/api/v1/project/review/append", "human_interactive", true},
 		{"project", "/api/v1/project/crew_task", "/api/v1/project/crew_task", "human_interactive", true},
 		{"project", "/api/v1/project/crew_task", "/api/v1/project/crew_task", "agent", false},
+		{"project", "/api/v1/project/character_review", "/api/v1/project/character_review", "human_interactive", true},
+		{"project", "/api/v1/project/character_review", "/api/v1/project/character_review", "agent", false},
+		{"world", "/api/v1/world/character_review", "/api/v1/world/character_review", "", true},
 		{"world", "/api/v1/world/crew_task", "/api/v1/world/crew_task", "", true},
 		{"world", "/api/v1/world/review/open", "/api/v1/world/review/open", "human_interactive", true},
 		{"project", "/api/v1/project/review/append", "/api/v1/project/review/append", "agent", false},
@@ -69,7 +72,7 @@ func TestNonManagerCanReachOnlyExactContentBusinessRules(t *testing.T) {
 		release.Rules = []Rule{}
 		operations := []string{"review/open", "review/append", "review/status", "list"}
 		if app == "project" {
-			operations = append(operations, "crew_task_list", "crew_task_opinions")
+			operations = append(operations, "crew_task_list", "crew_task_opinions", "character_import", "character_review")
 		}
 		for _, op := range operations {
 			release.Rules = append(release.Rules, Rule{Method: "POST", Path: prefix + op, UpstreamPath: prefix + op, MaxBody: 1024})
@@ -86,7 +89,8 @@ func TestNonManagerCanReachOnlyExactContentBusinessRules(t *testing.T) {
 		}
 		for _, rule := range binding.Rules {
 			if !strings.HasPrefix(rule.Path, prefix+"review/") && rule.Path != prefix+"list" &&
-				rule.Path != prefix+"crew_task_list" && rule.Path != prefix+"crew_task_opinions" {
+				rule.Path != prefix+"crew_task_list" && rule.Path != prefix+"crew_task_opinions" &&
+				rule.Path != prefix+"character_import" && rule.Path != prefix+"character_review" {
 				t.Fatal("unexpected rule retained")
 			}
 		}
