@@ -45,6 +45,8 @@ func TestMCPConnectionRealCoreAndProject(t *testing.T) {
 	data, err := os.ReadFile(file)
 	var peer struct {
 		CoreURL        string `json:"core_url"`
+		AdminUsername  string `json:"admin_username"`
+		AdminPassword  string `json:"admin_password"`
 		Username       string `json:"username"`
 		OtherUsername  string `json:"other_username"`
 		Password       string `json:"password"`
@@ -269,15 +271,80 @@ func TestMCPConnectionRealCoreAndProject(t *testing.T) {
 	if status != 200 {
 		t.Fatal("browser session revoked", status)
 	}
+
+	// The new member is created and activated through the actual Studio/Core
+	// boundary. No SQL identity insertion or role conversion supplies this actor.
+	adminJar, _ := cookiejar.New(nil)
+	adminBrowser := &http.Client{Jar: adminJar, Timeout: 10 * time.Second}
+	status, _ = call(adminBrowser, "POST", "/api/login", map[string]string{"username": peer.AdminUsername, "password": peer.AdminPassword}, nil)
+	if status != 201 {
+		t.Fatal("administrator browser login failed", status)
+	}
+	status, createdMember := call(adminBrowser, "POST", "/studio/local-members/v1", map[string]string{"username": "studio-new-member"}, map[string]string{"Idempotency-Key": uuid.NewString()})
+	if status != 201 {
+		t.Fatal("Studio member creation failed", status)
+	}
+	var newMember struct {
+		UserID   string `json:"user_id"`
+		Revision int    `json:"revision"`
+	}
+	var activationCode string
+	if json.Unmarshal(createdMember["member"], &newMember) != nil || json.Unmarshal(createdMember["activation_code"], &activationCode) != nil || activationCode == "" {
+		t.Fatal("invalid member creation response")
+	}
+	status, roster := call(adminBrowser, "GET", "/studio/local-members/v1", nil, nil)
+	rawRoster, _ := json.Marshal(roster)
+	if status != 200 || bytes.Contains(rawRoster, []byte(activationCode)) {
+		t.Fatal("member roster leaked activation", status)
+	}
+	newPassword := uuid.NewString()
+	status, _ = call(&http.Client{Timeout: 10 * time.Second}, "POST", "/studio/member-activation/v1", map[string]string{"username": "studio-new-member", "activation_code": activationCode, "password": newPassword}, nil)
+	if status != 201 {
+		t.Fatal("Studio activation failed", status)
+	}
+	newJar, _ := cookiejar.New(nil)
+	newBrowser := &http.Client{Jar: newJar, Timeout: 10 * time.Second}
+	status, _ = call(newBrowser, "POST", "/api/login", map[string]string{"username": "studio-new-member", "password": newPassword}, nil)
+	if status != 201 {
+		t.Fatal("new member could not use normal login", status)
+	}
+	status, newMe := call(newBrowser, "GET", "/api/me", nil, nil)
+	if status != 200 || !strings.Contains(string(newMe["roles"]), "member") || strings.Contains(string(newMe["roles"]), "admin") {
+		t.Fatal("new member role mismatch", status)
+	}
+	status, _ = call(newBrowser, "GET", "/studio/local-members/v1", nil, nil)
+	if status != 403 {
+		t.Fatal("new member could read manager roster", status)
+	}
+	fresh := create(newBrowser)
+	status, newProjects := rpc(fresh.Secret, "/mcp", "tools/call", map[string]any{"name": "project.list", "arguments": map[string]any{}})
+	rawProjects, _ := json.Marshal(newProjects)
+	if status != 200 || bytes.Contains(rawProjects, []byte(visible)) || bytes.Contains(rawProjects, []byte(private)) || bytes.Contains(rawProjects, []byte(foreign)) || !bytes.Contains(rawProjects, []byte(`"items":[]`)) {
+		t.Fatal("new member empty authorized project query failed", status)
+	}
+	status, _ = call(adminBrowser, "POST", "/studio/local-members/v1/"+newMember.UserID+"/disable", map[string]any{}, map[string]string{"If-Match": "\"2\""})
+	if status != 200 {
+		t.Fatal("administrator member disable failed", status)
+	}
+	before = businessCalls.Load()
+	status, _ = rpc(fresh.Secret, "/mcp", "tools/call", map[string]any{"name": "project.list", "arguments": map[string]any{}})
+	if status != 401 || businessCalls.Load() != before {
+		t.Fatal("disabled new member reached project", status)
+	}
+	status, _ = call(browser, "GET", "/api/me", nil, nil)
+	if status != 200 {
+		t.Fatal("other member session was affected", status)
+	}
+
 	if os.Getenv("VF_MCP_BROWSER_HOLD") == "1" {
 		nonce := uuid.NewString()
-		config, _ := json.Marshal(map[string]string{"url": httpServer.URL, "username": peer.Username, "password": peer.Password, "nonce": nonce})
+		config, _ := json.Marshal(map[string]string{"url": httpServer.URL, "username": peer.Username, "password": peer.Password, "nonce": nonce, "admin_username": peer.AdminUsername, "admin_password": peer.AdminPassword})
 		pending := filepath.Join(dir, "browser.pending")
 		if os.WriteFile(pending, config, 0600) != nil || os.Rename(pending, filepath.Join(dir, "browser.json")) != nil {
 			t.Fatal("private browser handoff failed")
 		}
 		defer os.Remove(filepath.Join(dir, "browser.json"))
-		timer := time.NewTimer(110 * time.Second)
+		timer := time.NewTimer(12 * time.Minute)
 		defer timer.Stop()
 		tick := time.NewTicker(100 * time.Millisecond)
 		defer tick.Stop()

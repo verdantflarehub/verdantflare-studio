@@ -220,6 +220,10 @@ func NewServer(station *application.Station, origin string, assets fs.FS, video 
 		}
 		s.mcpHandler(c)
 	})
+	r.GET("/studio/local-members/v1", s.localMembers)
+	r.POST("/studio/local-members/v1", s.localMembers)
+	r.POST("/studio/local-members/v1/:member_id/:member_action", s.localMembers)
+	r.POST("/studio/member-activation/v1", s.localMembers)
 	r.GET("/studio/mcp-credentials/v1", s.mcpCredentials)
 	r.POST("/studio/mcp-credentials/v1", s.mcpCredentials)
 	r.POST("/studio/mcp-credentials/v1/:credential_id/revoke", s.mcpCredentials)

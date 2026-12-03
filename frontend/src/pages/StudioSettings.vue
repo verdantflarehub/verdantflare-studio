@@ -4,6 +4,7 @@ import { request } from '../platform/client'
 import { useHostStore } from '../platform/hostStore'
 import DesktopOAuthConsent from '../components/DesktopOAuthConsent.vue'
 import DesktopSkillOnboarding from '../components/DesktopSkillOnboarding.vue'
+import StudioMembers from '../components/StudioMembers.vue'
 import {
   NSFW_MAX_TTL_MS,
   formatClockTime,
@@ -171,6 +172,7 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
+    <StudioMembers />
     <DesktopSkillOnboarding />
 
     <section class="settings-card" aria-labelledby="settings-content-group-title">
