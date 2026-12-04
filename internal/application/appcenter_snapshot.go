@@ -119,10 +119,15 @@ func (a *AppCenter) InvalidateAll() {
 
 func (a *AppCenter) registrySignature() string {
 	dashboardRegistry := ""
+	dynamicRev := ""
 	if a.dashboards != nil && a.dashboards.source != nil {
 		dashboardRegistry = a.dashboards.source.Path()
+		dynamicRev = a.dashboards.source.DynamicRevision()
 	}
 	sig := fileSignature(a.presentationPath, a.preinstalledPath, a.legacyPath, a.declarationsDir, dashboardRegistry)
+	if dynamicRev != "" {
+		sig += "|dyn:" + dynamicRev
+	}
 	if a.legacyBackends != nil {
 		sig += appcenter.Digest(a.legacyBackends())
 	}

@@ -33,11 +33,18 @@ func compareAppVersion(a, b string) int {
 // Navigation metadata contributes presentation and preferences, never another
 // installation or service-state inference. Missing/disabled entries stay visible
 // when their original trusted navigation declaration and installation survive.
-func appCenterNavigationBindings(view appcenter.View, metadata map[string]appcenter.Metadata, catalog navigation.Catalog) ([]navigation.Binding, error) {
+// Per-app binding failures (such as artifact digest mismatch) skip only that
+// app and report a diagnostic instead of failing the entire sidebar projection.
+func appCenterNavigationBindings(view appcenter.View, metadata map[string]appcenter.Metadata, catalog navigation.Catalog) ([]navigation.Binding, []NavigationDiagnostic) {
 	bindings := []navigation.Binding{}
+	var diagnostics []NavigationDiagnostic
 	for _, card := range view.Items {
 		installed := card.Installation
 		if installed == nil || installed.State != "installed" {
+			continue
+		}
+		if card.Entry != nil && card.Entry.ReasonCode != nil && (*card.Entry.ReasonCode == "STUDIO_UNAVAILABLE" || *card.Entry.ReasonCode == "STUDIO_DIGEST_MISMATCH") {
+			diagnostics = append(diagnostics, NavigationDiagnostic{AppID: card.AppID, Code: *card.Entry.ReasonCode})
 			continue
 		}
 		binding, exists := catalog.Releases[card.AppID+"@"+installed.AppVersion]
@@ -62,7 +69,8 @@ func appCenterNavigationBindings(view appcenter.View, metadata map[string]appcen
 		}
 		artifact := metadata[card.CardKey].ArtifactDigest
 		if artifact == "" || artifact != binding.ArtifactDigest {
-			return nil, navigation.ErrInvalid
+			diagnostics = append(diagnostics, NavigationDiagnostic{AppID: card.AppID, Code: "NAVIGATION_ARTIFACT_DIGEST_MISMATCH"})
+			continue
 		}
 		binding.InstallationID, binding.State = installed.InstallationID, installed.State
 		binding.OrganizationID, binding.StationID = view.Scope.OrganizationID, view.Scope.StationID
@@ -78,5 +86,5 @@ func appCenterNavigationBindings(view appcenter.View, metadata map[string]appcen
 		}
 		bindings = append(bindings, binding)
 	}
-	return bindings, nil
+	return bindings, diagnostics
 }

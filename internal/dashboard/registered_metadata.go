@@ -27,7 +27,7 @@ func releaseRevision(release RegisteredRelease) string {
 }
 
 func (s *RegisteredSource) RegisteredEntries(ctx context.Context, directory string) (map[string]RegisteredEntry, error) {
-	registry, _, err := s.registry()
+	registry, _, dynDecls, err := s.registryWithDeclarations()
 	if err != nil {
 		return nil, err
 	}
@@ -47,6 +47,12 @@ func (s *RegisteredSource) RegisteredEntries(ctx context.Context, directory stri
 		entry := RegisteredEntry{Revision: releaseRevision(release), ArtifactDigest: release.ArtifactDigest, Quality: "unknown", Availability: "unavailable", ReasonCode: "ENTRY_UNVERIFIED"}
 		key := release.AppID + "@" + release.AppVersion
 		entries[key] = entry
+		if dynRaw, ok := dynDecls[key]; ok {
+			if err := validateDynamicDeclarationBytes(release, &entry, dynRaw); err == nil {
+				entries[key] = entry
+			}
+			continue
+		}
 		if root == nil {
 			continue
 		}

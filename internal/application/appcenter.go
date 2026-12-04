@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/verdantflarehub/verdantflare-studio/internal/appcenter"
 	"github.com/verdantflarehub/verdantflare-studio/internal/dashboard"
+	"github.com/verdantflarehub/verdantflare-studio/internal/mcp"
 	"github.com/verdantflarehub/verdantflare-studio/internal/preinstalled"
 )
 
@@ -26,6 +27,8 @@ type AppCenter struct {
 	legacyPath       string
 	legacyBackends   func() map[string]string
 	dashboards       *Dashboards
+	navigation       *Navigation
+	mcpGateway       *mcp.Gateway
 	snapshots        snapshotCache
 	snapshotCache    bool
 	// watchOrganization starts Core notification watches for cached scopes.
@@ -165,6 +168,7 @@ func (a *AppCenter) loadSnapshot(ctx context.Context, token, id string, scope ap
 	if appcenter.Decode(resp.Body, "facts", 4<<20, &facts) != nil || facts.RequestID != id || facts.Scope != scope {
 		return fail(502, "APPCENTER_INVALID_FACTS")
 	}
+	a.syncDynamicRegistries(facts)
 	groups, metadata, presentation, err := appcenter.LoadPresentation(ctx, a.presentationPath, facts)
 	if err != nil {
 		if errors.Is(err, appcenter.ErrInvalid) {
@@ -220,6 +224,18 @@ func (a *AppCenter) loadSnapshot(ctx context.Context, token, id string, scope ap
 				}
 			}
 			if !ok {
+				if fact.StudioReasonCode != nil && *fact.StudioReasonCode != "" {
+					meta := metadata[fact.CardKey]
+					meta.Entry = &appcenter.Entry{
+						EntryID:              "dashboard",
+						Transport:            "dashboard",
+						Quality:              "known",
+						Availability:         "unavailable",
+						ReasonCode:           appcenter.Text(*fact.StudioReasonCode),
+						RequiresServiceReady: true,
+					}
+					metadata[fact.CardKey] = meta
+				}
 				continue
 			}
 			meta := metadata[fact.CardKey]

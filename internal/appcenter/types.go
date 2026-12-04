@@ -60,6 +60,18 @@ type Lifecycle struct {
 	PolicyRevision string      `json:"policyRevision"`
 	Candidates     []Candidate `json:"candidates"`
 }
+type FactStudioMCP struct {
+	Service string   `json:"service"`
+	Tools   []string `json:"tools"`
+}
+type FactStudio struct {
+	SchemaVersion        int             `json:"schemaVersion"`
+	Dashboard            json.RawMessage `json:"dashboard,omitempty"`
+	DashboardDeclaration json.RawMessage `json:"dashboardDeclaration,omitempty"`
+	Navigation           json.RawMessage `json:"navigation,omitempty"`
+	MCP                  *FactStudioMCP  `json:"mcp,omitempty"`
+	Digest               string          `json:"digest"`
+}
 type Fact struct {
 	CardKey             string          `json:"cardKey"`
 	AppID               string          `json:"appId"`
@@ -70,6 +82,9 @@ type Fact struct {
 	Service             CoreService     `json:"service"`
 	Operation           Operation       `json:"operation"`
 	Lifecycle           Lifecycle       `json:"lifecycle"`
+	StudioSource        string          `json:"studioSource,omitempty"`
+	StudioReasonCode    *string         `json:"studioReasonCode,omitempty"`
+	Studio              *FactStudio     `json:"studio,omitempty"`
 }
 type Facts struct {
 	SchemaVersion int       `json:"schemaVersion"`

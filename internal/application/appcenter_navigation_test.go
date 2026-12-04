@@ -101,7 +101,14 @@ func TestNavigationConsumesAppCenterAndKeepsPreferences(t *testing.T) {
 				facts.Items[0].Installation.State = "removed"
 			}
 			out := n.Get(context.Background(), "test-session")
-			if scenario == "artifact-race" || scenario == "identity-race" || scenario == "failed-facts" {
+			if scenario == "artifact-race" {
+				v := navigationView(t, out)
+				if len(v.Projection.Entries) != 0 || len(v.Diagnostics) != 1 || v.Diagnostics[0] != (NavigationDiagnostic{AppID: "sample", Code: "NAVIGATION_ARTIFACT_DIGEST_MISMATCH"}) {
+					t.Fatalf("expected per-item diagnostic skip on artifact-race, got %+v", v)
+				}
+				return
+			}
+			if scenario == "identity-race" || scenario == "failed-facts" {
 				if out.Status < 400 || store.saves != 0 {
 					t.Fatal("mixed or failed snapshot accepted")
 				}

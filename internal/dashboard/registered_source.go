@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -57,10 +58,13 @@ type InstalledRelease struct {
 type InstallationReader func(context.Context, Actor, string) (InstalledRelease, error)
 
 type RegisteredSource struct {
-	path       string
-	read       InstallationReader
-	client     *http.Client
-	credential func(string) string
+	path            string
+	read            InstallationReader
+	client          *http.Client
+	credential      func(string) string
+	mu              sync.RWMutex
+	dynamicRevision string
+	dynamicReleases []DynamicRelease
 }
 
 // Path reports the registry file so callers can detect releases by metadata.
@@ -115,49 +119,47 @@ func sum(data []byte) string {
 }
 
 func (s *RegisteredSource) registry() (Registry, string, error) {
-	if s.path == "" {
-		return Registry{}, "", ErrUnavailable
-	}
-	f, err := os.Open(s.path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return Registry{}, "", ErrDenied
-		}
-		return Registry{}, "", ErrUnavailable
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxRegistryBytes+1))
-	if err != nil || len(data) > maxRegistryBytes {
-		return Registry{}, "", ErrInvalid
-	}
-	var registry Registry
-	if strictjson.Decode(bytes.NewReader(data), maxRegistryBytes, &registry) != nil || registry.SchemaVersion != 1 || registry.Releases == nil || len(registry.Releases) > maxRegistryReleases {
-		return Registry{}, "", ErrInvalid
-	}
-	seen := map[string]bool{}
-	for _, release := range registry.Releases {
-		key := release.AppID + "@" + release.AppVersion
-		if seen[key] || !identifier.MatchString(release.AppID) || !version.MatchString(release.AppVersion) ||
-			!digest.MatchString(release.DeclarationDigest) || !digest.MatchString(release.ArtifactDigest) ||
-			!identifier.MatchString(release.AppAPIPolicyRef) || release.Grants == nil || release.Rules == nil || len(release.Grants) > 128 || len(release.Rules) > 128 || !validBackend(release.Backend) {
-			return Registry{}, "", ErrInvalid
-		}
-		seen[key] = true
-		if !validInstanceEntries(release.InstanceEntries) {
-			return Registry{}, "", ErrInvalid
-		}
-		grants := map[string]bool{}
-		for _, grant := range release.Grants {
-			if !identifier.MatchString(grant) || grants[grant] {
-				return Registry{}, "", ErrInvalid
+	reg, rev, _, err := s.registryWithDeclarations()
+	return reg, rev, err
+}
+
+func (s *RegisteredSource) registryWithDeclarations() (Registry, string, map[string][]byte, error) {
+	dynRev, dynamic := s.snapshotDynamic()
+	var staticReg Registry
+	staticRev := ""
+	hasStatic := false
+	if s.path != "" {
+		f, err := os.Open(s.path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				if len(dynamic) == 0 {
+					return Registry{}, "", nil, ErrDenied
+				}
+			} else {
+				return Registry{}, "", nil, ErrUnavailable
 			}
-			grants[grant] = true
-		}
-		if !validRules(release.Rules) {
-			return Registry{}, "", ErrInvalid
+		} else {
+			defer f.Close()
+			data, err := io.ReadAll(io.LimitReader(f, maxRegistryBytes+1))
+			if err != nil || len(data) > maxRegistryBytes {
+				return Registry{}, "", nil, ErrInvalid
+			}
+			if strictjson.Decode(bytes.NewReader(data), maxRegistryBytes, &staticReg) != nil || staticReg.SchemaVersion != 1 || staticReg.Releases == nil || len(staticReg.Releases) > maxRegistryReleases {
+				return Registry{}, "", nil, ErrInvalid
+			}
+			seen := map[string]bool{}
+			for _, release := range staticReg.Releases {
+				key := release.AppID + "@" + release.AppVersion
+				if seen[key] || !validRegisteredRelease(release) {
+					return Registry{}, "", nil, ErrInvalid
+				}
+				seen[key] = true
+			}
+			staticRev = strings.TrimPrefix(sum(data), "sha256:")
+			hasStatic = true
 		}
 	}
-	return registry, strings.TrimPrefix(sum(data), "sha256:"), nil
+	return mergeStaticAndDynamicRegistry(staticReg, staticRev, hasStatic, dynRev, dynamic)
 }
 
 func validBackend(b Backend) bool {

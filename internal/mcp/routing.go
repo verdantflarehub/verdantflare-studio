@@ -1,0 +1,311 @@
+package mcp
+
+import (
+	"log/slog"
+	"net/url"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+)
+
+const DefaultStaleTTL = 300 * time.Second
+
+// InstalledAppFact supplies the trusted installation state and Control-verified
+// release MCP declaration from Core facts.
+type InstalledAppFact struct {
+	AppID          string
+	InstallationID string
+	AppVersion     string
+	State          string
+	MCPService     string
+	MCPTools       []string
+}
+
+type resolvedToolRoute struct {
+	ownerKey   string
+	service    ServiceRegistration
+	tool       ToolDefinition
+	hasRelease bool
+}
+
+func (g *Gateway) currentTime() time.Time {
+	if g != nil && g.now != nil {
+		return g.now()
+	}
+	return time.Now()
+}
+
+func (g *Gateway) effectiveStaleTTL() time.Duration {
+	if g != nil && g.staleTTL > 0 {
+		return g.staleTTL
+	}
+	return DefaultStaleTTL
+}
+
+// SetClock overrides the Gateway clock for deterministic TTL testing.
+func (g *Gateway) SetClock(fn func() time.Time) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.now = fn
+	g.mu.Unlock()
+}
+
+// SetStaleTTL configures how long the last complete tool table may continue
+// serving while the etcd watch is disconnected.
+func (g *Gateway) SetStaleTTL(ttl time.Duration) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.staleTTL = ttl
+	g.mu.Unlock()
+}
+
+// UpdateInstalledFacts updates the authoritative Core installation + release
+// MCP declarations. Uninstalling an app or changing its installationId takes
+// effect immediately, even while etcd watch is disconnected.
+func (g *Gateway) UpdateInstalledFacts(facts []InstalledAppFact) {
+	if g == nil {
+		return
+	}
+	next := make(map[string]InstalledAppFact, len(facts))
+	for _, f := range facts {
+		if strings.TrimSpace(f.AppID) == "" {
+			continue
+		}
+		cp := f
+		cp.MCPTools = slices.Clone(f.MCPTools)
+		next[cp.AppID] = cp
+	}
+	g.mu.Lock()
+	if g.knownReleaseApps == nil {
+		g.knownReleaseApps = make(map[string]bool)
+	}
+	if g.knownDeclaredOwners == nil {
+		g.knownDeclaredOwners = make(map[string]string)
+	}
+	for appID, f := range next {
+		if strings.TrimSpace(f.MCPService) != "" {
+			g.knownReleaseApps[appID] = true
+			for _, toolName := range f.MCPTools {
+				g.knownDeclaredOwners[toolName] = appID
+			}
+		}
+	}
+	g.installedFacts = next
+	g.mu.Unlock()
+}
+
+// SetWatchLostForTest marks watch disconnection without resetting an existing
+// disconnect timestamp (mirroring watch retry semantics).
+func (g *Gateway) markWatchLostLocked() {
+	if g.watchLostAt.IsZero() {
+		g.watchLostAt = g.currentTime()
+	}
+}
+
+func (g *Gateway) clearWatchLostLocked() {
+	g.watchLostAt = time.Time{}
+}
+
+func (g *Gateway) isStaleExpiredLocked() bool {
+	if g.watchLostAt.IsZero() {
+		return false
+	}
+	return g.currentTime().Sub(g.watchLostAt) > g.effectiveStaleTTL()
+}
+
+func endpointMatchesDeclaredService(rawEndpoint, declaredService string) bool {
+	u, err := url.Parse(rawEndpoint)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	svc := strings.ToLower(strings.TrimSpace(declaredService))
+	if host == "" || svc == "" {
+		return false
+	}
+	return host == svc+".verdantflare-app.svc.cluster.local" || host == svc
+}
+
+func (r ServiceRegistration) resolvedAppID() string {
+	if strings.TrimSpace(r.AppID) != "" {
+		return strings.TrimSpace(r.AppID)
+	}
+	if strings.TrimSpace(r.AppIDCamel) != "" {
+		return strings.TrimSpace(r.AppIDCamel)
+	}
+	return strings.TrimSpace(r.Domain)
+}
+
+func (r ServiceRegistration) resolvedInstallationID() string {
+	if strings.TrimSpace(r.InstallationID) != "" {
+		return strings.TrimSpace(r.InstallationID)
+	}
+	return strings.TrimSpace(r.InstallationIDCamel)
+}
+
+// validRegistrationForKey validates the structural integrity of a runtime etcd
+// registration. When releaseDeclared is true, tool names are authorized by the
+// Control-verified studio.mcp.tools intersection rather than requiring a
+// "<domain>." prefix (allowing e.g. world-mcp to own world.reconstruct).
+func validRegistrationForKey(key string, r ServiceRegistration, releaseDeclared bool) bool {
+	serviceKey := strings.TrimPrefix(key, ServicesPrefix)
+	if !strings.HasPrefix(key, ServicesPrefix) || serviceKey == "" || !domainPattern.MatchString(serviceKey) {
+		return false
+	}
+	regDomain := strings.TrimSpace(r.Domain)
+	if regDomain != serviceKey {
+		return false
+	}
+	if !endpointValid(r.Endpoint) || !endpointValid(r.HealthEndpoint) || !versionPattern.MatchString(r.Version) || r.Tools == nil {
+		return false
+	}
+	if _, e := time.Parse(time.RFC3339, r.UpdatedAt); e != nil {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, t := range r.Tools {
+		if !toolPattern.MatchString(t.Name) || t.InputSchema == nil || seen[t.Name] {
+			return false
+		}
+		if !releaseDeclared {
+			if !strings.HasPrefix(t.Name, r.Domain+".") {
+				return false
+			}
+			if t.Description == "" && !(r.Domain == "video" && videoToolAllowed(t.Name)) {
+				return false
+			}
+		} else if t.Description == "" {
+			return false
+		}
+		seen[t.Name] = true
+	}
+	return true
+}
+
+// resolveToolTableLocked computes the deterministic tool routing table from the
+// intersection of (1) Core installed facts, (2) Control release MCP declarations,
+// and (3) etcd runtime registrations.
+func (g *Gateway) resolveToolTableLocked() map[string]resolvedToolRoute {
+	if g.isStaleExpiredLocked() {
+		return map[string]resolvedToolRoute{}
+	}
+
+	// Build deterministic map of all tools owned by installed or previously
+	// installed release declarations so legacy registrations can never backfill
+	// a tool after its release-declared owner is deleted or uninstalled.
+	declaredOwners := make(map[string]string, len(g.knownDeclaredOwners))
+	for toolName, appID := range g.knownDeclaredOwners {
+		declaredOwners[toolName] = appID
+	}
+	for appID, fact := range g.installedFacts {
+		if fact.State != "installed" || strings.TrimSpace(fact.MCPService) == "" {
+			continue
+		}
+		for _, toolName := range fact.MCPTools {
+			declaredOwners[toolName] = appID
+		}
+	}
+
+	keys := make([]string, 0, len(g.services))
+	for k := range g.services {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	routes := make(map[string]resolvedToolRoute)
+	for _, key := range keys {
+		reg := g.services[key]
+		fact, hasFact := g.installedFacts[key]
+		hasRelease := hasFact && strings.TrimSpace(fact.MCPService) != ""
+
+		// If this app was previously managed by a release declaration and is now
+		// uninstalled/removed, reject its runtime registration immediately.
+		if g.knownReleaseApps[key] && (!hasFact || fact.State != "installed") {
+			continue
+		}
+
+		if hasRelease {
+			if fact.State != "installed" {
+				continue
+			}
+			if reg.resolvedAppID() != fact.AppID || reg.resolvedInstallationID() != fact.InstallationID {
+				g.logWarning("mcp registration identity mismatch", "key", key, "regAppId", reg.resolvedAppID(), "factAppId", fact.AppID, "regInstallationId", reg.resolvedInstallationID(), "factInstallationId", fact.InstallationID)
+				continue
+			}
+			if !endpointMatchesDeclaredService(reg.Endpoint, fact.MCPService) {
+				g.logWarning("mcp registration endpoint does not match declared service", "key", key, "endpoint", reg.Endpoint, "declaredService", fact.MCPService)
+				continue
+			}
+			allowedTools := make(map[string]bool, len(fact.MCPTools))
+			for _, t := range fact.MCPTools {
+				allowedTools[t] = true
+			}
+			for _, tool := range reg.Tools {
+				if !allowedTools[tool.Name] {
+					g.logWarning("mcp registration reported undeclared tool; dropping", "key", key, "tool", tool.Name)
+					continue
+				}
+				if existing, dup := routes[tool.Name]; dup {
+					if existing.hasRelease {
+						g.logWarning("conflicting release-declared MCP tool; rejecting conflict", "tool", tool.Name, "ownerA", existing.ownerKey, "ownerB", key)
+						delete(routes, tool.Name)
+						continue
+					}
+					g.logWarning("release-declared MCP tool overrides legacy registration", "tool", tool.Name, "legacy", existing.ownerKey, "owner", key)
+				}
+				routes[tool.Name] = resolvedToolRoute{
+					ownerKey:   key,
+					service:    reg,
+					tool:       tool,
+					hasRelease: true,
+				}
+			}
+			continue
+		}
+
+		// Legacy registration without an in-chart studio.mcp declaration.
+		legacyDomain := reg.Domain
+		if legacyDomain == "" {
+			legacyDomain = key
+		}
+		for _, tool := range reg.Tools {
+			if !strings.HasPrefix(tool.Name, legacyDomain+".") {
+				continue
+			}
+			if owner, ownedByRelease := declaredOwners[tool.Name]; ownedByRelease {
+				// Never allow a legacy registration to claim or backfill a tool
+				// owned by a release declaration.
+				g.logWarning("legacy MCP registration conflicts with release-declared owner; dropping", "tool", tool.Name, "legacy", key, "owner", owner)
+				continue
+			}
+			if existing, dup := routes[tool.Name]; dup {
+				if existing.hasRelease {
+					g.logWarning("legacy MCP registration loses to release-declared owner", "tool", tool.Name, "legacy", key, "owner", existing.ownerKey)
+					continue
+				}
+				// Deterministic tie-breaker for legacy-only duplicates (sorted key).
+				continue
+			}
+			routes[tool.Name] = resolvedToolRoute{
+				ownerKey:   key,
+				service:    reg,
+				tool:       tool,
+				hasRelease: false,
+			}
+		}
+	}
+	return routes
+}
+
+func (g *Gateway) logWarning(msg string, args ...any) {
+	if g != nil && g.diagnosticLogger != nil {
+		g.diagnosticLogger.Warn(msg, args...)
+		return
+	}
+	slog.Warn(msg, args...)
+}

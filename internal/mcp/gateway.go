@@ -38,18 +38,28 @@ type ToolDefinition struct {
 	InputSchema map[string]any `json:"inputSchema"`
 }
 type ServiceRegistration struct {
-	Domain         string           `json:"domain"`
-	Endpoint       string           `json:"endpoint"`
-	HealthEndpoint string           `json:"health_endpoint"`
-	Version        string           `json:"version"`
-	UpdatedAt      string           `json:"updated_at"`
-	Tools          []ToolDefinition `json:"tools"`
+	Domain              string           `json:"domain"`
+	AppID               string           `json:"app_id,omitempty"`
+	AppIDCamel          string           `json:"appId,omitempty"`
+	InstallationID      string           `json:"installation_id,omitempty"`
+	InstallationIDCamel string           `json:"installationId,omitempty"`
+	Endpoint            string           `json:"endpoint"`
+	HealthEndpoint      string           `json:"health_endpoint"`
+	Version             string           `json:"version"`
+	UpdatedAt           string           `json:"updated_at"`
+	Tools               []ToolDefinition `json:"tools"`
 }
 type Gateway struct {
 	client           *clientv3.Client
 	httpClient       *http.Client
 	mu               sync.RWMutex
-	services         map[string]ServiceRegistration
+	services            map[string]ServiceRegistration
+	installedFacts      map[string]InstalledAppFact
+	knownReleaseApps    map[string]bool
+	knownDeclaredOwners map[string]string
+	watchLostAt         time.Time
+	staleTTL         time.Duration
+	now              func() time.Time
 	diagnosticLogger *slog.Logger
 }
 
@@ -79,20 +89,11 @@ func endpointValid(raw string) bool {
 	return e == nil && u.Host != "" && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil && u.RawQuery == "" && u.Fragment == ""
 }
 func validRegistration(key string, r ServiceRegistration) bool {
-	if key != ServicesPrefix+r.Domain || !domainPattern.MatchString(r.Domain) || !endpointValid(r.Endpoint) || !endpointValid(r.HealthEndpoint) || !versionPattern.MatchString(r.Version) || r.Tools == nil {
-		return false
-	}
-	if _, e := time.Parse(time.RFC3339, r.UpdatedAt); e != nil {
-		return false
-	}
-	seen := map[string]bool{}
-	for _, t := range r.Tools {
-		if !toolPattern.MatchString(t.Name) || !strings.HasPrefix(t.Name, r.Domain+".") || (t.Description == "" && !(r.Domain == "video" && videoToolAllowed(t.Name))) || t.InputSchema == nil || seen[t.Name] {
-			return false
-		}
-		seen[t.Name] = true
-	}
-	return true
+	// Release-bound apps (e.g. world-mcp registering world.reconstruct) include
+	// explicit appId + installationId; final tool eligibility is always enforced
+	// by the three-way intersection in resolveToolTableLocked.
+	releaseBound := r.resolvedInstallationID() != "" && (strings.TrimSpace(r.AppID) != "" || strings.TrimSpace(r.AppIDCamel) != "")
+	return validRegistrationForKey(key, r, releaseBound)
 }
 func (g *Gateway) snapshot(ctx context.Context) (int64, error) {
 	resp, e := g.client.Get(ctx, ServicesPrefix, clientv3.WithPrefix())
@@ -108,6 +109,7 @@ func (g *Gateway) snapshot(ctx context.Context) (int64, error) {
 	}
 	g.mu.Lock()
 	g.services = next
+	g.clearWatchLostLocked()
 	g.mu.Unlock()
 	return resp.Header.Revision, nil
 }
@@ -151,8 +153,10 @@ func (g *Gateway) watch(ctx context.Context, revision int64) {
 			revision = response.Header.Revision + 1
 		}
 		cancel()
+		// Keep the last complete tool table while watch is disconnected up to
+		// the registration lease TTL; never reset watchLostAt across retries.
 		g.mu.Lock()
-		g.services = map[string]ServiceRegistration{}
+		g.markWatchLostLocked()
 		g.mu.Unlock()
 		for ctx.Err() == nil {
 			select {
@@ -176,15 +180,15 @@ func Managed(name string) bool {
 }
 func (g *Gateway) ListTools() []ToolDefinition {
 	g.mu.RLock()
-	out := []ToolDefinition{}
-	for _, r := range g.services {
-		for _, tool := range r.Tools {
-			tool.InputSchema = explicitComposedObjectDefault(tool.InputSchema)
-			if archiveGuidanceDomain(r.Domain) {
-				tool.Description += "\n\n" + projectArchiveToolHint
-			}
-			out = append(out, tool)
+	routes := g.resolveToolTableLocked()
+	out := make([]ToolDefinition, 0, len(routes))
+	for _, route := range routes {
+		tool := route.tool
+		tool.InputSchema = explicitComposedObjectDefault(tool.InputSchema)
+		if archiveGuidanceDomain(route.service.Domain) {
+			tool.Description += "\n\n" + projectArchiveToolHint
 		}
+		out = append(out, tool)
 	}
 	g.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -312,31 +316,26 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	}
 	domain := strings.SplitN(name, ".", 2)[0]
 	g.mu.RLock()
-	svc, ok := g.services[domain]
+	routes := g.resolveToolTableLocked()
+	route, ok := routes[name]
 	g.mu.RUnlock()
 	if !ok {
-		return nil, 404, errors.New("tool service unavailable")
+		return nil, 404, errors.New("tool not registered")
 	}
+	svc := route.service
 	if expectedVersion != "" && svc.Version != expectedVersion {
 		return nil, 409, errors.New("approved service version changed")
 	}
-	found := false
-	for _, tool := range svc.Tools {
-		if tool.Name == name {
-			if expectedDefinition != "" && imageDefinitionSHA(tool) != expectedDefinition {
-				return nil, 409, errors.New("approved tool schema changed")
-			}
-			found = true
-			break
-		}
-	}
-	if !found {
-		return nil, 404, errors.New("tool not registered")
+	if expectedDefinition != "" && imageDefinitionSHA(route.tool) != expectedDefinition {
+		return nil, 409, errors.New("approved tool schema changed")
 	}
 	if !endpointValid(svc.Endpoint) {
 		return nil, 503, errors.New("invalid registered endpoint")
 	}
-	token := g.resolveToken(domain)
+	token := g.resolveToken(route.ownerKey)
+	if token == "" && route.ownerKey != domain {
+		token = g.resolveToken(domain)
+	}
 	if credential != "" {
 		token = credential
 	}
@@ -458,6 +457,14 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	return out, resp.StatusCode, nil
 }
 func (g *Gateway) resolveToken(domain string) string {
+	if domain == "world-mcp" {
+		for _, key := range []string{"STUDIO_WORLD_MCP_SERVICE_TOKEN", "STUDIO_APP_WORLD_MCP_TOKEN", "STUDIO_WORLD_MCP_TOKEN", "WORLD_MCP_BEARER_TOKEN"} {
+			if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+				return v
+			}
+		}
+		return ""
+	}
 	if domain == "speech" {
 		return strings.TrimSpace(os.Getenv("STUDIO_SPEECH_TOKEN"))
 	}

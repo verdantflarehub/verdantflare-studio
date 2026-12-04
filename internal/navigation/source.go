@@ -31,6 +31,7 @@ type Source interface {
 type RegisteredSource struct {
 	Path      string
 	Artifacts func() (map[string]string, error)
+	Dynamic   func() DynamicSnapshot
 }
 
 type registryRelease struct {
@@ -151,6 +152,9 @@ func (s *RegisteredSource) Load(ctx context.Context) (Catalog, error) {
 			return out, ErrInvalid
 		}
 		out.Releases[k] = binding
+	}
+	if s.Dynamic != nil {
+		mergeDynamicNavigation(&out, artifacts, s.Dynamic())
 	}
 	seen := map[string]bool{}
 	for _, def := range reg.Defaults {

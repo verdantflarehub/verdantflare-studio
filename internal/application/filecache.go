@@ -35,15 +35,19 @@ func fileSignature(paths ...string) string {
 // fileCached keeps the last successful load until a watched path changes.
 // Failures are never retained. Cached values are shared and read-only.
 type fileCached[T any] struct {
-	paths []string
-	mu    sync.Mutex
-	sig   string
-	value T
-	ok    bool
+	paths    []string
+	extraSig func() string
+	mu       sync.Mutex
+	sig      string
+	value    T
+	ok       bool
 }
 
 func (c *fileCached[T]) get(load func() (T, error)) (T, error) {
 	sig := fileSignature(c.paths...)
+	if c.extraSig != nil {
+		sig += "|dyn:" + c.extraSig()
+	}
 	c.mu.Lock()
 	if c.ok && c.sig == sig {
 		v := c.value
@@ -71,8 +75,12 @@ func (s *cachedCatalogSource) Load(ctx context.Context) (navigation.Catalog, err
 	return s.cache.get(func() (navigation.Catalog, error) { return s.inner.Load(ctx) })
 }
 
-func cachedArtifacts(load func() (map[string]string, error), path string) func() (map[string]string, error) {
-	cache := &fileCached[map[string]string]{paths: []string{path}}
+func cachedArtifacts(load func() (map[string]string, error), path string, extraSig ...func() string) func() (map[string]string, error) {
+	var extra func() string
+	if len(extraSig) > 0 {
+		extra = extraSig[0]
+	}
+	cache := &fileCached[map[string]string]{paths: []string{path}, extraSig: extra}
 	return func() (map[string]string, error) { return cache.get(load) }
 }
 

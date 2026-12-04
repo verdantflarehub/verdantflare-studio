@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/verdantflarehub/verdantflare-studio/internal/appcenter"
@@ -16,22 +18,98 @@ import (
 )
 
 type Navigation struct {
-	station     *Station
-	source      navigation.Source
-	preferences navigation.PreferenceStore
-	close       func()
-	appCenter   *AppCenter
+	station               *Station
+	source                navigation.Source
+	preferences           navigation.PreferenceStore
+	close                 func()
+	appCenter             *AppCenter
+	registryPath          string
+	dashboardRegistryPath string
+	catalogKV             func() clientv3.KV
+	dynamicMu             sync.RWMutex
+	dynamic               navigation.DynamicSnapshot
 }
 
 func NewNavigation(station *Station, registryPath, dashboardRegistryPath string, store navigation.PreferenceStore, catalogKV ...func() clientv3.KV) *Navigation {
-	metadata := dashboard.NewRegisteredSource(dashboardRegistryPath, nil)
-	artifacts := cachedArtifacts(metadata.RegisteredArtifacts, dashboardRegistryPath)
-	local := &cachedCatalogSource{inner: &navigation.RegisteredSource{Path: registryPath, Artifacts: artifacts}, cache: fileCached[navigation.Catalog]{paths: []string{registryPath, dirOf(registryPath), dashboardRegistryPath}}}
-	var source navigation.Source = local
-	if len(catalogKV) > 0 && catalogKV[0] != nil {
-		source = &navigation.EtcdCatalogSource{Local: local, Artifacts: artifacts, Client: catalogKV[0]}
+	var kvFn func() clientv3.KV
+	if len(catalogKV) > 0 {
+		kvFn = catalogKV[0]
 	}
-	return &Navigation{station: station, source: source, preferences: store, close: metadata.Close}
+	n := &Navigation{
+		station:               station,
+		preferences:           store,
+		registryPath:          registryPath,
+		dashboardRegistryPath: dashboardRegistryPath,
+		catalogKV:             kvFn,
+	}
+	metadata := dashboard.NewRegisteredSource(dashboardRegistryPath, nil)
+	n.close = metadata.Close
+	n.bindSource(metadata)
+	return n
+}
+
+func (n *Navigation) bindSource(dashSource *dashboard.RegisteredSource) {
+	extraSig := func() string {
+		return n.dynamicRevision() + "|" + dashSource.DynamicRevision()
+	}
+	artifacts := cachedArtifacts(dashSource.RegisteredArtifacts, n.dashboardRegistryPath, extraSig)
+	local := &cachedCatalogSource{
+		inner: &navigation.RegisteredSource{
+			Path:      n.registryPath,
+			Artifacts: artifacts,
+			Dynamic:   n.dynamicSnapshot,
+		},
+		cache: fileCached[navigation.Catalog]{
+			paths:    []string{n.registryPath, dirOf(n.registryPath), n.dashboardRegistryPath},
+			extraSig: extraSig,
+		},
+	}
+	var source navigation.Source = local
+	if n.catalogKV != nil {
+		source = &navigation.EtcdCatalogSource{Local: local, Artifacts: artifacts, Client: n.catalogKV}
+	}
+	n.source = source
+}
+
+// WithDashboards shares the live Dashboard RegisteredSource (including Core
+// dynamic releases) so navigation artifact digests stay in lockstep.
+func (n *Navigation) WithDashboards(d *Dashboards) *Navigation {
+	if n == nil || d == nil || d.source == nil {
+		return n
+	}
+	if n.close != nil {
+		n.close()
+		n.close = nil
+	}
+	n.bindSource(d.source)
+	return n
+}
+
+func (n *Navigation) SetDynamic(snapshot navigation.DynamicSnapshot) {
+	if n == nil {
+		return
+	}
+	n.dynamicMu.Lock()
+	n.dynamic = navigation.CloneDynamicSnapshot(snapshot)
+	n.dynamicMu.Unlock()
+}
+
+func (n *Navigation) dynamicSnapshot() navigation.DynamicSnapshot {
+	if n == nil {
+		return navigation.DynamicSnapshot{}
+	}
+	n.dynamicMu.RLock()
+	defer n.dynamicMu.RUnlock()
+	return navigation.CloneDynamicSnapshot(n.dynamic)
+}
+
+func (n *Navigation) dynamicRevision() string {
+	if n == nil {
+		return ""
+	}
+	n.dynamicMu.RLock()
+	defer n.dynamicMu.RUnlock()
+	return n.dynamic.Revision
 }
 
 // WithAppCenter binds the same authenticated projection as the directory.
@@ -53,10 +131,16 @@ func (n *Navigation) Shutdown() {
 	}
 }
 
+type NavigationDiagnostic struct {
+	AppID string `json:"appId"`
+	Code  string `json:"code"`
+}
+
 type NavigationResult struct {
-	Mode               string                `json:"mode"`
-	Projection         navigation.Projection `json:"projection"`
-	PreferenceRevision string                `json:"preferenceRevision"`
+	Mode               string                 `json:"mode"`
+	Projection         navigation.Projection  `json:"projection"`
+	PreferenceRevision string                 `json:"preferenceRevision"`
+	Diagnostics        []NavigationDiagnostic `json:"diagnostics,omitempty"`
 }
 
 type NavigationPreferencePatch struct {
@@ -84,7 +168,8 @@ func navigationError(err error, requestID string) Result {
 
 type navigationInput struct {
 	navigation.Input
-	Mode string
+	Mode        string
+	Diagnostics []NavigationDiagnostic
 }
 
 func (n *Navigation) input(ctx context.Context, token string) (navigationInput, string, Result) {
@@ -136,11 +221,18 @@ func (n *Navigation) input(ctx context.Context, token string) (navigationInput, 
 		if view.Scope != (appcenter.Scope{UserID: in.Scope.UserID, OrganizationID: in.Scope.OrganizationID, StationID: in.Scope.StationID, AuthorizationEpoch: in.Scope.AuthorizationEpoch}) {
 			return in, "", navigationError(navigation.ErrInvalid, requestID)
 		}
-		bindings, err := appCenterNavigationBindings(view, metadata, catalog)
+		// Reload catalog after AppCenter synced any dynamic studio blocks from Core facts.
+		catalog, err = n.source.Load(ctx)
 		if err != nil {
 			return in, "", navigationError(err, requestID)
 		}
+		in.Defaults, in.Rules = catalog.Defaults, catalog.Rules
+		bindings, diagnostics := appCenterNavigationBindings(view, metadata, catalog)
+		for _, diag := range diagnostics {
+			slog.WarnContext(ctx, "navigation binding skipped for app", "appId", diag.AppID, "code", diag.Code, "requestId", requestID)
+		}
 		in.Bindings = bindings
+		in.Diagnostics = diagnostics
 	} else {
 		bindings, result := n.legacyBindings(ctx, token, requestID, actor, catalog)
 		if result.Status != 200 {
@@ -218,7 +310,12 @@ func navigationResult(in navigationInput, revision string, out Result) Result {
 	if err != nil {
 		return navigationError(err, out.RequestID)
 	}
-	out.Data, _ = json.Marshal(NavigationResult{Mode: in.Mode, Projection: projection, PreferenceRevision: revision})
+	out.Data, _ = json.Marshal(NavigationResult{
+		Mode:               in.Mode,
+		Projection:         projection,
+		PreferenceRevision: revision,
+		Diagnostics:        in.Diagnostics,
+	})
 	return out
 }
 

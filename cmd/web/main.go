@@ -63,7 +63,8 @@ func run() error {
 	appCenter := application.NewAppCenter(s, os.Getenv("STUDIO_APPCENTER_PRESENTATION_REGISTRY")).WithDashboards(dashboards, os.Getenv("STUDIO_APPCENTER_DECLARATIONS_DIR")).WithPreinstalled(os.Getenv("STUDIO_PREINSTALLED_CONFIG")).WithSnapshotCache()
 	appCenter.WithLegacy(os.Getenv("STUDIO_APPCENTER_LEGACY_REGISTRY"), webServer.LegacyBackends(imageConfig, videoConfig))
 	webServer.EnableAppCenter(handler, appCenter)
-	navigation := application.NewNavigation(s, os.Getenv("STUDIO_NAVIGATION_REGISTRY"), os.Getenv("STUDIO_DASHBOARD_REGISTRY"), webServer.NavigationPreferences(), webServer.NavigationKV()).WithAppCenter(appCenter)
+	navigation := application.NewNavigation(s, os.Getenv("STUDIO_NAVIGATION_REGISTRY"), os.Getenv("STUDIO_DASHBOARD_REGISTRY"), webServer.NavigationPreferences(), webServer.NavigationKV()).WithDashboards(dashboards).WithAppCenter(appCenter)
+	appCenter.WithNavigation(navigation)
 	defer navigation.Shutdown()
 	webServer.EnableNavigation(handler, navigation)
 	preinstalled := application.NewPreinstalled(s, os.Getenv("STUDIO_PREINSTALLED_CONFIG"), webServer.PreinstalledStore())
@@ -92,6 +93,7 @@ func run() error {
 			// Mount the empty gateway before serving. A registry startup race must
 			// recover without restarting Studio or replacing the handler pointer.
 			webServer.SetMCPGateway(gw)
+			appCenter.WithMCPGateway(gw)
 			go func() {
 				for ctx.Err() == nil {
 					if err := gw.StartDiscovery(ctx); err == nil {
