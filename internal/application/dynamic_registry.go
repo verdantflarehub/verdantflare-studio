@@ -62,13 +62,12 @@ func (a *AppCenter) syncDynamicRegistries(facts appcenter.Facts) {
 			}
 			if len(item.Studio.Navigation) > 0 {
 				var nav factStudioNavigationPayload
-				if err := json.Unmarshal(item.Studio.Navigation, &nav); err == nil && nav.AppID == item.AppID && nav.AppVersion == item.Installation.AppVersion && len(nav.Declaration) > 0 {
+				if err := json.Unmarshal(item.Studio.Navigation, &nav); err == nil && nav.AppID == item.AppID && nav.AppVersion == item.Installation.AppVersion && nav.ArtifactDigest != "" && nav.DeclarationDigest != "" {
 					navReleases = append(navReleases, navigation.DynamicRelease{
 						AppID:             nav.AppID,
 						AppVersion:        nav.AppVersion,
 						ArtifactDigest:    nav.ArtifactDigest,
 						DeclarationDigest: nav.DeclarationDigest,
-						Declaration:       append([]byte(nil), nav.Declaration...),
 					})
 				} else {
 					slog.Warn("ignoring malformed studio.navigation from Core facts", "appId", item.AppID, "appVersion", item.Installation.AppVersion)

@@ -16,22 +16,25 @@ import (
 var ErrUnavailable = errors.New("NAVIGATION_UNAVAILABLE")
 
 type Catalog struct {
-	Mode     string
-	Releases map[string]Binding
-	Rules    map[string]AccessRule
-	Defaults []Default
+	Mode           string
+	Releases       map[string]Binding
+	FailedReleases map[string]string
+	Rules          map[string]AccessRule
+	Defaults       []Default
 }
 
 type Source interface {
 	Load(context.Context) (Catalog, error)
 }
 
-// RegisteredSource reads platform-owned, immutable release metadata; no App is
-// started or called in order to build navigation.
+// RegisteredSource reads platform-owned, immutable release metadata; for Core
+// dynamic releases, raw navigation declaration bytes are fetched from the
+// application service and verified strictly against declarationDigest.
 type RegisteredSource struct {
-	Path      string
-	Artifacts func() (map[string]string, error)
-	Dynamic   func() DynamicSnapshot
+	Path             string
+	Artifacts        func() (map[string]string, error)
+	Dynamic          func() DynamicSnapshot
+	FetchDeclaration func(ctx context.Context, appID, appVersion, declarationDigest string) ([]byte, error)
 }
 
 type registryRelease struct {
@@ -154,7 +157,7 @@ func (s *RegisteredSource) Load(ctx context.Context) (Catalog, error) {
 		out.Releases[k] = binding
 	}
 	if s.Dynamic != nil {
-		mergeDynamicNavigation(&out, artifacts, s.Dynamic())
+		mergeDynamicNavigation(ctx, &out, artifacts, s.Dynamic(), s.FetchDeclaration)
 	}
 	seen := map[string]bool{}
 	for _, def := range reg.Defaults {

@@ -47,6 +47,10 @@ func appCenterNavigationBindings(view appcenter.View, metadata map[string]appcen
 			diagnostics = append(diagnostics, NavigationDiagnostic{AppID: card.AppID, Code: *card.Entry.ReasonCode})
 			continue
 		}
+		if code, failed := catalog.FailedReleases[card.AppID+"@"+installed.AppVersion]; failed {
+			diagnostics = append(diagnostics, NavigationDiagnostic{AppID: card.AppID, Code: code})
+			continue
+		}
 		binding, exists := catalog.Releases[card.AppID+"@"+installed.AppVersion]
 		if !exists && card.Helm != nil {
 			artifact := metadata[card.CardKey].ArtifactDigest

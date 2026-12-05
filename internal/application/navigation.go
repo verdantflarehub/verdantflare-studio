@@ -55,9 +55,10 @@ func (n *Navigation) bindSource(dashSource *dashboard.RegisteredSource) {
 	artifacts := cachedArtifacts(dashSource.RegisteredArtifacts, n.dashboardRegistryPath, extraSig)
 	local := &cachedCatalogSource{
 		inner: &navigation.RegisteredSource{
-			Path:      n.registryPath,
-			Artifacts: artifacts,
-			Dynamic:   n.dynamicSnapshot,
+			Path:             n.registryPath,
+			Artifacts:        artifacts,
+			Dynamic:          n.dynamicSnapshot,
+			FetchDeclaration: dashSource.FetchNavigationDeclaration,
 		},
 		cache: fileCached[navigation.Catalog]{
 			paths:    []string{n.registryPath, dirOf(n.registryPath), n.dashboardRegistryPath},

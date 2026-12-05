@@ -133,9 +133,10 @@ func mergeStaticAndDynamicRegistry(staticReg Registry, staticRev string, hasStat
 			indexByKey[key] = len(merged)
 			merged = append(merged, item.Release)
 		}
-		if len(item.Declaration) > 0 {
-			dynDecls[key] = item.Declaration
-		}
+		// Mark every dynamic release key so RegisteredEntries fetches raw declaration
+		// bytes directly from the application service rather than trusting Control's
+		// jsonb-reordered copy.
+		dynDecls[key] = item.Declaration
 	}
 	if len(merged) > maxRegistryReleases {
 		return Registry{}, "", nil, ErrInvalid

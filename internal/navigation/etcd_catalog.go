@@ -157,6 +157,12 @@ func cloneCatalog(in Catalog) Catalog {
 		Rules:    make(map[string]AccessRule, len(in.Rules)),
 		Defaults: slices.Clone(in.Defaults),
 	}
+	if len(in.FailedReleases) > 0 {
+		out.FailedReleases = make(map[string]string, len(in.FailedReleases))
+		for k, v := range in.FailedReleases {
+			out.FailedReleases[k] = v
+		}
+	}
 	for k, b := range in.Releases {
 		b.Declaration = slices.Clone(b.Declaration)
 		out.Releases[k] = b
@@ -226,6 +232,12 @@ func (s *EtcdCatalogSource) Load(ctx context.Context) (Catalog, error) {
 		if modRev > 0 && s.cachedRev == modRev && s.cached.Mode != "" {
 			cached := cloneCatalog(s.cached)
 			s.mu.Unlock()
+			if len(localCat.FailedReleases) > 0 {
+				cached.FailedReleases = make(map[string]string, len(localCat.FailedReleases))
+				for k, v := range localCat.FailedReleases {
+					cached.FailedReleases[k] = v
+				}
+			}
 			return cached, nil
 		}
 		s.mu.Unlock()
@@ -234,6 +246,12 @@ func (s *EtcdCatalogSource) Load(ctx context.Context) (Catalog, error) {
 			s.cachedRev = modRev
 			s.cached = cloneCatalog(etcdCat)
 			s.mu.Unlock()
+			if len(localCat.FailedReleases) > 0 {
+				etcdCat.FailedReleases = make(map[string]string, len(localCat.FailedReleases))
+				for k, v := range localCat.FailedReleases {
+					etcdCat.FailedReleases[k] = v
+				}
+			}
 			return etcdCat, nil
 		}
 	}

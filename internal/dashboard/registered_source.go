@@ -65,6 +65,7 @@ type RegisteredSource struct {
 	mu              sync.RWMutex
 	dynamicRevision string
 	dynamicReleases []DynamicRelease
+	declCache       map[string][]byte
 }
 
 // Path reports the registry file so callers can detect releases by metadata.
@@ -88,10 +89,116 @@ const maxRegistryBytes = 5 << 20
 func NewRegisteredSource(path string, reader InstallationReader) *RegisteredSource {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	return &RegisteredSource{path: path, read: reader, credential: os.Getenv, client: &http.Client{
+	return &RegisteredSource{path: path, read: reader, credential: os.Getenv, declCache: map[string][]byte{}, client: &http.Client{
 		Transport: transport, Timeout: 15 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
+}
+
+// SetHTTPClient overrides the internal app-service HTTP client (primarily for tests).
+func (s *RegisteredSource) SetHTTPClient(client *http.Client) {
+	if s == nil || client == nil {
+		return
+	}
+	s.mu.Lock()
+	s.client = client
+	s.mu.Unlock()
+}
+
+// SetCredentialReader overrides credential lookup (primarily for tests).
+func (s *RegisteredSource) SetCredentialReader(fn func(string) string) {
+	if s == nil || fn == nil {
+		return
+	}
+	s.mu.Lock()
+	s.credential = fn
+	s.mu.Unlock()
+}
+
+func internalDeclarationActor() Actor {
+	id := uuid.Must(uuid.NewV7()).String()
+	return Actor{UserID: id, OrganizationID: id, StationID: id}
+}
+
+func navigationPathForBackend(b Backend) string {
+	if strings.HasSuffix(b.DeclarationPath, "/declaration") {
+		return strings.TrimSuffix(b.DeclarationPath, "/declaration") + "/navigation"
+	}
+	return "/internal/dashboard/navigation"
+}
+
+func (s *RegisteredSource) getCachedDecl(cacheKey string) ([]byte, bool) {
+	s.mu.RLock()
+	raw, ok := s.declCache[cacheKey]
+	s.mu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+	return slices.Clone(raw), true
+}
+
+func (s *RegisteredSource) putCachedDecl(cacheKey string, raw []byte) {
+	s.mu.Lock()
+	if s.declCache == nil {
+		s.declCache = map[string][]byte{}
+	}
+	if len(s.declCache) >= 512 {
+		clear(s.declCache)
+	}
+	s.declCache[cacheKey] = slices.Clone(raw)
+	s.mu.Unlock()
+}
+
+// FetchNavigationDeclaration retrieves the raw navigation-declaration.json bytes
+// directly from the installed application service and verifies them strictly
+// against the Core-delivered declarationDigest.
+func (s *RegisteredSource) FetchNavigationDeclaration(ctx context.Context, appID, appVersion, expectedDigest string) ([]byte, error) {
+	if s == nil || !identifier.MatchString(appID) || !version.MatchString(appVersion) || !digest.MatchString(expectedDigest) {
+		return nil, ErrInvalid
+	}
+	cacheKey := "nav:" + appID + "@" + appVersion + ":" + expectedDigest
+	if cached, ok := s.getCachedDecl(cacheKey); ok {
+		return cached, nil
+	}
+	reg, _, err := s.registry()
+	if err != nil {
+		return nil, err
+	}
+	var matched *RegisteredRelease
+	for i := range reg.Releases {
+		if reg.Releases[i].AppID == appID && reg.Releases[i].AppVersion == appVersion {
+			matched = &reg.Releases[i]
+			break
+		}
+	}
+	if matched == nil {
+		return nil, ErrUnavailable
+	}
+	data, _, err := s.fetch(ctx, internalDeclarationActor(), matched.Backend, "GET", navigationPathForBackend(matched.Backend), nil, 64<<10, "application/json")
+	if err != nil {
+		return nil, err
+	}
+	if sum(data) != expectedDigest {
+		return nil, ErrInvalid
+	}
+	s.putCachedDecl(cacheKey, data)
+	return slices.Clone(data), nil
+}
+
+func (s *RegisteredSource) fetchDynamicDashboardDeclaration(ctx context.Context, release RegisteredRelease) ([]byte, error) {
+	cacheKey := "dash:" + release.AppID + "@" + release.AppVersion + ":" + release.DeclarationDigest
+	if cached, ok := s.getCachedDecl(cacheKey); ok {
+		return cached, nil
+	}
+	data, _, err := s.fetch(ctx, internalDeclarationActor(), release.Backend, "GET", release.Backend.DeclarationPath, nil, 64<<10, "application/json")
+	if err != nil {
+		return nil, err
+	}
+	if sum(data) != release.DeclarationDigest {
+		return nil, ErrInvalid
+	}
+	s.putCachedDecl(cacheKey, data)
+	return slices.Clone(data), nil
 }
 
 func (s *RegisteredSource) Close() { s.client.CloseIdleConnections() }

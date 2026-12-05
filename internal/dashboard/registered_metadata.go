@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"strings"
 )
@@ -47,10 +48,17 @@ func (s *RegisteredSource) RegisteredEntries(ctx context.Context, directory stri
 		entry := RegisteredEntry{Revision: releaseRevision(release), ArtifactDigest: release.ArtifactDigest, Quality: "unknown", Availability: "unavailable", ReasonCode: "ENTRY_UNVERIFIED"}
 		key := release.AppID + "@" + release.AppVersion
 		entries[key] = entry
-		if dynRaw, ok := dynDecls[key]; ok {
-			if err := validateDynamicDeclarationBytes(release, &entry, dynRaw); err == nil {
-				entries[key] = entry
+		if _, isDyn := dynDecls[key]; isDyn {
+			raw, fetchErr := s.fetchDynamicDashboardDeclaration(ctx, release)
+			if fetchErr != nil {
+				slog.Warn("skipping dynamic dashboard metadata fetch", "appId", release.AppID, "appVersion", release.AppVersion, "err", fetchErr)
+				continue
 			}
+			if valErr := validateDynamicDeclarationBytes(release, &entry, raw); valErr != nil {
+				slog.Warn("skipping invalid dynamic dashboard declaration", "appId", release.AppID, "appVersion", release.AppVersion, "err", valErr)
+				continue
+			}
+			entries[key] = entry
 			continue
 		}
 		if root == nil {

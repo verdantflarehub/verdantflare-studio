@@ -72,7 +72,13 @@ type cachedCatalogSource struct {
 }
 
 func (s *cachedCatalogSource) Load(ctx context.Context) (navigation.Catalog, error) {
-	return s.cache.get(func() (navigation.Catalog, error) { return s.inner.Load(ctx) })
+	cat, err := s.cache.get(func() (navigation.Catalog, error) { return s.inner.Load(ctx) })
+	if err == nil && len(cat.FailedReleases) > 0 {
+		s.cache.mu.Lock()
+		s.cache.ok = false
+		s.cache.mu.Unlock()
+	}
+	return cat, err
 }
 
 func cachedArtifacts(load func() (map[string]string, error), path string, extraSig ...func() string) func() (map[string]string, error) {
