@@ -55,6 +55,26 @@ type Candidate struct {
 	AppVersion          string  `json:"appVersion"`
 	ReleaseDigest       *string `json:"releaseDigest"`
 	ExpectedWorkloadUID *string `json:"expectedWorkloadUID"`
+	*ForceUpgradeFacts
+}
+
+// ForceUpgradeFacts is the single mapping of the Core force_upgrade candidate
+// fields (force-upgrade design 10.2). All three are present on that kind only
+// (inFlightCalls may be null) and absent on every other candidate; adjust
+// names here and in common.schema.json only.
+type ForceUpgradeFacts struct {
+	ForceBasisOperationID string    `json:"forceBasisOperationId"`
+	FailedAt              time.Time `json:"failedAt"`
+	InFlightCalls         *int      `json:"inFlightCalls"`
+}
+
+// UpgradeBlocked lets the card explain an upgrade refused by in-flight work
+// and reference the failed operation a forced upgrade would rely on.
+type UpgradeBlocked struct {
+	ForceBasisOperationID string    `json:"forceBasisOperationId"`
+	FailedAt              time.Time `json:"failedAt"`
+	AppVersion            string    `json:"appVersion"`
+	InFlight              *int      `json:"inFlight"`
 }
 type Lifecycle struct {
 	PolicyRevision string      `json:"policyRevision"`
@@ -142,23 +162,24 @@ type Action struct {
 	Confirmation string  `json:"confirmation"`
 }
 type Card struct {
-	CardKey             string        `json:"cardKey"`
-	AppID               string        `json:"appId"`
-	Origin              string        `json:"origin"`
-	Display             Display       `json:"display"`
-	InstalledVersion    *string       `json:"installedVersion"`
-	CandidateVersion    *string       `json:"candidateVersion"`
-	Installation        *Installation `json:"installation"`
-	InstallationQuality string        `json:"installationQuality"`
-	Service             Service       `json:"service"`
-	Operation           Operation     `json:"operation"`
-	Entry               *Entry        `json:"entry"`
-	BindingRevision     string        `json:"bindingRevision"`
-	StatusCode          string        `json:"statusCode"`
-	PrimaryActionID     string        `json:"primaryActionId"`
-	Actions             []Action      `json:"actions"`
-	Preinstalled        bool          `json:"preinstalled"`
-	Helm                *Helm         `json:"helm,omitempty"`
+	CardKey             string          `json:"cardKey"`
+	AppID               string          `json:"appId"`
+	Origin              string          `json:"origin"`
+	Display             Display         `json:"display"`
+	InstalledVersion    *string         `json:"installedVersion"`
+	CandidateVersion    *string         `json:"candidateVersion"`
+	Installation        *Installation   `json:"installation"`
+	InstallationQuality string          `json:"installationQuality"`
+	Service             Service         `json:"service"`
+	Operation           Operation       `json:"operation"`
+	Entry               *Entry          `json:"entry"`
+	BindingRevision     string          `json:"bindingRevision"`
+	StatusCode          string          `json:"statusCode"`
+	PrimaryActionID     string          `json:"primaryActionId"`
+	Actions             []Action        `json:"actions"`
+	Preinstalled        bool            `json:"preinstalled"`
+	Helm                *Helm           `json:"helm,omitempty"`
+	UpgradeBlocked      *UpgradeBlocked `json:"upgradeBlocked,omitempty"`
 }
 type Group struct {
 	ID    string `json:"id"`

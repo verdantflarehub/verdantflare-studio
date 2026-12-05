@@ -60,12 +60,21 @@ func (a *AppCenter) Prepare(ctx context.Context, token string, in appcenter.Comm
 		if candidate == nil || !candidate.Enabled {
 			return fail(409, "ACTION_UNSUPPORTED")
 		}
+		// A forced upgrade remains an upgrade command that references the
+		// failed operation it relies on (force-upgrade design 5.1).
+		commandAction, forceBasis := candidate.Kind, (*string)(nil)
+		if candidate.Kind == "force_upgrade" {
+			if candidate.ForceUpgradeFacts == nil {
+				return fail(502, "APPCENTER_INVALID_FACTS")
+			}
+			commandAction, forceBasis = "upgrade", &candidate.ForceBasisOperationID
+		}
 		prepared := appcenter.CommandCore{SchemaVersion: 1,
 			Command: appcenter.Command{RequestID: in.RequestID, IdempotencyKey: in.IdempotencyKey,
 				OrganizationID: view.Scope.OrganizationID, StationID: view.Scope.StationID,
-				AppID: fact.AppID, AppVersion: candidate.AppVersion, Action: candidate.Kind},
+				AppID: fact.AppID, AppVersion: candidate.AppVersion, Action: commandAction},
 			Expected: appcenter.CommandExpected{AppVersion: candidate.AppVersion, ReleaseDigest: candidate.ReleaseDigest,
-				WorkloadUID: candidate.ExpectedWorkloadUID, PolicyRevision: fact.Lifecycle.PolicyRevision}}
+				WorkloadUID: candidate.ExpectedWorkloadUID, PolicyRevision: fact.Lifecycle.PolicyRevision, ForceBasisOperationID: forceBasis}}
 		if fact.Installation != nil {
 			prepared.Expected.InstallationID = &fact.Installation.InstallationID
 			prepared.Expected.InstallationRevision = &fact.Installation.Revision
@@ -139,7 +148,7 @@ func (a *AppCenter) Submit(ctx context.Context, token string, in appcenter.Comma
 		allowed := map[int][]string{
 			400: {"INVALID_ARGUMENT", "INVALID_APPCENTER_REQUEST"},
 			401: {"UNAUTHENTICATED", "SESSION_REVOKED"}, 403: {"PERMISSION_DENIED"},
-			409: {"CONFLICT", "APPCENTER_BINDING_CHANGED", "RELEASE_UNVERIFIED", "ACTION_UNSUPPORTED"},
+			409: {"CONFLICT", "APPCENTER_BINDING_CHANGED", "RELEASE_UNVERIFIED", "ACTION_UNSUPPORTED", "FORCE_BASIS_STALE"},
 		}
 		if slices.Contains(allowed[resp.StatusCode], failure.Code) {
 			return fail(resp.StatusCode, failure.Code)

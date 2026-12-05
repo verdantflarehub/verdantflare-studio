@@ -7,6 +7,7 @@ import { publisherLabel, observedTime, resourceLabel, serviceReasonLabel } from 
 import AppOperationStatus from './AppOperationStatus.vue'
 import type { OperationProgress } from './operation-progress'
 import { computed } from 'vue'
+import { inFlightLabel, upgradeBlocked } from './force-upgrade'
 import { useNavigationStore } from '../platform/navigationStore'
 const props = defineProps<{ card: AppCenterCard; stale: boolean; groupLabel: string; operationProgress: OperationProgress }>()
 const navigation = useNavigationStore()
@@ -14,6 +15,11 @@ const hasNavigation = computed(() => props.card.installation?.state === 'install
 const emit = defineEmits<{ back: []; action: [card: AppCenterCard, id: string]; refreshOperation: [] }>()
 const origins: Record<string, string> = { installation: '安装记录', observation: '现场部署 · 待对账', catalog: '应用目录' }
 const localAction = (action: CommonAction) => ['refresh', 'progress'].includes(action.kind)
+const blocked = computed(() => upgradeBlocked(props.card, props.stale))
+const retryAction = computed(() => props.card.actions.find(action => action.kind === 'upgrade'))
+const forceAction = computed(() => props.card.actions.find(action => action.kind === 'force_upgrade'))
+// The blocked-upgrade panel owns the retry and force actions.
+const rowActions = computed(() => props.card.actions.filter(item => item.kind !== 'detail' && !(blocked.value && ['upgrade', 'force_upgrade'].includes(item.kind))))
 function actionDisabled(action: CommonAction) { return !action.enabled || props.stale && !localAction(action) }
 function actionTip(action: CommonAction) {
   if (!actionDisabled(action)) return ''
@@ -29,7 +35,7 @@ function actionTip(action: CommonAction) {
       <div class="detail-title"><AppIcon :icon-ref="card.display.iconRef" /><div><h2>{{ card.display.name }}</h2><p class="muted">{{ publisherLabel(card.display.publisherId) }} · {{ groupLabel }}</p></div></div>
       <p class="detail-description">{{ card.display.description || '应用说明待补充' }}</p>
       <p class="detail-state">{{ stale ? '信息已过期 · 请刷新' : statusLabels[card.statusCode] ?? '状态待确认' }}</p>
-      <div class="action-row"><span v-for="action in card.actions.filter(item => item.kind !== 'detail')" :key="action.id" class="detail-action" :tabindex="actionTip(action) ? 0 : undefined">
+      <div class="action-row"><span v-for="action in rowActions" :key="action.id" class="detail-action" :tabindex="actionTip(action) ? 0 : undefined">
         <button class="btn" :disabled="actionDisabled(action)" @click="emit('action', card, action.id)">{{ actionLabels[action.kind] }}</button>
         <span v-if="actionTip(action)" class="action-tip" role="tooltip">{{ actionTip(action) }}</span>
       </span></div>
@@ -64,6 +70,17 @@ function actionTip(action: CommonAction) {
       <section class="panel detail-section"><h3>声明能力</h3><ul v-if="card.display.capabilities?.length" class="detail-tags"><li v-for="capability in card.display.capabilities" :key="capability">{{ capability }}</li></ul><p v-else class="muted">{{ card.display.capabilities ? '未声明能力' : '能力资料待补充' }}</p><p class="muted detail-note">实际可用能力取决于服务状态与当前权限。</p></section>
       <section class="panel detail-section"><h3>管理服务声明资源</h3><dl v-if="card.display.resourceTags.length"><template v-for="tag in card.display.resourceTags" :key="tag.kind"><dt>{{ resourceLabel(tag.kind) }}</dt><dd>{{ tag.value }} {{ tag.unit }}</dd></template></dl><p v-else class="muted">未提供资源声明</p><p class="muted detail-note">实例的计算需求与实际占用由应用展示。</p></section>
       <section class="panel detail-section"><h3>最近操作</h3>
+        <section v-if="blocked" class="op-blocked" aria-label="升级被在途任务阻止">
+          <p class="op-warn">升级到 v{{ blocked.appVersion }} 被在途任务阻止</p>
+          <dl><dt>失败时间</dt><dd>{{ observedTime(blocked.failedAt) }}</dd><dt>原因码</dt><dd><code>INSTALLATION_BUSY</code></dd>
+            <dt>在途记录</dt><dd>{{ inFlightLabel(blocked.inFlight) }}</dd><dt>操作编号</dt><dd>{{ blocked.forceBasisOperationId }}</dd></dl>
+          <p class="muted">进程内工作必须等待完成；只在已持久化、可按原任务号恢复的记录阻塞时使用强制升级。</p>
+          <div class="op-actions">
+            <button v-if="retryAction" class="btn" :disabled="actionDisabled(retryAction)" :title="actionTip(retryAction)" @click="emit('action', card, retryAction.id)">重试升级</button>
+            <button v-if="forceAction" class="btn danger" :disabled="actionDisabled(forceAction)" :title="actionTip(forceAction)" @click="emit('action', card, forceAction.id)">{{ actionLabels.force_upgrade }}</button>
+            <span v-else class="muted">强制升级需要应用管理权限</span>
+          </div>
+        </section>
         <AppOperationStatus v-if="operationProgress.value" :operation="operationProgress.value" :stale="operationProgress.stale" />
         <dl v-else-if="card.operation.canRead && !['UNAUTHENTICATED', 'PERMISSION_DENIED'].includes(operationProgress.error)"><dt>操作状态</dt><dd>{{ factLabel(card.operation.status) }}</dd><dt>当前阶段</dt><dd>{{ factLabel(card.operation.phase) }}</dd><dt>更新时间</dt><dd>{{ observedTime(card.operation.updatedAt) }}</dd><dt>操作标识</dt><dd>{{ card.operation.operationId }}</dd></dl>
         <p v-else class="muted">{{ card.operation.quality !== 'known' ? '操作信息待确认' : card.operation.blocking ? '应用正在变更，请稍后刷新。' : '暂无可读取的操作记录' }}</p>
@@ -88,6 +105,11 @@ function actionTip(action: CommonAction) {
 .detail-description { line-height: 1.7; }
 .detail-state { color: var(--accent); font-size: 13px; }
 .operation-refresh { margin-top: 16px; }
+.op-blocked { margin-bottom: 20px; padding: 14px 16px; border-radius: 10px; background: var(--subtle); box-shadow: inset 0 0 0 0.5px var(--line); font-size: 12px; }
+.op-blocked .op-warn { margin: 0 0 12px; color: var(--amber); font-weight: 500; }
+.op-blocked dl { font-size: 12px; gap: 6px 12px; }
+.op-blocked p.muted { margin: 12px 0 0; line-height: 1.6; }
+.op-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-top: 12px; }
 .action-row { flex-wrap: wrap; align-items: center; overflow: visible; }
 .detail-action { position: relative; display: inline-flex; outline: none; }
 .action-tip { position: absolute; left: 50%; bottom: calc(100% + 8px); z-index: 8; width: max-content; max-width: 240px; transform: translateX(-50%); padding: 8px 10px; border: 0.5px solid var(--vf-hairline-outer); border-radius: 8px; background: var(--panel); box-shadow: inset 0 0 0 0.5px var(--vf-hairline-inner), var(--shadow); color: var(--ink); font-size: 12px; line-height: 1.5; text-align: left; pointer-events: none; opacity: 0; visibility: hidden; }

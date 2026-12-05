@@ -1,4 +1,4 @@
-export const actionLabels: Record<string, string> = { detail: '查看', refresh: '刷新', open: '打开', install: '安装', upgrade: '更新', start: '启动', stop: '停止', restart: '重启', delete: '移除', progress: '查看进度' }
+export const actionLabels: Record<string, string> = { detail: '查看', refresh: '刷新', open: '打开', install: '安装', upgrade: '更新', start: '启动', stop: '停止', restart: '重启', delete: '移除', progress: '查看进度', force_upgrade: '强制升级…' }
 export const statusLabels: Record<string, string> = {
   READY: '已就绪', STOPPED: '已安装 · 已停止', STARTING: '启动中', STOPPING: '停止中', DEGRADED: '服务异常', SERVICE_ABSENT: '服务未部署',
   NOT_INSTALLED: '未安装', INSTALLATION_PENDING: '安装待确认', INSTALLATION_FAILED: '安装失败', INSTALLATION_REMOVED: '已移除',
@@ -19,6 +19,7 @@ export const reasonLabels: Record<string, string> = {
   APPCENTER_RECOVERY_PENDING: '此应用已有待确认请求，请先恢复原请求。',
   APPCENTER_SUBMISSION_UNKNOWN: '尚无法确认提交结果，请恢复原请求。',
   CONFLICT: '请求与已有操作冲突，请检查原操作和应用状态。', RELEASE_UNVERIFIED: '此版本尚未完成发行校验。',
+  FORCE_BASIS_STALE: '引用的失败操作已不是最近一次、版本已变或已被另一次强制升级使用，请刷新后重新判断。',
   INVALID_LEGACY_ROUTE: '旧入口地址无效，请从应用中心重新打开', LEGACY_ENTRY_AMBIGUOUS: '无法唯一确定此入口对应的应用，请从卡片打开',
   LEGACY_BACKEND_CHANGED: '应用部署或入口配置已变化，请刷新后重试', APPCENTER_INVALID_OPEN: '应用入口响应无法校验，请重试',
   LEGACY_ENTRY_UNMAPPED: '此应用入口已不可用，请从应用中心重新打开',

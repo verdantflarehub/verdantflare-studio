@@ -2,7 +2,10 @@
 import type { CommandOperation } from './schema.generated'
 import { actionLabels, factLabel, reasonLabel } from './labels'
 import { observedTime } from './presentation'
-defineProps<{ operation: CommandOperation; stale?: boolean }>()
+import { operationFailure } from './force-upgrade'
+import { computed } from 'vue'
+const props = defineProps<{ operation: CommandOperation; stale?: boolean }>()
+const failure = computed(() => operationFailure(props.operation.error, reasonLabel))
 const bytes = (value: number) => value < 1024 ? `${value} B` : value < 1024 ** 2 ? `${(value / 1024).toFixed(1)} KiB` : value < 1024 ** 3 ? `${(value / 1024 ** 2).toFixed(1)} MiB` : `${(value / 1024 ** 3).toFixed(1)} GiB`
 </script>
 
@@ -19,7 +22,9 @@ const bytes = (value: number) => value < 1024 ? `${value} B` : value < 1024 ** 2
       <dt>操作标识</dt><dd>{{ operation.operation_id }}</dd>
     </dl>
     <progress v-if="operation.status === 'running' && operation.phase === 'downloading'" :value="operation.download.percent ?? undefined" max="100" aria-label="下载进度" />
-    <p v-if="operation.error" class="operation-error" role="alert">{{ reasonLabel(operation.error.code) }}</p>
+    <p v-if="failure?.reason?.startsWith('FORCE_')" class="operation-error" role="alert">强制升级未执行：<code>{{ failure.reason }}</code> {{ failure.text }}</p>
+    <p v-else-if="failure?.reason" class="operation-warn" role="alert">{{ failure.text }}</p>
+    <p v-else-if="failure" class="operation-error" role="alert">{{ failure.text }}</p>
   </div>
 </template>
 
@@ -29,4 +34,5 @@ dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
 progress { width: 100%; accent-color: var(--accent); margin-top: 16px; }
 .operation-error { color: var(--danger); line-height: 1.6; }
+.operation-warn { color: var(--amber); line-height: 1.6; }
 </style>

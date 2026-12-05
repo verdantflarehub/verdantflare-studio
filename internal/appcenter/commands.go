@@ -25,6 +25,9 @@ type CommandExpected struct {
 	ReleaseDigest        *string `json:"releaseDigest"`
 	WorkloadUID          *string `json:"workloadUID"`
 	PolicyRevision       string  `json:"policyRevision"`
+	// ForceBasisOperationID marks an administrator forced upgrade; the
+	// command action stays upgrade (force-upgrade design 5.1).
+	ForceBasisOperationID *string `json:"forceBasisOperationId,omitempty"`
 }
 type CommandCore struct {
 	SchemaVersion int             `json:"schemaVersion"`

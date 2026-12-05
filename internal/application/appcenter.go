@@ -117,7 +117,7 @@ func (a *AppCenter) readSnapshot(ctx context.Context, token string, manage bool)
 	facts, metadata, groups := input.at(a.now().UTC(), id), input.metadata, input.groups
 	presentation, entries := input.presentation, input.entries
 	now := a.now().UTC()
-	view, err := appcenter.Resolve(appcenter.Input{Facts: facts, Scope: scope, Now: now, Groups: groups, Metadata: metadata, Sources: []appcenter.Source{
+	view, err := appcenter.Resolve(appcenter.Input{Facts: facts, Scope: scope, Now: now, Groups: groups, Metadata: metadata, Manage: slices.Contains(identity.Scopes, "app:manage"), Sources: []appcenter.Source{
 		presentation,
 		entries,
 	}})

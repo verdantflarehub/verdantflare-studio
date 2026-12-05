@@ -86,6 +86,10 @@ func commandTestApp(t *testing.T) (*AppCenter, *appcenter.Facts, *identityContex
 				status = 409
 				body, _ = json.Marshal(map[string]string{"code": "CONFLICT", "requestId": r.Header.Get("X-Request-ID")})
 			}
+			if mode == "submit-force-stale" {
+				status = 409
+				body, _ = json.Marshal(map[string]string{"code": "FORCE_BASIS_STALE", "requestId": r.Header.Get("X-Request-ID")})
+			}
 		default:
 			t.Fatal("unexpected path")
 		}
@@ -202,4 +206,152 @@ func TestAppCenterSubmitFixedReplayBoundary(t *testing.T) {
 			}
 		})
 	}
+}
+
+func forceUpgradeTestApp(t *testing.T) (*AppCenter, *appcenter.Fact, *identityContext, *[]appcenter.CommandCore, *string) {
+	t.Helper()
+	a, facts, identity, calls, mode := commandTestApp(t)
+	fact := &facts.Items[0]
+	fact.Origin = "installation"
+	fact.Installation = &appcenter.Installation{InstallationID: "00000000-0000-7000-8000-000000000099", Revision: 7, AppVersion: "1.0.0", State: "installed"}
+	fact.CardKey = "installation:" + fact.Installation.InstallationID
+	var catalog map[string]any
+	if json.Unmarshal(fact.Catalog, &catalog) != nil {
+		t.Fatal("catalog fixture")
+	}
+	catalog["version"] = "2.0.0"
+	fact.Catalog, _ = json.Marshal(catalog)
+	upgrade := fact.Lifecycle.Candidates[0]
+	upgrade.Kind, upgrade.AppVersion = "upgrade", "2.0.0"
+	force := upgrade
+	failedAt, inFlight := time.Date(2026, 12, 5, 14, 10, 0, 0, time.UTC), 1
+	force.Kind = "force_upgrade"
+	force.ForceUpgradeFacts = &appcenter.ForceUpgradeFacts{ForceBasisOperationID: "00000000-0000-7000-8000-0000000000f1", FailedAt: failedAt, InFlightCalls: &inFlight}
+	fact.Lifecycle.Candidates = []appcenter.Candidate{upgrade, force}
+	return a, fact, identity, calls, mode
+}
+
+func prepareForce(t *testing.T, a *AppCenter, fact *appcenter.Fact, actionID string) (Result, appcenter.View) {
+	t.Helper()
+	view, _, result := a.read(context.Background(), "test-session")
+	if result.Status != 200 {
+		t.Fatalf("view status %d: %s", result.Status, result.Data)
+	}
+	return a.Prepare(context.Background(), "test-session", appcenter.CommandPrepare{SchemaVersion: 1, RequestID: "force-trace", IdempotencyKey: "force-key",
+		CardKey: fact.CardKey, ActionID: actionID, ExpectedBindingRevision: view.Items[0].BindingRevision}), view
+}
+
+func TestAppCenterPrepareForceUpgrade(t *testing.T) {
+	a, fact, _, calls, _ := forceUpgradeTestApp(t)
+	out, view := prepareForce(t, a, fact, "force_upgrade")
+	card := view.Items[0]
+	if card.UpgradeBlocked == nil || card.UpgradeBlocked.ForceBasisOperationID != "00000000-0000-7000-8000-0000000000f1" || card.UpgradeBlocked.AppVersion != "2.0.0" ||
+		card.UpgradeBlocked.InFlight == nil || *card.UpgradeBlocked.InFlight != 1 {
+		t.Fatalf("blocked upgrade not projected: %+v", card.UpgradeBlocked)
+	}
+	var kinds []string
+	for _, action := range card.Actions {
+		if action.Enabled {
+			kinds = append(kinds, action.ID)
+		}
+	}
+	if !strings.Contains(strings.Join(kinds, ","), "upgrade,force_upgrade") {
+		t.Fatalf("retry and force actions expected: %v", kinds)
+	}
+	var prepared appcenter.CommandCore
+	if out.Status != 200 || appcenter.Decode(bytes.NewReader(out.Data), "command-core", 16<<10, &prepared) != nil {
+		t.Fatalf("prepare: %d %s", out.Status, out.Data)
+	}
+	if prepared.Command.Action != "upgrade" || prepared.Command.AppVersion != "2.0.0" || prepared.Expected.ForceBasisOperationID == nil ||
+		*prepared.Expected.ForceBasisOperationID != "00000000-0000-7000-8000-0000000000f1" || len(*calls) != 0 {
+		t.Fatalf("force upgrade command: %+v", prepared)
+	}
+	// Submit forwards the force basis unchanged.
+	if res := a.Submit(context.Background(), "test-session", appcenter.CommandSubmit{SchemaVersion: 1, Prepared: prepared}); res.Status != 202 ||
+		len(*calls) != 1 || !reflect.DeepEqual((*calls)[0], prepared) {
+		t.Fatalf("submit: %d %s", res.Status, res.Data)
+	}
+	// An ordinary upgrade never carries the force basis.
+	out, _ = prepareForce(t, a, fact, "upgrade")
+	var plain appcenter.CommandCore
+	if out.Status != 200 || json.Unmarshal(out.Data, &plain) != nil || plain.Expected.ForceBasisOperationID != nil || bytes.Contains(out.Data, []byte("forceBasisOperationId")) {
+		t.Fatalf("plain upgrade: %d %s", out.Status, out.Data)
+	}
+}
+
+func TestAppCenterPrepareForceUpgradeMissingCandidate(t *testing.T) {
+	a, fact, _, _, _ := forceUpgradeTestApp(t)
+	fact.Lifecycle.Candidates = fact.Lifecycle.Candidates[:1]
+	out, view := prepareForce(t, a, fact, "force_upgrade")
+	if out.Status != 409 || view.Items[0].UpgradeBlocked != nil {
+		t.Fatalf("missing candidate accepted: %d %s", out.Status, out.Data)
+	}
+	for _, action := range view.Items[0].Actions {
+		if action.ID == "force_upgrade" {
+			t.Fatal("force action without candidate")
+		}
+	}
+}
+
+func TestAppCenterPrepareForceUpgradePermission(t *testing.T) {
+	a, fact, identity, _, _ := forceUpgradeTestApp(t)
+	identity.Scopes = []string{"identity:read", "app:read"}
+	view, _, result := a.read(context.Background(), "test-session")
+	if result.Status != 200 {
+		t.Fatalf("view status %d", result.Status)
+	}
+	card := view.Items[0]
+	if card.UpgradeBlocked == nil {
+		t.Fatal("blocked upgrade hidden from reader")
+	}
+	for _, action := range card.Actions {
+		if action.ID == "force_upgrade" {
+			t.Fatal("force action shown without app:manage")
+		}
+	}
+	out := a.Prepare(context.Background(), "test-session", appcenter.CommandPrepare{SchemaVersion: 1, RequestID: "force-trace", IdempotencyKey: "force-key",
+		CardKey: fact.CardKey, ActionID: "force_upgrade", ExpectedBindingRevision: card.BindingRevision})
+	if out.Status != 403 {
+		t.Fatalf("force upgrade without app:manage: %d", out.Status)
+	}
+}
+
+func TestAppCenterSubmitForceBasisStale(t *testing.T) {
+	a, fact, _, _, mode := forceUpgradeTestApp(t)
+	out, _ := prepareForce(t, a, fact, "force_upgrade")
+	var prepared appcenter.CommandCore
+	if out.Status != 200 || json.Unmarshal(out.Data, &prepared) != nil {
+		t.Fatalf("prepare: %d", out.Status)
+	}
+	*mode = "submit-force-stale"
+	if res := a.Submit(context.Background(), "test-session", appcenter.CommandSubmit{SchemaVersion: 1, Prepared: prepared}); res.Status != 409 || !bytes.Contains(res.Data, []byte("FORCE_BASIS_STALE")) {
+		t.Fatalf("stale basis not passed through: %d %s", res.Status, res.Data)
+	}
+}
+
+func TestAppCenterForceUpgradeFactsShape(t *testing.T) {
+	a, fact, _, _, _ := forceUpgradeTestApp(t)
+	fact.Lifecycle.Candidates[1].InFlightCalls = nil
+	raw, _ := json.Marshal(fact.Lifecycle.Candidates[1])
+	if !bytes.Contains(raw, []byte(`"inFlightCalls":null`)) || bytes.Contains(mustJSON(t, fact.Lifecycle.Candidates[0]), []byte("inFlightCalls")) {
+		t.Fatalf("force fields must be present on force_upgrade only: %s", raw)
+	}
+	view, _, result := a.read(context.Background(), "test-session")
+	if result.Status != 200 || view.Items[0].UpgradeBlocked == nil || view.Items[0].UpgradeBlocked.InFlight != nil {
+		t.Fatalf("unknown in-flight count: %d %s", result.Status, result.Data)
+	}
+	// Force fields on another kind violate the central facts schema.
+	fact.Lifecycle.Candidates[0].ForceUpgradeFacts = fact.Lifecycle.Candidates[1].ForceUpgradeFacts
+	if _, _, result := a.read(context.Background(), "test-session"); result.Status != 502 {
+		t.Fatalf("force fields accepted on upgrade candidate: %d", result.Status)
+	}
+}
+
+func mustJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }

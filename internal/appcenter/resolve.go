@@ -27,6 +27,9 @@ type Input struct {
 	Groups   []Group
 	Metadata map[string]Metadata
 	Sources  []Source
+	// Manage reports the app:manage scope of the viewer. It only gates the
+	// force_upgrade action; Core still decides every command.
+	Manage bool
 }
 
 func Text(value string) *string {
@@ -135,6 +138,35 @@ func action(kind string, enabled bool, reason string) Action {
 	return a
 }
 func known(value string) bool { return value == "known" }
+
+// forceUpgrade projects the Core force_upgrade candidate (force-upgrade design
+// 4.1 and 10.3). Every viewer sees why the upgrade is blocked; only a viewer
+// with app:manage receives the action. Its preconditions match upgrade.
+func forceUpgrade(f Fact, candidateVersion *string, denied string, manage bool) (*UpgradeBlocked, *Action) {
+	for _, candidate := range f.Lifecycle.Candidates {
+		force := candidate.ForceUpgradeFacts
+		if candidate.Kind != "force_upgrade" || force == nil || candidate.AppVersion == "" || f.Installation == nil {
+			continue
+		}
+		blocked := &UpgradeBlocked{ForceBasisOperationID: force.ForceBasisOperationID, FailedAt: force.FailedAt.UTC(), AppVersion: candidate.AppVersion, InFlight: force.InFlightCalls}
+		if !manage {
+			return blocked, nil
+		}
+		reason := denied
+		if reason == "" && !candidate.Enabled {
+			reason = "ACTION_UNSUPPORTED"
+			if candidate.ReasonCode != nil {
+				reason = *candidate.ReasonCode
+			}
+		}
+		if reason == "" && (f.Installation.State != "installed" || candidateVersion == nil || *candidateVersion != candidate.AppVersion || f.Installation.AppVersion == candidate.AppVersion) {
+			reason = "INSTALLATION_STATE_CONFLICT"
+		}
+		a := action("force_upgrade", reason == "", reason)
+		return blocked, &a
+	}
+	return nil, nil
+}
 func state(f Fact) string {
 	if f.InstallationQuality == "conflict" || f.Service.Quality == "conflict" || f.Operation.Quality == "conflict" {
 		return "BINDING_CONFLICT"
@@ -209,7 +241,7 @@ func staticOpenReason(f Fact) string {
 	return ""
 }
 
-func project(f Fact, meta Metadata, scope Scope) Card {
+func project(f Fact, meta Metadata, scope Scope, manage bool) Card {
 	display, candidateVersion, helm, _, hasMarketMeta := catalogDetails(f)
 	if meta.Display != nil {
 		if hasMarketMeta {
@@ -279,6 +311,11 @@ func project(f Fact, meta Metadata, scope Scope) Card {
 		if (a.Kind == "install" && c.StatusCode == "NOT_INSTALLED") || (a.Enabled && a.Kind == "start" && c.StatusCode == "STOPPED") {
 			c.PrimaryActionID = a.ID
 		}
+	}
+	var force *Action
+	c.UpgradeBlocked, force = forceUpgrade(f, candidateVersion, denied, manage)
+	if force != nil {
+		c.Actions = append(c.Actions, *force)
 	}
 	if meta.Entry != nil {
 		e := meta.Entry
@@ -376,7 +413,7 @@ func Resolve(in Input) (View, error) {
 				out.ValidUntil = at.Add(15 * time.Second)
 			}
 		}
-		card := project(item, in.Metadata[item.CardKey], f.Scope)
+		card := project(item, in.Metadata[item.CardKey], f.Scope, in.Manage)
 		if card.InstallationQuality != "known" || card.Service.Quality != "known" || card.Operation.Quality != "known" || card.Display.Quality != "known" || (card.Entry != nil && card.Entry.Quality != "known") {
 			out.Partial = true
 		}
