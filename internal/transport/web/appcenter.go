@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"mime"
+	"regexp"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -18,6 +19,12 @@ type AppCenterService interface {
 	Prepare(context.Context, string, appcenter.CommandPrepare) application.Result
 	Submit(context.Context, string, appcenter.CommandSubmit) application.Result
 }
+
+type appCenterSnapshotProvider interface {
+	AppSnapshot(context.Context, string, string) application.Result
+}
+
+var webAppSnapshotIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 func (s *Server) EnableAppCenter(r *gin.Engine, service AppCenterService) {
 	handler := func(c *gin.Context) {
@@ -91,15 +98,29 @@ func (s *Server) EnableAppCenter(r *gin.Engine, service AppCenterService) {
 			return
 		}
 		var out application.Result
-		switch req.URL.Path {
-		case "/studio/appcenter/v1/commands/prepare":
-			out = service.Prepare(req.Context(), token, prepare)
-		case "/studio/appcenter/v1/commands":
-			out = service.Submit(req.Context(), token, submit)
-		case "/studio/appcenter/v1/open":
-			out = service.Open(req.Context(), token, open)
-		default:
-			out = service.Get(req.Context(), token)
+		if c.FullPath() == "/studio/appcenter/v1/apps/:app_id/snapshot" {
+			appID := c.Param("app_id")
+			if !webAppSnapshotIDPattern.MatchString(appID) {
+				fail(400, "INVALID_APP_ID")
+				return
+			}
+			provider, ok := service.(appCenterSnapshotProvider)
+			if !ok {
+				fail(501, "SNAPSHOT_UNSUPPORTED")
+				return
+			}
+			out = provider.AppSnapshot(req.Context(), token, appID)
+		} else {
+			switch req.URL.Path {
+			case "/studio/appcenter/v1/commands/prepare":
+				out = service.Prepare(req.Context(), token, prepare)
+			case "/studio/appcenter/v1/commands":
+				out = service.Submit(req.Context(), token, submit)
+			case "/studio/appcenter/v1/open":
+				out = service.Open(req.Context(), token, open)
+			default:
+				out = service.Get(req.Context(), token)
+			}
 		}
 		if out.Status < 200 || out.Status > 599 || !json.Valid(out.Data) {
 			fail(502, "APPCENTER_INVALID_FACTS")
@@ -109,6 +130,7 @@ func (s *Server) EnableAppCenter(r *gin.Engine, service AppCenterService) {
 		c.Data(out.Status, "application/json", out.Data)
 	}
 	r.GET("/studio/appcenter/v1/view", handler)
+	r.GET("/studio/appcenter/v1/apps/:app_id/snapshot", handler)
 	r.GET("/studio/appcenter/v1/events", handler)
 	r.GET("/studio/navigation/events", handler)
 	r.POST("/studio/appcenter/v1/open", handler)

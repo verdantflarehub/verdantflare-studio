@@ -32,6 +32,7 @@ var apiDetail = regexp.MustCompile(`^/api/(apps/[a-z0-9-]+|installations/[0-9a-f
 var contentCapabilityPath = regexp.MustCompile(`^/studio/dashboards/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/capabilities/artifact\.read$`)
 var stableMediaPath = regexp.MustCompile(`^/studio/media/[a-f0-9]{64}/[a-f0-9]{64}/(?:original-v1|thumbnail-(?:320|640)-v(?:1|2)|poster-(?:320|640)-v1)$`)
 var contentHandlePath = regexp.MustCompile(`^/studio/dashboards/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/content/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+var appSnapshotPath = regexp.MustCompile(`^/studio/appcenter/v1/apps/[a-z0-9][a-z0-9-]{0,62}/snapshot$`)
 
 type Response struct {
 	Status                int
@@ -80,6 +81,11 @@ func Allowed(method, path string) bool {
 		return method == "GET"
 	case "/studio/appcenter/v1/open", "/studio/appcenter/v1/commands/prepare", "/studio/appcenter/v1/commands":
 		return method == "POST"
+	}
+	if appSnapshotPath.MatchString(path) {
+		return method == "GET"
+	}
+	switch path {
 	case "/api/login", "/api/logout", "/api/commands", "/api/resources/workspaces/release", "/studio/dashboards", "/studio/navigation/preferences", "/studio/preinstalled/reconcile", "/mcp":
 		return method == "POST"
 	case "/api/me", "/api/health", "/api/apps", "/api/installations", "/api/resources/gpu", "/api/resources/node", "/api/resources/summary", "/api/resources/workloads", "/api/resources/workspaces", "/studio/dashboard-installations", "/studio/navigation", "/studio/preinstalled":
