@@ -55,7 +55,16 @@ func TestAppCenterAppSnapshotForwardingAndVersionMismatch(t *testing.T) {
 		t.Fatalf("expected 404 APP_NOT_INSTALLED preserved, got %d / %s", res.Status, string(res.Data))
 	}
 
-	// 4. Invalid app_id -> 400 INVALID_APP_ID without calling Core
+	// 4. Core 501 SNAPSHOT_UNSUPPORTED (e.g. old Runtime Unimplemented) -> preserved as 501 SNAPSHOT_UNSUPPORTED
+	statusToReturn = http.StatusNotImplemented
+	bodyToReturn = `{"code":"SNAPSHOT_UNSUPPORTED","message":"Runtime does not support application snapshots"}`
+	res = ac.AppSnapshot(context.Background(), "tok-123", "chatgpt")
+	_ = json.Unmarshal(res.Data, &errObj)
+	if res.Status != http.StatusNotImplemented || errObj.Code != "SNAPSHOT_UNSUPPORTED" {
+		t.Fatalf("expected 501 SNAPSHOT_UNSUPPORTED preserved, got %d / %s", res.Status, string(res.Data))
+	}
+
+	// 5. Invalid app_id -> 400 INVALID_APP_ID without calling Core
 	gotPath = ""
 	res = ac.AppSnapshot(context.Background(), "tok-123", "../bad")
 	_ = json.Unmarshal(res.Data, &errObj)
