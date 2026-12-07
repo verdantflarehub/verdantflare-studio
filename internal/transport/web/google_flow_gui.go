@@ -40,9 +40,14 @@ func googleFlowOrigin(envKey, fallback string) (*url.URL, bool) {
 func (s *Server) googleFlowManagementRequest(ctx context.Context, actor dashboard.Actor, requestID, method, path string) (int, http.Header, []byte, error) {
 	u, ok := googleFlowOrigin("STUDIO_GOOGLE_FLOW_ORIGIN", defaultGoogleFlowManagementOrigin)
 	token := strings.TrimSpace(os.Getenv("STUDIO_APP_GOOGLE_FLOW_TOKEN"))
+	return desktopManagementRequest(ctx, actor, requestID, method, path, u, ok, token)
+}
+
+func desktopManagementRequest(ctx context.Context, actor dashboard.Actor, requestID, method, path string, origin *url.URL, ok bool, token string) (int, http.Header, []byte, error) {
 	if !ok || token == "" {
-		return 0, nil, nil, errors.New("google flow desktop service unavailable")
+		return 0, nil, nil, errors.New("desktop service unavailable")
 	}
+	u := *origin
 	u.Path = path
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
 	if err != nil {
@@ -77,6 +82,10 @@ func (s *Server) googleFlowManagementRequest(ctx context.Context, actor dashboar
 
 func (s *Server) googleFlowGUICheck(ctx context.Context, actor dashboard.Actor, requestID string) error {
 	status, _, body, err := s.googleFlowManagementRequest(ctx, actor, requestID, http.MethodGet, "/desktop")
+	return desktopStatus(status, body, err)
+}
+
+func desktopStatus(status int, body []byte, err error) error {
 	if err != nil {
 		return err
 	}
@@ -190,149 +199,186 @@ func (s *Server) authenticateGoogleFlowDesktop(c *gin.Context, path string) (das
 }
 
 func (s *Server) googleFlowDesktop(c *gin.Context) {
-	path := c.Param("path")
-	if strings.Contains(c.Request.URL.EscapedPath(), "%2e") || strings.Contains(c.Request.URL.EscapedPath(), "%2E") || strings.Contains(path, "..") {
-		c.Status(http.StatusNotFound)
-		return
-	}
-	actor, reqID, initialToken, cookieID, ok := s.authenticateGoogleFlowDesktop(c, path)
-	if !ok {
-		return
-	}
-	c.Header("Cache-Control", "no-store")
-	c.Header("X-Content-Type-Options", "nosniff")
+	s.kasmDesktopProxy("google-flow", "STUDIO_GOOGLE_FLOW_WEBRTC_ORIGIN", "/desktop", "STUDIO_APP_GOOGLE_FLOW_TOKEN")(c)
+}
 
-	switch path {
-	case "/turn":
-		if err := s.googleFlowGUICheck(c.Request.Context(), actor, reqID); err != nil {
-			c.Status(http.StatusForbidden)
+func (s *Server) midjourneyDesktop(c *gin.Context) {
+	s.kasmDesktopProxy("midjourney", "STUDIO_MIDJOURNEY_DESKTOP_ORIGIN", "/v1/desktop", "STUDIO_APP_MIDJOURNEY_TOKEN")(c)
+}
+
+// kasmDesktopProxy keeps identity revalidation and header isolation common to
+// both channels. Management authorization remains authoritative on each probe.
+func (s *Server) kasmDesktopProxy(appID, upstream, healthPath, token string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		managementEnv := "STUDIO_" + strings.ToUpper(strings.ReplaceAll(appID, "-", "_")) + "_ORIGIN"
+		origin, valid := googleFlowOrigin(managementEnv, "http://"+appID+"-channel.verdantflare-app.svc.cluster.local:8001")
+		request := func(ctx context.Context, actor dashboard.Actor, requestID, method, path string) (int, http.Header, []byte, error) {
+			return desktopManagementRequest(ctx, actor, requestID, method, path, origin, valid, strings.TrimSpace(os.Getenv(token)))
+		}
+		check := func(ctx context.Context, actor dashboard.Actor, requestID string) error {
+			status, _, body, err := request(ctx, actor, requestID, http.MethodGet, healthPath)
+			return desktopStatus(status, body, err)
+		}
+		path := c.Param("path")
+		if strings.Contains(c.Request.URL.EscapedPath(), "%2e") || strings.Contains(c.Request.URL.EscapedPath(), "%2E") || strings.Contains(path, "..") {
+			c.Status(http.StatusNotFound)
 			return
 		}
-		status, _, body, err := s.googleFlowManagementRequest(c.Request.Context(), actor, reqID, http.MethodPost, "/desktop/turn")
-		if err != nil || status != http.StatusOK {
-			c.Status(http.StatusBadGateway)
-			return
-		}
-		safe, err := filterGoogleFlowTurnResponse(body)
-		if err != nil {
-			c.Status(http.StatusBadGateway)
-			return
-		}
-		c.Data(http.StatusOK, "application/json; charset=utf-8", safe)
-		return
-	case "/settings":
-		if err := s.googleFlowGUICheck(c.Request.Context(), actor, reqID); err != nil {
-			c.Status(http.StatusForbidden)
-			return
-		}
-		status, _, body, err := s.googleFlowManagementRequest(c.Request.Context(), actor, reqID, http.MethodGet, "/desktop/settings")
-		if err != nil || status != http.StatusOK {
-			c.Status(http.StatusBadGateway)
-			return
-		}
-		c.Data(http.StatusOK, "application/json; charset=utf-8", body)
-		return
-	default:
-		ctx, cancel := context.WithCancel(c.Request.Context())
-		defer cancel()
-		if err := s.googleFlowGUICheck(ctx, actor, reqID); err != nil {
-			c.Status(http.StatusForbidden)
-			return
-		}
-		target, ok := googleFlowOrigin("STUDIO_GOOGLE_FLOW_WEBRTC_ORIGIN", defaultGoogleFlowWebRTCOrigin)
+		actor, reqID, initialToken, cookieID, ok := s.authenticateGoogleFlowDesktop(c, path)
 		if !ok {
-			c.Status(http.StatusServiceUnavailable)
 			return
 		}
-		isWS := strings.EqualFold(c.GetHeader("Upgrade"), "websocket")
-		if !isWS && (path == "/" || path == "") && c.Query("path") == "" && c.GetHeader("Authorization") == "" {
-			c.Redirect(http.StatusFound, "/apps/google-flow/desktop/?path=apps/google-flow/desktop/websockify&autoconnect=1&resize=remote")
-			return
-		}
-		if path == "/webrtc/signalling/" {
-			if !isWS {
-				c.Status(http.StatusBadRequest)
+		if appID == "midjourney" {
+			session := initialToken
+			if session == "" {
+				session, _ = s.getSession(c.Request.Context(), cookieID)
+			}
+			var status int
+			actor, status = s.station.DesktopManager(c.Request.Context(), session, reqID)
+			if status != http.StatusOK {
+				c.Status(status)
 				return
 			}
-			target.Path = "/ws"
-		} else {
-			if path == "" {
-				target.Path = "/"
-			} else {
-				target.Path = path
+		}
+		c.Header("Cache-Control", "no-store")
+		c.Header("X-Content-Type-Options", "nosniff")
+
+		switch path {
+		case "/turn":
+			if err := check(c.Request.Context(), actor, reqID); err != nil {
+				c.Status(http.StatusForbidden)
+				return
 			}
-			target.RawQuery = c.Request.URL.RawQuery
-		}
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.Proxy = nil
-		transport.ResponseHeaderTimeout = 10 * time.Second
-		defer transport.CloseIdleConnections()
-		interval := googleFlowRecheckInterval
-		if interval <= 0 {
-			interval = 5 * time.Second
-		}
-		proxy := &httputil.ReverseProxy{
-			Transport: transport,
-			Rewrite: func(pr *httputil.ProxyRequest) {
-				pr.Out.URL = target
-				pr.Out.Host = target.Host
-				pr.Out.Header = make(http.Header)
-				if isWS {
-					pr.Out.Header.Set("Connection", "Upgrade")
-					pr.Out.Header.Set("Upgrade", "websocket")
-					for _, key := range []string{"Origin", "Sec-WebSocket-Origin", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions"} {
-						if value := c.GetHeader(key); value != "" {
-							pr.Out.Header.Set(key, value)
-						}
-					}
-				} else {
-					for _, key := range []string{"Accept", "Accept-Language", "Content-Type", "If-None-Match", "If-Modified-Since", "Range"} {
-						if value := c.GetHeader(key); value != "" {
-							pr.Out.Header.Set(key, value)
-						}
-					}
+			status, _, body, err := request(c.Request.Context(), actor, reqID, http.MethodPost, healthPath+"/turn")
+			if err != nil || status != http.StatusOK {
+				c.Status(http.StatusBadGateway)
+				return
+			}
+			safe, err := filterGoogleFlowTurnResponse(body)
+			if err != nil {
+				c.Status(http.StatusBadGateway)
+				return
+			}
+			c.Data(http.StatusOK, "application/json; charset=utf-8", safe)
+			return
+		case "/settings":
+			if err := check(c.Request.Context(), actor, reqID); err != nil {
+				c.Status(http.StatusForbidden)
+				return
+			}
+			status, _, body, err := request(c.Request.Context(), actor, reqID, http.MethodGet, healthPath+"/settings")
+			if err != nil || status != http.StatusOK {
+				c.Status(http.StatusBadGateway)
+				return
+			}
+			c.Data(http.StatusOK, "application/json; charset=utf-8", body)
+			return
+		default:
+			ctx, cancel := context.WithCancel(c.Request.Context())
+			defer cancel()
+			if err := check(ctx, actor, reqID); err != nil {
+				c.Status(http.StatusForbidden)
+				return
+			}
+			target, ok := googleFlowOrigin(upstream, "http://"+appID+"-channel.verdantflare-app.svc.cluster.local:48083")
+			if !ok {
+				c.Status(http.StatusServiceUnavailable)
+				return
+			}
+			isWS := strings.EqualFold(c.GetHeader("Upgrade"), "websocket")
+			if !isWS && (path == "/" || path == "") && c.Query("path") == "" && c.GetHeader("Authorization") == "" {
+				c.Redirect(http.StatusFound, "/apps/"+appID+"/desktop/?path=apps/"+appID+"/desktop/websockify&autoconnect=1&resize=remote")
+				return
+			}
+			if path == "/webrtc/signalling/" {
+				if !isWS {
+					c.Status(http.StatusBadRequest)
+					return
 				}
-			},
-			ModifyResponse: func(resp *http.Response) error {
-				resp.Header.Del("Set-Cookie")
-				resp.Header.Del("Location")
-				resp.Header.Set("Cache-Control", "no-store")
-				resp.Header.Set("X-Content-Type-Options", "nosniff")
-				if isWS {
-					if resp.StatusCode != http.StatusSwitchingProtocols {
-						return errors.New("google flow desktop upgrade failed")
-					}
-					go func(upstream io.ReadCloser) {
-						defer upstream.Close()
-						ticker := time.NewTicker(interval)
-						defer ticker.Stop()
-						for {
-							select {
-							case <-ctx.Done():
-								return
-							case <-ticker.C:
-								curToken := initialToken
-								if curToken == "" {
-									curToken, _ = s.getSession(ctx, cookieID)
-								}
-								curActor, st := s.station.DashboardActor(ctx, curToken, reqID)
-								if st != http.StatusOK || curActor.UserID != actor.UserID || curActor.OrganizationID != actor.OrganizationID || curActor.StationID != actor.StationID {
-									return
-								}
-								if err := s.googleFlowGUICheck(ctx, curActor, reqID); err != nil {
-									return
-								}
+				target.Path = "/ws"
+			} else {
+				if path == "" {
+					target.Path = "/"
+				} else {
+					target.Path = path
+				}
+				target.RawQuery = c.Request.URL.RawQuery
+			}
+			transport := http.DefaultTransport.(*http.Transport).Clone()
+			transport.Proxy = nil
+			transport.ResponseHeaderTimeout = 10 * time.Second
+			defer transport.CloseIdleConnections()
+			interval := googleFlowRecheckInterval
+			if interval <= 0 {
+				interval = 5 * time.Second
+			}
+			proxy := &httputil.ReverseProxy{
+				Transport: transport,
+				Rewrite: func(pr *httputil.ProxyRequest) {
+					pr.Out.URL = target
+					pr.Out.Host = target.Host
+					pr.Out.Header = make(http.Header)
+					if isWS {
+						pr.Out.Header.Set("Connection", "Upgrade")
+						pr.Out.Header.Set("Upgrade", "websocket")
+						for _, key := range []string{"Origin", "Sec-WebSocket-Origin", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions"} {
+							if value := c.GetHeader(key); value != "" {
+								pr.Out.Header.Set(key, value)
 							}
 						}
-					}(resp.Body)
-				}
-				return nil
-			},
-			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-				http.Error(w, "Google Flow desktop unavailable", http.StatusBadGateway)
-			},
+					} else {
+						for _, key := range []string{"Accept", "Accept-Language", "Content-Type", "If-None-Match", "If-Modified-Since", "Range"} {
+							if value := c.GetHeader(key); value != "" {
+								pr.Out.Header.Set(key, value)
+							}
+						}
+					}
+				},
+				ModifyResponse: func(resp *http.Response) error {
+					resp.Header.Del("Set-Cookie")
+					resp.Header.Del("Location")
+					resp.Header.Set("Cache-Control", "no-store")
+					resp.Header.Set("X-Content-Type-Options", "nosniff")
+					if isWS {
+						if resp.StatusCode != http.StatusSwitchingProtocols {
+							return errors.New("google flow desktop upgrade failed")
+						}
+						go func(upstream io.ReadCloser) {
+							defer upstream.Close()
+							ticker := time.NewTicker(interval)
+							defer ticker.Stop()
+							for {
+								select {
+								case <-ctx.Done():
+									return
+								case <-ticker.C:
+									curToken := initialToken
+									if curToken == "" {
+										curToken, _ = s.getSession(ctx, cookieID)
+									}
+									curActor, st := s.station.DashboardActor(ctx, curToken, reqID)
+									if appID == "midjourney" {
+										curActor, st = s.station.DesktopManager(ctx, curToken, reqID)
+									}
+									if st != http.StatusOK || curActor.UserID != actor.UserID || curActor.OrganizationID != actor.OrganizationID || curActor.StationID != actor.StationID {
+										return
+									}
+									if err := check(ctx, curActor, reqID); err != nil {
+										return
+									}
+								}
+							}
+						}(resp.Body)
+					}
+					return nil
+				},
+				ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+					http.Error(w, "Google Flow desktop unavailable", http.StatusBadGateway)
+				},
+			}
+			proxy.ServeHTTP(c.Writer, c.Request.WithContext(ctx))
+			return
 		}
-		proxy.ServeHTTP(c.Writer, c.Request.WithContext(ctx))
-		return
 	}
+
 }

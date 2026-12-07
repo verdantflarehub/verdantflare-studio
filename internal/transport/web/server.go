@@ -245,6 +245,8 @@ func NewServer(station *application.Station, origin string, assets fs.FS, video 
 	r.GET("/apps/blender/:instance_alias/:editing_session_id/*path", s.blenderDesktop)
 	r.GET("/apps/google-flow/desktop", func(c *gin.Context) { c.Redirect(http.StatusTemporaryRedirect, "/apps/google-flow/desktop/") })
 	r.GET("/apps/google-flow/desktop/*path", s.googleFlowDesktop)
+	r.GET("/apps/midjourney/desktop", func(c *gin.Context) { c.Redirect(http.StatusTemporaryRedirect, "/apps/midjourney/desktop/") })
+	r.GET("/apps/midjourney/desktop/*path", s.midjourneyDesktop)
 	r.GET("/artifacts/:artifact_id/content", s.videoContent)
 	r.GET("/mcp-content/music/artifacts/:artifact_id/content", s.musicContent)
 	r.Any("/v2/artifacts/*path", s.artifactTransfer)
