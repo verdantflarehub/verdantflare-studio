@@ -18,7 +18,8 @@ let generation = 0, disposed = false, controller = new AbortController(), deadli
 let currentPath = '', viewState: unknown = null
 const mediaOwner = {}
 let mediaRevision = 0
-function closePreview() { mediaRevision++; closeMediaPreview(mediaOwner) }
+let mediaNavResolve: (() => void) | undefined
+function closePreview() { mediaRevision++; mediaNavResolve?.(); mediaNavResolve = undefined; closeMediaPreview(mediaOwner) }
 let currentBase = '', currentRoute = ''
 const taskNames = new Map<string, string>()
 let previousScrollRestoration: ScrollRestoration | undefined
@@ -80,7 +81,16 @@ async function receive(event: MessageEvent) {
       validateMediaPreview(data)
       await props.authorize()
       if (disposed || epoch !== generation || revision !== mediaRevision) return
-      openMediaPreview(mediaOwner, data, () => { if (!disposed && epoch === generation) post({ type: 'media-closed', id: data.id }) })
+      const galleryId = data.gallery?.id as string | undefined
+      const navigateCb = galleryId ? (nextIndex: number) => new Promise<void>((resolve, reject) => {
+        if (disposed || epoch !== generation) { reject(new Error('CANCELLED')); return }
+        mediaNavResolve?.()
+        const timer = setTimeout(() => { mediaNavResolve = undefined; reject(new Error('TIMEOUT')) }, 10000)
+        mediaNavResolve = () => { clearTimeout(timer); resolve() }
+        post({ type: 'media-navigate', id: data.id, galleryId, index: nextIndex })
+      }) : undefined
+      openMediaPreview(mediaOwner, data, () => { mediaNavResolve?.(); mediaNavResolve = undefined; if (!disposed && epoch === generation) post({ type: 'media-closed', id: data.id }) }, navigateCb)
+      mediaNavResolve?.(); mediaNavResolve = undefined
       post({ type: 'media-result', id: data.id, ok: true })
     } catch { if (!disposed && epoch === generation) post({ type: 'media-result', id: data.id, ok: false }) }
     return
