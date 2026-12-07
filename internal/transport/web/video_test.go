@@ -115,7 +115,7 @@ func TestVideoIsolation(t *testing.T) {
 	if call("POST", "/apps/video/api/model-catalog", "https://studio.example", cookie).Code != 404 {
 		t.Fatal("catalog write accepted")
 	}
-	for _, path := range []string{"/dashboard/frontend/model-catalog.js", "/dashboard/frontend/model-catalog.css"} {
+	for _, path := range []string{"/dashboard/frontend/model-catalog.js", "/dashboard/frontend/model-catalog.css", "/dashboard/frontend/assets/index-Ab12_Cd34.js", "/dashboard/frontend/assets/index-Ab12_Cd34.css"} {
 		if call("GET", "/apps/video"+path, "", nil).Code != 200 {
 			t.Fatal("catalog asset denied", path)
 		}
@@ -124,7 +124,7 @@ func TestVideoIsolation(t *testing.T) {
 	if call("POST", "/apps/video/api/capabilities", "https://studio.example", cookie).Code != 404 || calls != before {
 		t.Fatal("capabilities must remain read only")
 	}
-	for _, path := range []string{"/api/capabilities/secrets", "/runtime-artifacts/x/content", "/mcp", "/api/../identity/me", "/dashboard/static/no.js", "/dashboard/frontend/no.js"} {
+	for _, path := range []string{"/api/capabilities/secrets", "/runtime-artifacts/x/content", "/mcp", "/api/../identity/me", "/dashboard/static/no.js", "/dashboard/frontend/no.js", "/dashboard/frontend/assets/index-Ab12.js.map", "/dashboard/frontend/assets/sub/index.js", "/dashboard/frontend/assets/secret.json"} {
 		before := calls
 		if call("GET", "/apps/video"+path, "", cookie).Code != 404 || calls != before {
 			t.Fatal("allowlist bypass", path)

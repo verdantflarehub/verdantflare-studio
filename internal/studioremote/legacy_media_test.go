@@ -24,6 +24,8 @@ func TestLegacyMediaRoutePolicy(t *testing.T) {
 		{"video-iframe-v1", "GET", "/dashboard/frontend/studio-embed.js", "text/javascript"},
 		{"video-iframe-v1", "GET", "/dashboard/frontend/model-catalog.js", "text/javascript"},
 		{"video-iframe-v1", "GET", "/dashboard/frontend/model-catalog.css", "text/css"},
+		{"video-iframe-v1", "GET", "/dashboard/frontend/assets/index-Ab12_Cd34.js", "text/javascript"},
+		{"video-iframe-v1", "GET", "/dashboard/frontend/assets/index-Ab12_Cd34.css", "text/css"},
 		{"video-iframe-v1", "GET", "/api/model-catalog", "application/json"},
 		{"video-iframe-v1", "GET", "/api/dashboard?q=%E6%B5%8B%E8%AF%95&page=1&page_size=24&service=&status=&project_id=", "application/json"},
 		{"video-iframe-v1", "GET", "/api/models/model-1/instances/worker/gpus/GPU-1:0?window=1h", "application/json"},
@@ -45,6 +47,7 @@ func TestLegacyMediaRoutePolicy(t *testing.T) {
 		"https://foreign.invalid/api/dashboard", "//foreign.invalid/api/dashboard", "/api/%64ashboard", "/api/dashboard/..", "/api//dashboard", "/api/dashboard?", "/api/dashboard#tasks",
 		"/api/dashboard?token=secret", "/api/dashboard?q=1&q=2", "/api/dashboard?q=%00", "/api/dashboard?q=%5c", "/api/dashboard?q=%", "/api/dashboard?q=one;two", "/api/dashboard?q=" + strings.Repeat("a", 513),
 		"/dashboard?upstream=https://foreign.invalid", "/api/models/arbitrary/path", "/mcp", "/dashboard/frontend/arbitrary.js", "/artifacts/a/content?token=x",
+		"/dashboard/frontend/assets/index-Ab12.js.map", "/dashboard/frontend/assets/sub/index-Ab12.js", "/dashboard/frontend/assets/../secret.js", "/dashboard/frontend/assets/secret.json",
 	} {
 		if _, err := legacyRoute("video-iframe-v1", "GET", target); err == nil {
 			t.Fatalf("accepted %q", target)
