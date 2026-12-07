@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -139,6 +140,10 @@ func (s *Server) image(c *gin.Context, cfg ImageConfig) {
 	if c.Request.Method == "POST" && path == "/api/sr/upload" {
 		maxBody = 20 << 20
 	}
+	if c.Request.ContentLength > maxBody {
+		c.Status(http.StatusRequestEntityTooLarge)
+		return
+	}
 	req, err := http.NewRequestWithContext(c.Request.Context(), c.Request.Method, upstream.String(), http.MaxBytesReader(c.Writer, c.Request.Body, maxBody))
 	if err != nil {
 		c.Status(400)
@@ -176,6 +181,11 @@ func (s *Server) image(c *gin.Context, cfg ImageConfig) {
 	}
 	resp, err := s.proxyClient().Do(req)
 	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			c.Status(http.StatusRequestEntityTooLarge)
+			return
+		}
 		c.Status(502)
 		return
 	}

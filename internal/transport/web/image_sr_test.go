@@ -160,7 +160,7 @@ func TestImageSRRoutesUploadAndMIMEContracts(t *testing.T) {
 	reqOld2M.Header.Set("Content-Type", ct2M)
 	wOld2M := httptest.NewRecorder()
 	router.ServeHTTP(wOld2M, reqOld2M)
-	if wOld2M.Code == 200 {
-		t.Fatalf("/api/artifacts/upload 2MiB should NOT succeed under 1MiB cap")
+	if wOld2M.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("/api/artifacts/upload 2MiB want 413, got %d", wOld2M.Code)
 	}
 }
