@@ -6,7 +6,7 @@ import { useHostStore } from '../platform/hostStore'
 import AppDashboardHost from './AppDashboardHost.vue'
 import AppInstanceHost from './AppInstanceHost.vue'
 import { createDashboardWebClient } from './web-client'
-import { inspectNavigation } from './navigation-guard'
+import { inspectNavigationOrReopen } from './navigation-guard'
 import type { OpenedDashboard } from './web-client'
 import { DashboardSessions } from './sessions'
 import { appIdPattern, browserDashboardPath, dashboardAppId, dashboardLocation, dashboardOwnsBreadcrumb, dashboardSdkRoute, installationPattern, instanceWorkspaceLocation } from './routes'
@@ -105,11 +105,23 @@ function adapters(opened: OpenedDashboard): SDKAdapters {
       openMediaPreview(mediaOwner, input, () => { mediaState.revision++; void navigate?.(-1).catch(() => {}) }, navigate)
     },
     async navigate(input, signal) {
-      await inspectNavigation(signal, () => `${location.href}\n${router.currentRoute.value.fullPath}`,
-        () => client!.inspect(id, opened.launch.installationId, signal))
-      if (input.target === 'appcenter') {
-        await router.push(appCenterReturnLocation(input.path, props.returnLocation ?? '/market'))
-      } else await router.push(dashboardLocation(opened.context.appId, input.path))
+      const outcome = await inspectNavigationOrReopen(
+        signal,
+        () => `${location.href}\n${router.currentRoute.value.fullPath}`,
+        () => client!.inspect(id, opened.launch.installationId, signal),
+      )
+      const destination = input.target === 'appcenter'
+        ? appCenterReturnLocation(input.path, props.returnLocation ?? '/market')
+        : dashboardLocation(opened.context.appId, input.path)
+      if (outcome === 'reopen') {
+        const before = router.currentRoute.value.fullPath
+        selection.value = null; previousSelection = null
+        await Promise.allSettled([host.value?.revoke(), sessions?.revoke()])
+        await router.push(destination)
+        if (router.currentRoute.value.fullPath === before) retry.value++
+        return
+      }
+      await router.push(destination)
     },
     requestApp: (input, signal) => client!.request(id, input, signal),
     async callCapability(name, input, signal) {
@@ -191,7 +203,17 @@ watch([() => props.active, () => props.installationId, () => route.fullPath, wor
     const resolvedId = (await props.authorizeDashboard?.(props.installationId, controller.signal)) || props.installationId
     if (current !== revision || controller.signal.aborted) return
     if (!installationPattern.test(resolvedId)) throw new Error('INVALID_PATH')
-    const opened = await sessions.select(resolvedId, controller.signal)
+    let opened: OpenedDashboard
+    try {
+      opened = await sessions.select(resolvedId, controller.signal)
+    } catch (cause) {
+      if (current !== revision || controller.signal.aborted) return
+      if (!(cause instanceof Error) || cause.message !== 'DASHBOARD_SESSION_EXPIRED') throw cause
+      selection.value = null; previousSelection = null
+      await Promise.allSettled([host.value?.revoke(), sessions?.revoke()])
+      if (current !== revision || controller.signal.aborted) return
+      opened = await sessions.select(resolvedId, controller.signal)
+    }
     if (current !== revision || controller.signal.aborted) return
     const appRoute = dashboardSdkRoute(opened.context.appId, browserDashboardPath(route, opened.context.appId) || initialPath)
     selection.value = { ...opened, authorizationEpoch: opened.context.contextRevision, route: appRoute,
