@@ -3,8 +3,8 @@ import type { LegacyAdapterID } from './legacy'
 export const mediaAdapters = {
   'image-iframe-v1': {
     prefix: '/apps/image', channel: 'vf-image', query: 'image',
-    read: /^\/(api\/(tasks(?:\/[a-zA-Z0-9_-]+)?|tasks\/stats|mcp\/status)|artifacts\/[a-zA-Z0-9_-]+\/(content|thumbnail))$/,
-    write: /^\/api\/(tasks|tasks\/cleanup|tasks\/[a-zA-Z0-9_-]+\/(content-rating|delete)|artifacts\/upload)$/,
+    read: /^\/(api\/(tasks(?:\/[a-zA-Z0-9_-]+)?|tasks\/stats|mcp\/status|sr\/(status|tasks(?:\/[a-zA-Z0-9_-]+)?))|artifacts\/[a-zA-Z0-9_-]+\/(content|thumbnail))$/,
+    write: /^\/api\/(tasks|tasks\/cleanup|tasks\/[a-zA-Z0-9_-]+\/(title|content-rating|delete)|artifacts\/upload|sr\/(tasks|upload))$/,
   },
   'video-iframe-v1': {
     prefix: '/apps/video', channel: 'vf-video', query: 'video',
@@ -18,9 +18,13 @@ export function isImmutableMediaRequest(method: string, path: string): boolean {
   return method === 'GET' && immutableMediaPath.test(path.split('?')[0])
 }
 export function mediaAdapter(id: LegacyAdapterID) { return id === 'blender-host-v1' ? null : mediaAdapters[id] }
+const utf8Encoder = new TextEncoder()
+export const SR_UPLOAD_MAX_BYTES = 20_447_232
+export const SR_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp'])
+
 export function validMediaRequest(adapter: NonNullable<ReturnType<typeof mediaAdapter>>, method: string, path: string, body: unknown): boolean {
   if (path.length > 2048 || /[#\\\u0000-\u001f\u007f]/.test(path) || path.split('?')[0].includes('%') || !path.startsWith('/')
-    || body != null && (typeof body !== 'string' || body.length > 1048576)) return false
+    || body != null && (typeof body !== 'string' || utf8Encoder.encode(body).byteLength > 1048576)) return false
   const pathname = path.split('?')[0]
   if (adapter.channel === 'vf-video' && pathname.startsWith('/api/higgsfield/')) {
     return method === 'GET' && body == null && /^\/api\/higgsfield\/(projects|capabilities|assets|assets\/art_[a-zA-Z0-9_-]+\/content|tasks|tasks\/[a-zA-Z0-9_-]+(?:\/(?:thumbnail|content))?)$/.test(pathname)
@@ -37,6 +41,15 @@ export function validMediaRequest(adapter: NonNullable<ReturnType<typeof mediaAd
     } catch { return false }
   }
   return method === 'GET' ? adapter.read.test(pathname) && body == null : method === 'POST' && adapter.write.test(pathname)
+}
+
+export function validMediaUpload(adapter: NonNullable<ReturnType<typeof mediaAdapter>>, data: Record<string, unknown>): boolean {
+  if (adapter.channel !== 'vf-image') return false
+  if (data.path !== '/api/sr/upload') return false
+  if (typeof data.filename !== 'string' || !data.filename.trim() || data.filename.length > 255) return false
+  if (typeof data.mime !== 'string' || !SR_IMAGE_MIMES.has(data.mime)) return false
+  if (!(data.bytes instanceof ArrayBuffer) || data.bytes.byteLength < 1 || data.bytes.byteLength > SR_UPLOAD_MAX_BYTES) return false
+  return true
 }
 
 /** A channel credential failure does not revoke the Studio workspace session.

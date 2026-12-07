@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import type { RouteLocationRaw } from 'vue-router'
 import { useHostStore } from '../platform/hostStore'
 import { useAppCenterStore } from './store'
-import { createLegacyClient, legacyAppLocation, legacyTarget, selectLegacyCard } from './legacy'
+import { createLegacyClient, legacyAdapterCardCount, legacyAppLocation, legacyTarget, selectLegacyCard, srPath } from './legacy'
 import type { LegacyOpened, LegacyTarget } from './legacy'
 import type { AppCenterCard } from './schema.generated'
 import { reasonLabel } from './labels'
@@ -22,13 +22,21 @@ const videoSection = computed(() => ({ tasks: '任务', models: '模型', mcp: '
 const image = computed(() => {
   if (props.target?.adapterId !== 'image-iframe-v1') return null
   const path = new URL(props.target.route, 'https://studio.invalid').searchParams.get('image') ?? ''
+  if (srPath.test(path)) {
+    const srTask = /^\/sr\/tasks\/([a-zA-Z0-9_-]+)$/.exec(path)
+    return { path, isSr: true, isNew: path === '/sr/new', taskId: srTask?.[1] ?? '', section: 'tasks' }
+  }
   const task = /^\/dashboard\/tasks\/([a-zA-Z0-9_-]+)(?:#(?:tasks|models|mcp))?$/.exec(path)
-  return { path, taskId: task?.[1] ?? '', section: task ? 'tasks' : path.split('#')[1] || 'tasks' }
+  return { path, isSr: false, isNew: false, taskId: task?.[1] ?? '', section: task ? 'tasks' : path.split('#')[1] || 'tasks' }
 })
 const imageSection = computed(() => ({ tasks: '任务', models: '模型', mcp: 'MCP' })[image.value?.section as 'tasks' | 'models' | 'mcp'] || '任务')
 const imageTasksRoute = computed(() => {
   const cardKey = props.target?.cardKey
   return '/market?image=' + encodeURIComponent('/dashboard#tasks') + (cardKey ? '&legacyCard=' + encodeURIComponent(cardKey) : '')
+})
+const imageSrRoute = computed(() => {
+  const cardKey = props.target?.cardKey
+  return '/market?image=' + encodeURIComponent('/sr') + (cardKey ? '&legacyCard=' + encodeURIComponent(cardKey) : '')
 })
 const currentTaskLabel = computed(() => error.value ? '任务不可用' : taskLabel.value && taskLabel.value.route === props.target?.route ? taskLabel.value.label : '加载中')
 const videoTasksRoute = computed(() => {
@@ -75,7 +83,7 @@ async function navigate(route: string) {
     if (!next || next.adapterId !== selected.opened.adapterId) throw new Error('INVALID_LEGACY_ROUTE')
     await authorize()
     store.pinOpen(selected.card.cardKey, selected.card.bindingRevision)
-    const sameAdapterCount = (store.state.value?.items ?? []).filter(c => c.entry?.transport === 'legacy' && c.entry.entryId === selected.opened.adapterId).length
+    const sameAdapterCount = legacyAdapterCardCount(store.state.value?.items ?? [], selected.opened.adapterId, selected.card.appId)
     const failed = await router.push(legacyAppLocation({ ...selected.opened, route: next.route }, sameAdapterCount > 1 ? selected.card.cardKey : undefined))
     if (failed) store.takeOpenBinding(selected.card.cardKey)
   } catch (e) { fail(e) }
@@ -141,7 +149,7 @@ onBeforeUnmount(() => { generation++; pending?.abort(); clearSelection() })
 <template>
   <main v-if="active" class="main embed-active legacy-workspace"><div class="workspace">
     <slot name="notice" />
-    <nav v-if="selection?.opened.adapterId !== 'blender-host-v1'" class="dashboard-breadcrumb" aria-label="面包屑">
+    <nav v-if="selection?.opened.adapterId !== 'blender-host-v1' && !(image?.isSr && !image.isNew && !image.taskId)" class="dashboard-breadcrumb" aria-label="面包屑">
       <template v-if="video">
         <a :href="router.resolve(videoTasksRoute).href" @click.prevent="navigate(videoTasksRoute)">{{ selection?.card.display.name || 'Video MCP' }}</a>
         <span class="breadcrumb-sep" aria-hidden="true"> / </span>
@@ -151,6 +159,16 @@ onBeforeUnmount(() => { generation++; pending?.abort(); clearSelection() })
           <span class="breadcrumb-current" aria-current="page" :title="currentTaskLabel">{{ currentTaskLabel }}</span>
         </template>
         <span v-else class="breadcrumb-current" aria-current="page">{{ videoSection }}</span>
+      </template>
+      <template v-else-if="image?.isSr">
+        <a :href="router.resolve(imageSrRoute).href" @click.prevent="navigate(imageSrRoute)">ImageSR 2.0</a>
+        <span class="breadcrumb-sep" aria-hidden="true"> / </span>
+        <template v-if="image.taskId">
+          <a :href="router.resolve(imageSrRoute).href" @click.prevent="navigate(imageSrRoute)">任务</a>
+          <span class="breadcrumb-sep" aria-hidden="true"> / </span>
+          <span class="breadcrumb-current" aria-current="page">{{ image.taskId }}</span>
+        </template>
+        <span v-else-if="image.isNew" class="breadcrumb-current" aria-current="page">新建任务</span>
       </template>
       <template v-else-if="image">
         <a :href="router.resolve(imageTasksRoute).href" @click.prevent="navigate(imageTasksRoute)">{{ selection?.card.display.name || 'Image MCP' }}</a>
@@ -166,7 +184,7 @@ onBeforeUnmount(() => { generation++; pending?.abort(); clearSelection() })
         <span class="breadcrumb-current" aria-current="page">{{ selection.card.display.name }}</span>
       </template>
     </nav>
-    <header v-if="selection?.opened.adapterId !== 'blender-host-v1'" class="heading">
+    <header v-if="selection?.opened.adapterId !== 'blender-host-v1' && !image?.isSr" class="heading">
       <div class="heading-left">
         <h1>{{ selection?.card.display.name || '应用入口' }}</h1>
         <p>{{ selection?.card.display.description }}</p>

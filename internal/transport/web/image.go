@@ -16,17 +16,23 @@ import (
 // The upstream and credential are server configuration, never caller-controlled.
 type ImageConfig struct{ URL, Token string }
 
-var imageRead = regexp.MustCompile(`^/(api/(tasks|tasks/[a-zA-Z0-9_-]+|tasks/stats|mcp/status)|artifacts/[a-zA-Z0-9_-]+/(content|thumbnail))$`)
-var imageWrite = regexp.MustCompile(`^/api/(tasks|tasks/cleanup|tasks/[a-zA-Z0-9_-]+/(title|delete|content-rating)|artifacts/upload)$`)
+var imageRead = regexp.MustCompile(`^/(api/(tasks|tasks/[a-zA-Z0-9_-]+|tasks/stats|mcp/status|sr/(status|tasks|tasks/[a-zA-Z0-9_-]+))|artifacts/[a-zA-Z0-9_-]+/(content|thumbnail))$`)
+var imageWrite = regexp.MustCompile(`^/api/(tasks|tasks/cleanup|tasks/[a-zA-Z0-9_-]+/(title|delete|content-rating)|artifacts/upload|sr/(tasks|upload))$`)
 var imageContent = regexp.MustCompile(`^/artifacts/art-[0-9a-f]{16}/content$`)
 var imageImmutableMedia = regexp.MustCompile(`^/artifacts/[a-zA-Z0-9_-]+/(content|thumbnail)$`)
+var imageSrTaskStatic = regexp.MustCompile(`^/(?:image/)?sr/tasks/[a-zA-Z0-9_-]+$`)
 
 func imageStatic(path string) bool {
 	if path == "/dashboard" || path == "/dashboard/" || path == "/image/dashboard" || path == "/image/dashboard/" {
 		return true
 	}
+	if path == "/sr" || path == "/sr/" || path == "/sr/new" || path == "/image/sr" || path == "/image/sr/" || path == "/image/sr/new" || imageSrTaskStatic.MatchString(path) {
+		return true
+	}
 	switch path {
-	case "/dashboard/static/dashboard.css", "/dashboard/static/dashboard.js":
+	case "/dashboard/static/dashboard.css", "/dashboard/static/dashboard.js",
+		"/sr/static/sr.css", "/sr/static/sr.js",
+		"/image/sr/static/sr.css", "/image/sr/static/sr.js":
 		return true
 	}
 	return false
@@ -129,7 +135,11 @@ func (s *Server) image(c *gin.Context, cfg ImageConfig) {
 	}
 	upstream.Path = strings.TrimRight(upstream.Path, "/") + path
 	upstream.RawQuery = c.Request.URL.RawQuery
-	req, err := http.NewRequestWithContext(c.Request.Context(), c.Request.Method, upstream.String(), http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20))
+	maxBody := int64(1 << 20)
+	if c.Request.Method == "POST" && path == "/api/sr/upload" {
+		maxBody = 20 << 20
+	}
+	req, err := http.NewRequestWithContext(c.Request.Context(), c.Request.Method, upstream.String(), http.MaxBytesReader(c.Writer, c.Request.Body, maxBody))
 	if err != nil {
 		c.Status(400)
 		return
@@ -144,7 +154,7 @@ func (s *Server) image(c *gin.Context, cfg ImageConfig) {
 		contentType := c.GetHeader("Content-Type")
 		mediaType, params, parseErr := mime.ParseMediaType(contentType)
 		valid := parseErr == nil && mediaType == "application/json"
-		if path == "/api/artifacts/upload" {
+		if path == "/api/artifacts/upload" || path == "/api/sr/upload" {
 			valid = parseErr == nil && mediaType == "multipart/form-data" && params["boundary"] != ""
 		}
 		if !valid {
@@ -177,6 +187,13 @@ func (s *Server) image(c *gin.Context, cfg ImageConfig) {
 	if resp.StatusCode >= 500 {
 		c.Status(502)
 		return
+	}
+	if immutableMedia && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		mediaType, _, mimeErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+		if mimeErr != nil || (mediaType != "image/png" && mediaType != "image/jpeg" && mediaType != "image/webp") {
+			c.Status(502)
+			return
+		}
 	}
 	for _, key := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Content-Disposition", "ETag"} {
 		if v := resp.Header.Get(key); v != "" {

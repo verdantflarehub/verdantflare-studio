@@ -20,12 +20,15 @@ import (
 const legacyJSONLimit = 4 << 20
 const legacyMediaLimit = 1 << 30
 
-var legacyImageRead = regexp.MustCompile(`^/(api/(tasks|tasks/[a-zA-Z0-9_-]+|tasks/stats|mcp/status)|artifacts/[a-zA-Z0-9_-]+/content)$`)
-var legacyImageWrite = regexp.MustCompile(`^/api/(tasks|tasks/cleanup|tasks/[a-zA-Z0-9_-]+/(title|delete|content-rating)|artifacts/upload)$`)
+var legacyImageRead = regexp.MustCompile(`^/(api/(tasks|tasks/[a-zA-Z0-9_-]+|tasks/stats|mcp/status|sr/(status|tasks|tasks/[a-zA-Z0-9_-]+))|artifacts/[a-zA-Z0-9_-]+/(content|thumbnail))$`)
+var legacyImageWrite = regexp.MustCompile(`^/api/(tasks|tasks/cleanup|tasks/[a-zA-Z0-9_-]+/(title|delete|content-rating)|artifacts/upload|sr/(tasks|upload))$`)
+var legacySrTask = regexp.MustCompile(`^/sr/tasks/[a-zA-Z0-9_-]+$`)
 var legacyVideoRead = regexp.MustCompile(`^/api/(dashboard|capabilities|model-catalog|mcp/status|models|models/[a-z0-9-]+/instances(/[a-zA-Z0-9._-]+(/gpus/[a-zA-Z0-9._:-]+)?)?|tasks/[a-zA-Z0-9_-]+)$`)
 var legacyVideoWrite = regexp.MustCompile(`^/api/(tasks|tasks/cleanup|tasks/[a-zA-Z0-9_-]+/(result|title|delete|content-rating)|artifacts/import)$`)
 var legacyVideoTask = regexp.MustCompile(`^/dashboard/tasks/[a-zA-Z0-9_-]+$`)
-var legacyBinaryPath = regexp.MustCompile(`^/(artifacts/[a-zA-Z0-9_-]+/content|api/tasks/[a-zA-Z0-9_-]+/(thumbnail|content))$`)
+var legacyVideoAssetJS = regexp.MustCompile(`^/dashboard/frontend/assets/[a-zA-Z0-9_-]+\.js$`)
+var legacyVideoAssetCSS = regexp.MustCompile(`^/dashboard/frontend/assets/[a-zA-Z0-9_-]+\.css$`)
+var legacyBinaryPath = regexp.MustCompile(`^/(artifacts/[a-zA-Z0-9_-]+/(content|thumbnail)|api/tasks/[a-zA-Z0-9_-]+/(thumbnail|content))$`)
 var legacyRange = regexp.MustCompile(`^bytes=([0-9]+)-([0-9]*)$|^bytes=-([0-9]+)$`)
 var legacyContentRange = regexp.MustCompile(`^bytes ([0-9]+)-([0-9]+)/([0-9]+)$`)
 
@@ -62,14 +65,16 @@ func legacyRoute(adapter, method, target string) (legacyMediaRoute, error) {
 		prefix = "/studio/apps/image"
 		if method == "GET" {
 			switch u.Path {
-			case "/dashboard":
+			case "/dashboard", "/sr", "/sr/new":
 				kind = "text/html"
-			case "/dashboard/static/dashboard.js":
+			case "/dashboard/static/dashboard.js", "/sr/static/sr.js":
 				kind = "text/javascript"
-			case "/dashboard/static/dashboard.css":
+			case "/dashboard/static/dashboard.css", "/sr/static/sr.css":
 				kind = "text/css"
 			default:
-				if legacyImageRead.MatchString(u.Path) {
+				if legacySrTask.MatchString(u.Path) {
+					kind = "text/html"
+				} else if legacyImageRead.MatchString(u.Path) {
 					kind = "application/json"
 				}
 			}
@@ -92,7 +97,11 @@ func legacyRoute(adapter, method, target string) (legacyMediaRoute, error) {
 				"/dashboard/frontend/dashboard.js", "/dashboard/frontend/resources.js", "/dashboard/frontend/task-detail.js", "/dashboard/frontend/studio-embed.js":
 				kind = "text/javascript"
 			default:
-				if legacyVideoTask.MatchString(u.Path) {
+				if legacyVideoAssetJS.MatchString(u.Path) {
+					kind = "text/javascript"
+				} else if legacyVideoAssetCSS.MatchString(u.Path) {
+					kind = "text/css"
+				} else if legacyVideoTask.MatchString(u.Path) {
 					kind = "text/html"
 				} else if legacyVideoRead.MatchString(u.Path) {
 					kind = "application/json"
@@ -119,6 +128,12 @@ func legacyRoute(adapter, method, target string) (legacyMediaRoute, error) {
 		for _, key := range []string{"limit", "offset", "status", "engine", "project_id"} {
 			allowedQuery[key] = true
 		}
+	} else if method == "GET" && u.Path == "/api/sr/tasks" && adapter == "image-iframe-v1" {
+		for _, key := range []string{"q", "scale", "project_id", "status", "limit", "before_cursor"} {
+			allowedQuery[key] = true
+		}
+	} else if method == "GET" && adapter == "image-iframe-v1" && strings.HasSuffix(u.Path, "/thumbnail") {
+		allowedQuery["edge"] = true
 	} else if method == "GET" && u.Path == "/api/dashboard" {
 		for _, key := range []string{"page", "page_size", "status", "service", "project_id", "q"} {
 			allowedQuery[key] = true
@@ -148,7 +163,11 @@ func legacyRoute(adapter, method, target string) (legacyMediaRoute, error) {
 // acquire a new login for a stale page. No browser credentials are accepted.
 func (s *Session) LegacyMedia(ctx context.Context, adapter, method, target string, body []byte, contentType, byteRange string) (*http.Response, error) {
 	route, err := legacyRoute(adapter, method, target)
-	if err != nil || len(body) > 1<<20 || (method == "GET" && (len(body) != 0 || contentType != "")) {
+	maxBody := 1 << 20
+	if adapter == "image-iframe-v1" && method == "POST" && route.path == "/studio/apps/image/api/sr/upload" {
+		maxBody = 20 << 20
+	}
+	if err != nil || len(body) > maxBody || (method == "GET" && (len(body) != 0 || contentType != "")) {
 		return nil, ErrInvalid
 	}
 	if byteRange != "" && (route.kind != "binary" || !validLegacyRange(byteRange)) {
@@ -159,7 +178,7 @@ func (s *Session) LegacyMedia(ctx context.Context, adapter, method, target strin
 			return nil, ErrInvalid
 		}
 		kind, params, err := mime.ParseMediaType(contentType)
-		if adapter == "image-iframe-v1" && route.path == "/studio/apps/image/api/artifacts/upload" {
+		if adapter == "image-iframe-v1" && (route.path == "/studio/apps/image/api/artifacts/upload" || route.path == "/studio/apps/image/api/sr/upload") {
 			if err != nil || kind != "multipart/form-data" || len(params) != 1 || params["boundary"] == "" || len(params["boundary"]) > 70 || len(body) == 0 {
 				return nil, ErrInvalid
 			}
@@ -251,7 +270,11 @@ func (s *Session) LegacyMedia(ctx context.Context, adapter, method, target strin
 	if resp.StatusCode < 300 && resp.StatusCode != 204 {
 		valid := kind == route.kind || route.kind == "text/javascript" && kind == "application/javascript"
 		if route.kind == "binary" {
-			valid = legacyMediaMIME(kind)
+			if adapter == "image-iframe-v1" {
+				valid = kind == "image/png" || kind == "image/jpeg" || kind == "image/webp"
+			} else {
+				valid = legacyMediaMIME(kind)
+			}
 		}
 		if mimeErr != nil || !valid {
 			return fail(ErrInvalid)

@@ -4,16 +4,18 @@ import { comfyuiBookmark } from './comfyui-bookmark.ts'
 import type { AppCenterCard, AppCenterView } from './schema.generated'
 
 export type LegacyAdapterID = 'image-iframe-v1' | 'video-iframe-v1' | 'blender-host-v1'
-export interface LegacyTarget { adapterId: LegacyAdapterID; route: string; cardKey?: string }
+export interface LegacyTarget { adapterId: LegacyAdapterID; route: string; cardKey?: string; appId?: string }
 export interface LegacyOpened { schemaVersion: 1; transport: 'legacy'; adapterId: LegacyAdapterID; bindingId: string; bindingRevision: string; route: string; resourceBase?: string; mcpOrigin?: string }
 const id = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/
 const mediaPath = /^\/dashboard(?:\/tasks\/[a-zA-Z0-9_-]+)?(?:#(?:tasks|models|mcp))?$/
+export const srPath = /^\/sr(?:\/new|\/tasks\/[a-zA-Z0-9_-]+)?$/
 export const videoPath = /^\/dashboard(?:\/tasks\/[a-zA-Z0-9_-]+)?(?:#(?:tasks|models|mcp|create|higgsfield|higgsfield-task-[a-zA-Z0-9_-]+))?$/
 const invalid = (): never => { throw new AppCenterError(400, 'INVALID_LEGACY_ROUTE') }
 
 const legacyAppRoutes: Record<string, { key: 'image' | 'video' | 'blender'; defaultValue: string }> = {
   'image-mcp': { key: 'image', defaultValue: '/dashboard#tasks' },
   'image-mcp-server': { key: 'image', defaultValue: '/dashboard#tasks' },
+  'image-sr': { key: 'image', defaultValue: '/sr' },
   'video-mcp': { key: 'video', defaultValue: '/dashboard#tasks' },
   'video-mcp-server': { key: 'video', defaultValue: '/dashboard#tasks' },
   'blender': { key: 'blender', defaultValue: 'instances' },
@@ -23,6 +25,8 @@ const legacyAppRoutes: Record<string, { key: 'image' | 'video' | 'blender'; defa
 export function legacyTarget(route: string): LegacyTarget | null {
   const imagePath = /^\/apps\/image-mcp\/(tasks\/[a-zA-Z0-9_-]+|models|mcp)\/?$/.exec(route.split('?')[0])
   if (imagePath) route = '/market?image=' + encodeURIComponent(imagePath[1].startsWith('tasks/') ? '/dashboard/' + imagePath[1] : '/dashboard#' + imagePath[1]) + (route.includes('?') ? '&' + route.slice(route.indexOf('?') + 1) : '')
+  const srSubPath = /^\/apps\/image-sr\/(new|tasks\/[a-zA-Z0-9_-]+)\/?$/.exec(route.split('?')[0])
+  if (srSubPath) route = '/market?image=' + encodeURIComponent('/sr/' + srSubPath[1]) + (route.includes('?') ? '&' + route.slice(route.indexOf('?') + 1) : '')
   const rawPath = route.split(/[?#]/)[0]
   const appMatch = /^\/apps\/([a-z0-9][a-z0-9-]{0,63})\/?$/.exec(rawPath)
   if (appMatch) {
@@ -56,7 +60,14 @@ export function legacyTarget(route: string): LegacyTarget | null {
   q.delete('legacyCard')
   const finish = (adapterId: LegacyAdapterID): LegacyTarget => { q.sort(); return { adapterId, route: '/market?' + q.toString(), cardKey } }
   for (const [key, adapter] of [['image', 'image-iframe-v1'], ['video', 'video-iframe-v1']] as const) {
-    if (q.has(key)) { if (q.size !== 1 || !(key === 'video' ? videoPath : mediaPath).test(q.get(key)!)) return invalid(); return finish(adapter) }
+    if (q.has(key)) {
+      const value = q.get(key)!
+      const ok = key === 'video' ? videoPath.test(value) : (mediaPath.test(value) || srPath.test(value))
+      if (q.size !== 1 || !ok) return invalid()
+      const target = finish(adapter)
+      if (key === 'image') target.appId = srPath.test(value) ? 'image-sr' : 'image-mcp'
+      return target
+    }
   }
   const alias = q.get('blender') ?? ''
   if (!['instances', 'create'].includes(alias) && !/^blender[A-Za-z0-9_-]{1,57}$/.test(alias)) return invalid()
@@ -84,6 +95,10 @@ export function legacyAppLocation(opened: Pick<LegacyOpened, 'adapterId' | 'rout
   const appSlug = opened.adapterId === 'image-iframe-v1' ? 'image-mcp' : opened.adapterId === 'video-iframe-v1' ? 'video-mcp' : 'blender'
   if (opened.adapterId === 'image-iframe-v1') {
     const path = q.get('image')!
+    if (srPath.test(path)) {
+      const sub = path === '/sr' ? '' : path.slice('/sr/'.length)
+      return '/apps/image-sr/' + sub + (cardKey ? '?legacyCard=' + encodeURIComponent(cardKey) : '')
+    }
     return '/apps/image-mcp/' + (path.startsWith('/dashboard/tasks/') ? path.slice('/dashboard/'.length).split('#')[0] : ['models', 'mcp'].includes(path.split('#')[1]) ? path.split('#')[1] : '') + (cardKey ? '?legacyCard=' + encodeURIComponent(cardKey) : '')
   }
   if (opened.adapterId === 'video-iframe-v1' && q.get('video') === '/dashboard#tasks') q.delete('video')
@@ -94,11 +109,20 @@ export function legacyAppLocation(opened: Pick<LegacyOpened, 'adapterId' | 'rout
 }
 
 export function selectLegacyCard(view: AppCenterView, target: LegacyTarget): AppCenterCard {
-  const matches = view.items.filter(card => card.entry?.transport === 'legacy' && card.entry.entryId === target.adapterId
+  let matches = view.items.filter(card => card.entry?.transport === 'legacy' && card.entry.entryId === target.adapterId
     && (!target.cardKey || target.cardKey === card.cardKey))
+  if (matches.length > 1 && target.appId) {
+    const byApp = matches.filter(card => card.appId === target.appId || (target.appId === 'image-mcp' && card.appId === 'image-mcp-server'))
+    if (byApp.length) matches = byApp
+  }
   if (!matches.length) throw new AppCenterError(409, 'APPCENTER_OPEN_UNAVAILABLE')
   if (matches.length !== 1) throw new AppCenterError(409, 'LEGACY_ENTRY_AMBIGUOUS')
   return matches[0]
+}
+
+export function legacyAdapterCardCount(items: readonly AppCenterCard[], adapterId: LegacyAdapterID, appId?: string): number {
+  return items.filter(c => c.entry?.transport === 'legacy' && c.entry.entryId === adapterId
+    && (adapterId !== 'image-iframe-v1' || !appId || c.appId === appId)).length
 }
 
 const desktopWorkspace = /^\/studio\/legacy-(?:media|blender)\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/

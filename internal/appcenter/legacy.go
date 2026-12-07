@@ -36,6 +36,7 @@ type LegacyOpened struct {
 }
 
 var mediaRoute = regexp.MustCompile(`^/dashboard(?:/tasks/[a-zA-Z0-9_-]+)?(?:#(?:tasks|models|mcp))?$`)
+var srRoute = regexp.MustCompile(`^/sr(?:/new|/tasks/[a-zA-Z0-9_-]+)?$`)
 var videoRoute = regexp.MustCompile(`^/dashboard(?:/tasks/[a-zA-Z0-9_-]+)?(?:#(?:tasks|models|mcp|create|higgsfield|higgsfield-task-[a-zA-Z0-9_-]+))?$`)
 var legacyBlenderAlias = regexp.MustCompile(`^blender[A-Za-z0-9_-]{1,57}$`)
 
@@ -60,7 +61,7 @@ func LegacyRoute(route string) (string, string, error) {
 	}
 	for key, adapter := range map[string]string{"image": "image-iframe-v1", "video": "video-iframe-v1"} {
 		if value := q.Get(key); value != "" {
-			allowed := mediaRoute.MatchString(value) || key == "video" && videoRoute.MatchString(value)
+			allowed := mediaRoute.MatchString(value) || key == "image" && srRoute.MatchString(value) || key == "video" && videoRoute.MatchString(value)
 			if len(q) != 1 || !allowed {
 				return "", "", ErrInvalid
 			}

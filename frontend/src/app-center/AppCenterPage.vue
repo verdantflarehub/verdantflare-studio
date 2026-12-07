@@ -20,7 +20,7 @@ import LegacyWorkspace from './LegacyWorkspace.vue'
 import AppRuntimeNotice from './AppRuntimeNotice.vue'
 import ComfyUIBookmarkWorkspace from './ComfyUIBookmarkWorkspace.vue'
 import { comfyuiBookmark } from './comfyui-bookmark'
-import { createLegacyClient, legacyAppLocation, legacyTarget, selectLegacyCard } from './legacy'
+import { createLegacyClient, legacyAdapterCardCount, legacyAppLocation, legacyTarget, selectLegacyCard } from './legacy'
 import type { LegacyOpened } from './legacy'
 
 const host = useHostStore(), store = useAppCenterStore(), route = useRoute(), router = useRouter()
@@ -198,7 +198,7 @@ async function perform(card: AppCenterCard, actionId: string) {
       opened = result
       if (!store.state.value || JSON.stringify(store.state.value.scope) !== JSON.stringify(view.scope) || !store.canExecute(card.cardKey, action.id, card.bindingRevision)) throw new Error('APPCENTER_BINDING_CHANGED')
       store.pinOpen(card.cardKey, card.bindingRevision, result)
-      const sameAdapterCount = view.items.filter(c => c.entry?.transport === 'legacy' && c.entry.entryId === result.adapterId).length
+      const sameAdapterCount = legacyAdapterCardCount(view.items, result.adapterId, card.appId)
       const failed = await router.push(legacyAppLocation(result, sameAdapterCount > 1 ? card.cardKey : undefined))
       if (failed) store.takeOpenBinding(card.cardKey)
       else adopted = true

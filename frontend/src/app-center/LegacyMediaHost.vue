@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { LegacyAdapterID } from './legacy'
-import { videoPath } from './legacy'
-import { mediaAdapter, legacyMediaHeaders, validMediaRequest, isImmutableMediaRequest, isVideoChannelFailure } from './legacy-media'
+import { srPath, videoPath } from './legacy'
+import { mediaAdapter, legacyMediaHeaders, validMediaRequest, validMediaUpload, isImmutableMediaRequest, isVideoChannelFailure, SR_IMAGE_MIMES } from './legacy-media'
 import { hostContentPreferences } from '../platform/contentPreferences'
 import { fetchLegacyMedia } from './legacy-media-transfer'
 import { videoPage, videoTaskLabel, videoTaskName } from './legacy-video-navigation'
@@ -59,12 +59,14 @@ function load(force = false) {
     if (!isTaskList(props.route)) window.scrollTo({ top: 0, behavior: 'instant' })
     currentRoute = props.route
   }
-  if (!force && currentBase === base && (currentPath === pathname || props.adapterId === 'image-iframe-v1') && src.value && state.value === 'ready') { post({ type: 'route', path, hash: hash || 'tasks' }); return }
+  const sameImageApp = props.adapterId === 'image-iframe-v1' && (currentPath.startsWith('/sr') === pathname.startsWith('/sr'))
+  if (!force && currentBase === base && (currentPath === pathname || sameImageApp) && src.value && state.value === 'ready') { post({ type: 'route', path, hash: hash || 'tasks' }); return }
   currentBase = base
   currentPath = pathname; generation++; controller.abort(); controller = new AbortController(); pending.clear(); deadline !== undefined && clearTimeout(deadline)
   if (props.adapterId === 'video-iframe-v1') emit('taskLabel', { route: props.route, label: '加载中' })
   state.value = 'loading'; message.value = '正在加载应用…'
-  src.value = base + (props.adapterId === 'image-iframe-v1' ? '/dashboard' : pathname) + '?embed=1&theme=' + theme() + '&view=' + generation + (hash ? '#' + hash : '')
+  const entryPath = props.adapterId === 'image-iframe-v1' ? (pathname.startsWith('/sr') ? '/sr' : '/dashboard') : pathname
+  src.value = base + entryPath + '?embed=1&theme=' + theme() + '&view=' + generation + (hash ? '#' + hash : '')
   deadline = setTimeout(() => failed('应用尚未响应，请重试。'), 20000)
 }
 async function receive(event: MessageEvent) {
@@ -91,7 +93,8 @@ async function receive(event: MessageEvent) {
     }
     return
   }
-  if (data.type === 'navigate' && typeof data.path === 'string' && (a.channel === 'vf-video' ? videoPath : /^\/dashboard(?:\/tasks\/[a-zA-Z0-9_-]+)?(?:#(?:tasks|models|mcp))?$/).test(data.path)) {
+  const validImageNav = typeof data.path === 'string' && (/^\/dashboard(?:\/tasks\/[a-zA-Z0-9_-]+)?(?:#(?:tasks|models|mcp))?$/.test(data.path) || srPath.test(data.path))
+  if (data.type === 'navigate' && typeof data.path === 'string' && (a.channel === 'vf-video' ? videoPath.test(data.path) : validImageNav)) {
     if (data.state && typeof data.state === 'object') viewState = data.state
     const current = new URL(props.route, location.origin).searchParams.get(a.query)
     if (props.adapterId === 'video-iframe-v1' && (data.path === current || data.path === '/dashboard#tasks' && current === '/dashboard')) {
@@ -107,15 +110,51 @@ async function receive(event: MessageEvent) {
     }
     window.scrollBy({ top: Math.max(-1000, Math.min(1000, data.deltaY)), behavior: 'auto' }); return
   }
-  if (data.type !== 'request' || !Number.isSafeInteger(data.id) || data.id < 0 || typeof data.path !== 'string' || pending.has(data.id) || pending.size >= 32) return
-  const epoch = generation, method = data.method ?? 'GET', signal = controller.signal
+  if (data.type === 'media-upload') {
+    if (!Number.isSafeInteger(data.id) || data.id < 0 || pending.has(data.id) || pending.size >= 32) return
+    const epoch = generation, signal = controller.signal
+    const replyUpload = (value: { status: number; contentType?: string; body: ArrayBuffer }) => {
+      if (!disposed && epoch === generation && !signal.aborted) {
+        const transfer = value.body instanceof ArrayBuffer && value.body.byteLength > 0 ? [value.body] : []
+        frame.value?.contentWindow?.postMessage({ channel: 'vf-studio', type: 'response', id: data.id, ...value }, '*', transfer)
+      }
+    }
+    if (!validMediaUpload(a, data)) {
+      replyUpload({ status: 400, contentType: 'application/json', body: new TextEncoder().encode(JSON.stringify({ error: 'invalid_upload' })).buffer })
+      return
+    }
+    pending.add(data.id)
+    try {
+      try { await props.authorize() }
+      catch { replyUpload({ status: 503, body: new ArrayBuffer(0) }); return }
+      if (disposed || epoch !== generation || signal.aborted) return
+      const fd = new FormData()
+      fd.append('file', new File([data.bytes as ArrayBuffer], data.filename as string, { type: data.mime as string }))
+      const headers: Record<string, string> = {}
+      if (hostContentPreferences.get().includeNsfw) headers['X-VF-Include-NSFW'] = '1'
+      const response = await fetch((props.resourceBase ?? a.prefix) + '/api/sr/upload', {
+        method: 'POST', credentials: props.resourceBase ? 'omit' : 'same-origin', cache: 'no-store', redirect: 'error',
+        headers, body: fd, signal: AbortSignal.any([signal, AbortSignal.timeout(90000)]),
+      })
+      const body = await response.arrayBuffer()
+      if (disposed || epoch !== generation || signal.aborted) return
+      if (response.status === 410 || response.status === 401) { failed('当前应用访问权限或入口已失效，请返回后重新打开。'); emit('error', message.value) }
+      replyUpload({ status: response.status, contentType: response.headers.get('Content-Type') || 'application/json', body })
+    } catch {
+      replyUpload({ status: 503, body: new ArrayBuffer(0) })
+    } finally { if (epoch === generation) pending.delete(data.id) }
+    return
+  }
+  const isBinaryFetch = data.type === 'binary'
+  if ((data.type !== 'request' && !isBinaryFetch) || !Number.isSafeInteger(data.id) || data.id < 0 || typeof data.path !== 'string' || pending.has(data.id) || pending.size >= 32) return
+  const epoch = generation, method = isBinaryFetch ? 'GET' : (data.method ?? 'GET'), signal = controller.signal
   const reply = (value: { status: number; contentType?: string; body: ArrayBuffer }) => {
     if (!disposed && epoch === generation && !signal.aborted) {
       const transfer = value.body instanceof ArrayBuffer && value.body.byteLength > 0 ? [value.body] : []
       frame.value?.contentWindow?.postMessage({ channel: 'vf-studio', type: 'response', id: data.id, ...value }, '*', transfer)
     }
   }
-  if (!validMediaRequest(a, method, data.path, data.body)) { reply({ status: 403, body: new ArrayBuffer(0) }); return }
+  if ((isBinaryFetch && !isImmutableMediaRequest('GET', data.path)) || !validMediaRequest(a, method, data.path, isBinaryFetch ? null : data.body)) { reply({ status: 403, body: new ArrayBuffer(0) }); return }
   pending.add(data.id)
   try {
     try { await props.authorize() }
@@ -146,12 +185,21 @@ async function receive(event: MessageEvent) {
       const label = videoTaskLabel(props.route, data.path, response.status, task)
       if (label !== null) emit('taskLabel', { route: props.route, label })
     }
+    const contentType = response.headers.get('Content-Type') || 'application/octet-stream'
+    if (isBinaryFetch && a.channel === 'vf-image' && response.status >= 200 && response.status < 300) {
+      const baseMime = contentType.split(';')[0].trim().toLowerCase()
+      if (!SR_IMAGE_MIMES.has(baseMime)) {
+        reply({ status: 502, contentType: 'application/octet-stream', body: new ArrayBuffer(0) })
+        return
+      }
+    }
     const titleEdit = props.adapterId === 'video-iframe-v1' && method === 'POST' && /^\/api\/tasks\/[a-zA-Z0-9_-]+\/title$/.test(data.path)
+    const isSrApi = a.channel === 'vf-image' && data.path.startsWith('/api/sr/')
     // Video project denials and quote conflicts are business errors. Keep the
     // workspace open so members can select another project or refresh a quote.
     const channelDenied = a.channel === 'vf-video' && response.status === 401 && isVideoChannelFailure(response.headers.get('Content-Type'), body)
-    if (response.status === 410 || response.status === 401 && !channelDenied || a.channel !== 'vf-video' && !titleEdit && [403, 409].includes(response.status)) { failed('当前应用访问权限或入口已失效，请返回后重新打开。'); emit('error', message.value) }
-    reply({ status: response.status, contentType: response.headers.get('Content-Type') || 'application/octet-stream', body })
+    if (response.status === 410 || response.status === 401 && !channelDenied || a.channel !== 'vf-video' && !titleEdit && !isSrApi && [403, 409].includes(response.status)) { failed('当前应用访问权限或入口已失效，请返回后重新打开。'); emit('error', message.value) }
+    reply({ status: response.status, contentType, body })
   } catch {
     if (!disposed && epoch === generation && !signal.aborted && props.adapterId === 'video-iframe-v1' && data.path === `/api/tasks/${videoPage(props.route).taskId}`) emit('taskLabel', { route: props.route, label: '任务不可用' })
     reply({ status: 503, body: new ArrayBuffer(0) })
