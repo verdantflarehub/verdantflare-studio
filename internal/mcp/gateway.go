@@ -381,7 +381,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		copy := *client
 		copy.Timeout = ImageFaceSwapTimeout
 		client = &copy
-	} else if name == "image.wait" || name == "image.create" || name == "image.generate" || name == "image.edit" || name == "image.inpaint" {
+	} else if name == "image.wait" || name == "image.create" || name == "image.generate" || name == "image.edit" || name == "image.inpaint" || name == "image.upscale" {
 		copy := *client
 		copy.Timeout = ImageWaitTimeout
 		client = &copy
