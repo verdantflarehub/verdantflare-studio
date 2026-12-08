@@ -46,7 +46,17 @@ async function confirmCommand() {
   catch (error) { message.value = reasonLabel(error instanceof Error ? error.message : 'APPCENTER_SUBMISSION_UNKNOWN') }
   finally { submitting.value = false; confirmation.value = null }
 }
-async function refreshPage() { if (!host.connected) await host.init(); else await store.refresh(true) }
+const manualRefreshing = ref(false)
+async function refreshPage() {
+  if (manualRefreshing.value) return
+  manualRefreshing.value = true
+  try {
+    if (!host.connected) await host.init()
+    else await store.refresh(true)
+  } finally {
+    manualRefreshing.value = false
+  }
+}
 const selectedKey = computed(() => typeof route.query.card === 'string' ? route.query.card : '')
 const selected = computed(() => store.state.value?.items.find(card => card.cardKey === selectedKey.value))
 const legacy = computed(() => {
@@ -231,7 +241,7 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
 
 <template>
   <main v-show="!businessRoute && !legacy.target && !legacy.comfyui && !legacy.error" class="main appcenter-page"><div class="workspace">
-    <header class="heading"><div class="heading-left"><h1>{{ filter === 'installed' ? '我的应用' : '所有应用' }}</h1><p>管理 Station 应用、安装与运行状态。</p></div><div class="heading-actions"><button class="btn" :disabled="store.state.refreshing || host.sessionStatus === 'loading'" @click="refreshPage">{{ store.state.refreshing || host.sessionStatus === 'loading' ? '刷新中…' : '刷新' }}</button></div></header>
+    <header class="heading"><div class="heading-left"><h1>{{ filter === 'installed' ? '我的应用' : '所有应用' }}</h1><p>管理 Station 应用、安装与运行状态。</p></div><div class="heading-actions"><button class="btn" :disabled="manualRefreshing || host.sessionStatus === 'loading'" @click="refreshPage">{{ manualRefreshing || host.sessionStatus === 'loading' ? '刷新中…' : '刷新' }}</button></div></header>
     <div v-if="!host.connected" class="panel appcenter-message" role="status">
       <p v-if="host.sessionStatus === 'loading'">正在恢复登录状态…</p>
       <template v-else-if="host.sessionStatus === 'error'"><p>暂时无法连接 Station，请重试。</p><button class="btn" @click="host.init()">重试连接</button></template>

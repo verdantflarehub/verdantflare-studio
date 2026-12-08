@@ -5,7 +5,7 @@ import { createAppCenterController } from './controller'
 import { createAppCenterTransport, prefetchView } from './transport'
 import { createSharedRefresh } from './refresh'
 import { createStateCalibration, subscribeStateHints } from './state-hints'
-import { needsRecoveryRefresh, nextRefreshDelay } from './recovery-schedule'
+import { hasScopedActiveOp, needsRecoveryRefresh, nextRefreshDelay } from './recovery-schedule'
 import { isDesktopHost } from '../platform/desktop'
 import { probeServerBuild } from '../platform/versionGuard'
 import { createCommands } from './commands'
@@ -107,10 +107,11 @@ export const useAppCenterStore = defineStore('appcenter', () => {
     timer !== undefined && clearTimeout(timer)
     timer = undefined
     if (!visible() || !host.connected) return
-    const hasActiveOp = hasPageConsumer() && (commandState.value.items.some(item => item.busy || (item.record.operationId && (!item.operation || !['succeeded', 'failed'].includes(item.operation.status))))
-      || (state.value.value?.items.some(card => card.operation.blocking) ?? false))
-    // Poll active operations for progress, and retry with bounded backoff when
-    // the view is in error or an installed dashboard App has unknown service state.
+    const hasLocalPending = commandState.value.items.some(item => item.busy || (item.record.operationId && (!item.operation || !['succeeded', 'failed'].includes(item.operation.status))))
+    const hasActiveOp = hasPageConsumer() && hasScopedActiveOp(state.value, detailKey, hasLocalPending)
+    // Poll only scoped active operations (local commands or opened detail card)
+    // at low frequency alongside SSE hints, and retry transient errors/unknown
+    // service observations with bounded backoff.
     const delay = nextRefreshDelay(state.value, hasActiveOp, recoveryAttempts)
     if (delay === null) return
     const isRecovery = !hasActiveOp

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import type { AppCenterCard } from './schema.generated'
-import { actionLabels, statusLabels, reasonLabel } from './labels'
+import { actionLabels, displayStatusLabel, reasonLabel } from './labels'
 import AppIcon from './AppIcon.vue'
 import { publisherLabel, resourceLabel } from './presentation'
 import { managementActions, versionLabel } from './card-actions'
@@ -38,6 +38,11 @@ function manage(item: ReturnType<typeof managementActions>[number]) {
 }
 const primary = computed(() => props.card.actions.find(action => action.id === props.card.primaryActionId))
 const upgradeAction = computed(() => props.card.actions.find(action => action.kind === 'upgrade'))
+const lastKnownStatus = ref('')
+watch(() => props.card.statusCode, code => {
+  if (code && code !== 'STATE_UNKNOWN') lastKnownStatus.value = displayStatusLabel(code)
+}, { immediate: true })
+const statusText = computed(() => props.stale ? '待刷新' : displayStatusLabel(props.card.statusCode, lastKnownStatus.value))
 const local = computed(() => ['detail', 'progress', 'refresh'].includes(primary.value?.kind ?? ''))
 const disabled = computed(() => !primary.value?.enabled || props.stale && !local.value)
 const hint = computed(() => props.stale && !local.value ? '当前信息已过期，请刷新' : reasonLabel(primary.value?.reasonCode ?? null))
@@ -58,7 +63,7 @@ const installRestriction = computed(() => props.card.statusCode === 'NOT_INSTALL
     <div v-if="card.display.resourceTags.length || card.display.models?.length" class="tags appcenter-tags"><span v-for="tag in card.display.resourceTags" :key="tag.kind" class="tag">{{ resourceLabel(tag.kind) }} {{ tag.value }} {{ tag.unit }}</span><span v-if="card.display.models?.length" class="tag">{{ card.display.models.length }} 项声明模型</span></div>
     <div class="card-foot">
       <span v-if="blocked" class="status blocked" :title="`目标版本 ${blocked.appVersion}`"><i class="dot" />{{ blockedStatus(blocked) }}</span>
-      <span v-else class="status" :class="{ running: card.statusCode === 'READY' && !stale }"><i class="dot" :class="{ on: card.statusCode === 'READY' && !stale }" />{{ stale ? '待刷新' : statusLabels[card.statusCode] ?? '状态待确认' }}</span>
+      <span v-else class="status" :class="{ running: card.statusCode === 'READY' && !stale }"><i class="dot" :class="{ on: card.statusCode === 'READY' && !stale }" />{{ statusText }}</span>
       <div ref="root" class="card-actions">
         <button v-if="upgradeAction && primary?.id !== upgradeAction.id" class="btn upgrade-btn" :disabled="!upgradeAction.enabled || stale" :title="stale ? '当前信息已过期，请刷新' : reasonLabel(upgradeAction.reasonCode)" @click="emit('action', card, upgradeAction.id)">{{ card.upgradeBlocked ? '重试升级' : actionLabels.upgrade }}</button>
         <button v-if="primary" class="btn" :disabled="disabled" :title="hint" @click="emit('action', card, primary.id)">{{ actionLabels[primary.kind] }}</button>

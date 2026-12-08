@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
-import { RECOVERY_DELAYS_MS, hasUnknownInstalledService, needsRecoveryRefresh, nextRefreshDelay } from '../src/app-center/recovery-schedule.ts'
+import { ACTIVE_OP_DELAY_MS, RECOVERY_DELAYS_MS, hasScopedActiveOp, hasUnknownInstalledService, needsRecoveryRefresh, nextRefreshDelay } from '../src/app-center/recovery-schedule.ts'
+import { displayStatusLabel } from '../src/app-center/labels.ts'
 import type { AppCenterState } from '../src/app-center/controller.ts'
 import type { AppCenterCard, AppCenterView } from '../src/app-center/schema.generated.ts'
 
@@ -31,9 +32,21 @@ function stateOf(status: AppCenterState['status'], items: AppCenterCard[] = [], 
   return { status, value, refreshing: false, stale: status === 'error', error }
 }
 
-test('nextRefreshDelay keeps 1500ms polling for active operations', () => {
-  assert.equal(nextRefreshDelay(stateOf('ready', [card()]), true, 0), 1500)
-  assert.equal(nextRefreshDelay(stateOf('error', [card()]), true, 9), 1500)
+test('nextRefreshDelay uses low-frequency 10s fallback polling for scoped active operations', () => {
+  assert.equal(nextRefreshDelay(stateOf('ready', [card()]), true, 0), ACTIVE_OP_DELAY_MS)
+  assert.equal(nextRefreshDelay(stateOf('error', [card()]), true, 9), ACTIVE_OP_DELAY_MS)
+})
+
+test('hasScopedActiveOp does not poll full directory view for unrelated blocking cards', () => {
+  const blockingCard = card({
+    cardKey: 'installation:01960000-0000-7000-8000-000000000002',
+    operation: { quality: 'known', blocking: true, status: 'running', phase: 'checking', operationId: 'op-1' } as unknown as AppCenterCard['operation'],
+  })
+  const ready = stateOf('ready', [card(), blockingCard])
+  assert.equal(hasScopedActiveOp(ready, '', false), false)
+  assert.equal(hasScopedActiveOp(ready, 'installation:01960000-0000-7000-8000-000000000001', false), false)
+  assert.equal(hasScopedActiveOp(ready, 'installation:01960000-0000-7000-8000-000000000002', false), true)
+  assert.equal(hasScopedActiveOp(ready, '', true), true)
 })
 
 test('nextRefreshDelay returns null when ready and all installed dashboard services are known', () => {
@@ -79,6 +92,21 @@ test('nextRefreshDelay ignores non-installed or non-dashboard unknown cards', ()
   })
   assert.equal(hasUnknownInstalledService(stateOf('ready', [catalogCard])), false)
   assert.equal(nextRefreshDelay(stateOf('ready', [catalogCard]), false, 0), null)
+})
+
+test('displayStatusLabel maps 15 legacy status codes into 5 steady/transitional labels', () => {
+  assert.equal(displayStatusLabel('NOT_INSTALLED'), '未安装')
+  assert.equal(displayStatusLabel('INSTALLATION_REMOVED'), '未安装')
+  assert.equal(displayStatusLabel('READY'), '运行中')
+  assert.equal(displayStatusLabel('STOPPED'), '已停止')
+  for (const code of ['INSTALLATION_PENDING', 'STARTING', 'STOPPING', 'OPERATION_IN_PROGRESS']) {
+    assert.equal(displayStatusLabel(code), '处理中')
+  }
+  for (const code of ['INSTALLATION_FAILED', 'DEGRADED', 'SERVICE_ABSENT', 'RECOVERY_REQUIRED', 'BINDING_CONFLICT', 'OBSERVED_DEPLOYMENT']) {
+    assert.equal(displayStatusLabel(code), '异常')
+  }
+  assert.equal(displayStatusLabel('STATE_UNKNOWN', '运行中'), '运行中')
+  assert.equal(displayStatusLabel('STATE_UNKNOWN'), '状态待确认')
 })
 
 test('useAppCenterStore initializes cleanly without TDZ errors', async () => {
