@@ -158,8 +158,13 @@ async function authorizeDashboard(target: string, signal: AbortSignal): Promise<
   const matches = (store.state.value?.items ?? []).filter(item => matchesRuntimeTarget(item, target))
   if (matches.length !== 1) throw new Error('APPCENTER_OPEN_UNAVAILABLE')
   const card = matches[0]
-  if (!card.openBinding || openIntentV2(card, store.state.stale) !== 'open'
-    || !store.canExecute(card.cardKey, 'open', card.openBinding.bindingRevision)) {
+  if (openIntentV2(card, store.state.stale) !== 'open') {
+    throw new Error('APPCENTER_OPEN_UNAVAILABLE')
+  }
+  if (!card.openBinding) {
+    throw new Error('DASHBOARD_UNAVAILABLE')
+  }
+  if (!store.canExecute(card.cardKey, 'open', card.openBinding.bindingRevision)) {
     throw new Error('APPCENTER_OPEN_UNAVAILABLE')
   }
   return card.openBinding.installationId
@@ -168,8 +173,13 @@ async function authorizeDashboard(target: string, signal: AbortSignal): Promise<
 async function openDashboard(id: string, signal?: AbortSignal) {
   const view = store.state.value
   const card = view?.items.find(item => matchesRuntimeTarget(item, id))
-  if (!view || !card?.openBinding || openIntentV2(card, store.state.stale) !== 'open'
-    || !store.canExecute(card.cardKey, 'open', card.openBinding.bindingRevision)) {
+  if (!view || !card || openIntentV2(card, store.state.stale) !== 'open') {
+    throw new Error('APPCENTER_OPEN_UNAVAILABLE')
+  }
+  if (!card.openBinding) {
+    throw new Error('DASHBOARD_UNAVAILABLE')
+  }
+  if (!store.canExecute(card.cardKey, 'open', card.openBinding.bindingRevision)) {
     throw new Error('APPCENTER_OPEN_UNAVAILABLE')
   }
   const opened = await dashboardClient.openAppCenterV2({
@@ -254,14 +264,16 @@ async function perform(card: AppCenterCard, actionKind: string) {
       targetCard = freshCard
     }
     const intent = openIntentV2(targetCard, store.state.stale)
-    if (intent === 'unavailable' || !targetCard.openBinding) {
+    if (intent === 'unavailable') {
       const openAction = targetCard.actions.find(item => item.kind === 'open')
       message.value = reasonLabel(openAction?.reasonCode ?? targetCard.stateReason ?? 'APPCENTER_OPEN_UNAVAILABLE')
       return
     }
-    store.pinOpen(targetCard.openBinding.installationId, targetCard.openBinding.bindingRevision)
+    if (targetCard.openBinding) {
+      store.pinOpen(targetCard.openBinding.installationId, targetCard.openBinding.bindingRevision)
+    }
     const failed = await router.push(dashboardLocation(targetCard.appId))
-    if (failed) store.takeOpenBinding(targetCard.openBinding.installationId)
+    if (failed && targetCard.openBinding) store.takeOpenBinding(targetCard.openBinding.installationId)
     return
   }
 
@@ -388,7 +400,10 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
   </div></main>
   <AppDashboardWorkspace :active="dashboardActive" :installation-id="installationId" :titles="titles"
     :open-dashboard="openDashboard" :authorize-dashboard="authorizeDashboard" :return-location="returnLocation">
-    <template #notice><AppRuntimeNotice :card="runtimeCard" @start="kind => runtimeCard && perform(runtimeCard, kind)" /></template>
+    <template #notice>
+      <p v-if="message" class="panel appcenter-message" role="alert">{{ message }}</p>
+      <AppRuntimeNotice :card="runtimeCard" @start="kind => runtimeCard && perform(runtimeCard, kind)" />
+    </template>
   </AppDashboardWorkspace>
   <LegacyWorkspace :target="legacy.target" :route-error="legacy.error" :return-location="returnLocation">
     <template #notice><AppRuntimeNotice :card="runtimeCard" @start="kind => runtimeCard && perform(runtimeCard, kind)" /></template>

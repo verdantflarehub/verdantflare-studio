@@ -26,9 +26,11 @@ const text = computed(() => {
   <div v-if="visible" class="runtime-notice" role="status">
     <span>{{ text }}</span>
     <button v-if="recoveryAction" class="btn" type="button" @click="emit('start', recoveryAction.kind)">{{ actionLabels[recoveryAction.kind] ?? recoveryAction.kind }}</button>
+    <span v-else-if="card?.state === 'abnormal'" class="runtime-notice-hint">请联系管理员处理</span>
   </div>
 </template>
 
 <style scoped>
 .runtime-notice { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 12px; padding:10px 14px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--muted); font-size:14px; }
+.runtime-notice-hint { flex-shrink:0; font-size:12px; color:var(--muted); }
 </style>

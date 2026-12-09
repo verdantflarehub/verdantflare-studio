@@ -149,6 +149,9 @@ func LoadLegacy(ctx context.Context, path string, facts Facts, backends map[stri
 		if binding.OrganizationID != facts.Scope.OrganizationID || binding.StationID != facts.Scope.StationID {
 			continue
 		}
+		if binding.AppID == "image-sr" {
+			continue
+		}
 		for _, fact := range facts.Items {
 			if fact.AppID != binding.AppID {
 				continue

@@ -15,16 +15,22 @@ import {
 } from '../src/app-center/v2-client.ts'
 import { createCommandStorage } from '../src/app-center/command-storage.ts'
 
-test('v2 open requires a matching binding and separates stopped from running', () => {
+test('v2 open requires a matching binding for running, allows stopped interstitial and D1 abnormal host shell', () => {
   const view = JSON.parse(readFileSync(resolve(import.meta.dirname, 'fixtures/appcenter-v2/view.json'), 'utf-8')) as ViewV2
   const card = structuredClone(view.items.find(card => card.state === 'running')!)
   assert.equal(openIntentV2(card), 'unavailable')
+  assert.equal(openIntentV2({ ...card, state: 'stopped' }), 'start')
+  assert.equal(openIntentV2({ ...card, state: 'abnormal', stateReason: 'START_TIMEOUT' }), 'open')
+  assert.equal(openIntentV2({ ...card, state: 'abnormal', stateReason: 'BINDING_CONFLICT' }), 'unavailable')
+  assert.equal(openIntentV2({ ...card, state: 'abnormal', stateReason: 'INSTALL_INCOMPLETE' }), 'unavailable')
   card.openBinding = { installationId: 'installed-app', appVersion: card.installedVersion!, entryId: 'dashboard', transport: 'dashboard',
     bindingRevision: 'sha256:' + 'a'.repeat(64), installationRevision: 1, releaseRevision: 'sha256:' + 'b'.repeat(64), artifactDigest: 'sha256:' + 'c'.repeat(64) }
   assert.equal(openIntentV2(card), 'open')
   assert.equal(openIntentV2(card, true), 'unavailable')
   assert.equal(openIntentV2({ ...card, state: 'stopped' }), 'start')
-  for (const state of ['not_installed', 'abnormal', 'processing'] as const) assert.equal(openIntentV2({ ...card, state }), 'unavailable')
+  assert.equal(openIntentV2({ ...card, state: 'abnormal', stateReason: 'PROBE_FAILED' }), 'open')
+  assert.equal(openIntentV2({ ...card, state: 'abnormal', stateReason: 'INSTALL_INCOMPLETE', actions: [{ kind: 'open', enabled: false, reasonCode: 'INSTALL_INCOMPLETE', placement: 'primary', variant: 'default' }] }), 'unavailable')
+  for (const state of ['not_installed', 'processing'] as const) assert.equal(openIntentV2({ ...card, state }), 'unavailable')
   assert.equal(openIntentV2({ ...card, installedVersion: 'different' }), 'unavailable')
   assert.equal(openIntentV2({ ...card, actions: [] }), 'unavailable')
 })

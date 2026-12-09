@@ -190,7 +190,9 @@ func (s *RegisteredSource) fetchDynamicDashboardDeclaration(ctx context.Context,
 	if cached, ok := s.getCachedDecl(cacheKey); ok {
 		return cached, nil
 	}
-	data, _, err := s.fetch(ctx, internalDeclarationActor(), release.Backend, "GET", release.Backend.DeclarationPath, nil, 64<<10, "application/json")
+	fetchCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	data, _, err := s.fetch(fetchCtx, internalDeclarationActor(), release.Backend, "GET", release.Backend.DeclarationPath, nil, 64<<10, "application/json")
 	if err != nil {
 		return nil, err
 	}

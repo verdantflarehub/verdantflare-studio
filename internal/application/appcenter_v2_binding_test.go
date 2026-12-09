@@ -18,7 +18,7 @@ import (
 )
 
 func TestAppCenterV2BindingAndOpen(t *testing.T) {
-	for _, scenario := range []string{"valid", "app-key", "stopped", "not-installed", "wrong-version", "stale", "stale-binding", "installation-race", "release-race", "scope-race", "open-denied", "loader-denied", "member-stopped", "member-running"} {
+	for _, scenario := range []string{"valid", "app-key", "abnormal", "abnormal-install-incomplete", "stopped", "not-installed", "wrong-version", "stale", "stale-binding", "installation-race", "release-race", "scope-race", "open-denied", "loader-denied", "member-stopped", "member-running", "member-abnormal"} {
 		t.Run(scenario, func(t *testing.T) {
 			raw, err := os.ReadFile("../appcenter/testdata/rules.generated.json")
 			if err != nil {
@@ -65,6 +65,9 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 					if scenario == "stopped" || scenario == "member-stopped" {
 						state = "stopped"
 					}
+					if scenario == "abnormal" || scenario == "abnormal-install-incomplete" || scenario == "member-abnormal" {
+						state = "abnormal"
+					}
 					if scenario == "not-installed" {
 						state = "not_installed"
 					}
@@ -76,7 +79,8 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 					if scenario == "app-key" {
 						cardKey = "sample"
 					}
-					data, _ = json.Marshal(map[string]any{"schemaVersion": 2, "requestId": r.Header.Get("X-Request-ID"), "scope": facts.Scope, "stale": scenario == "stale", "items": []any{map[string]any{"cardKey": cardKey, "appId": "sample", "state": state, "installedVersion": version, "actions": []any{map[string]any{"kind": "open", "enabled": scenario != "open-denied"}}}}})
+					openEnabled := scenario != "open-denied" && scenario != "abnormal-install-incomplete"
+					data, _ = json.Marshal(map[string]any{"schemaVersion": 2, "requestId": r.Header.Get("X-Request-ID"), "scope": facts.Scope, "stale": scenario == "stale", "items": []any{map[string]any{"cardKey": cardKey, "appId": "sample", "state": state, "installedVersion": version, "actions": []any{map[string]any{"kind": "open", "enabled": openEnabled}}}}})
 				case "/appcenter/v1/facts":
 					facts.RequestID = r.Header.Get("X-Request-ID")
 					data, _ = json.Marshal(facts)
@@ -159,9 +163,12 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 				if scenario == "member-stopped" && opened.Status != 409 {
 					t.Fatalf("member stopped open must be 409 unavailable, got %d %s", opened.Status, opened.Data)
 				}
+				if scenario == "member-abnormal" && opened.Status != 403 {
+					t.Fatalf("member abnormal dashboard open must stay 403 DASHBOARD_DENIED while host shell shows notice, got %d %s", opened.Status, opened.Data)
+				}
 				return
 			}
-			if scenario == "valid" || scenario == "app-key" {
+			if scenario == "valid" || scenario == "app-key" || scenario == "abnormal" {
 				if opened.Status != 200 || lookupCalls == 0 {
 					t.Fatalf("open: %d %s", opened.Status, opened.Data)
 				}

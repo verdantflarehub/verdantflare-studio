@@ -180,3 +180,51 @@ test('StoppedAppInterstitial offers start-and-open for managers and contact-admi
     app.unmount()
   }
 })
+
+test('AppRuntimeNotice shows real abnormal message with restart for managers and contact-admin hint for members', async () => {
+  const AppRuntimeNotice = await component('AppRuntimeNotice')
+  const canManage = ref(true), events = []
+  const makeAbnormalCard = (manage) => ({
+    cardKey: 'speech-cosyvoice3',
+    appId: 'speech-cosyvoice3',
+    revision: 'sha256:' + 'a'.repeat(64),
+    installedVersion: '0.1.0',
+    candidateVersion: '0.1.0',
+    updateAvailable: false,
+    state: 'abnormal',
+    stateReason: 'START_TIMEOUT',
+    stateMessage: '应用启动超时，请检查日志或重启',
+    desiredState: 'running',
+    progress: null,
+    lastOperation: null,
+    display: { name: 'CosyVoice 3', description: '', groupId: 'music', publisherId: 'vf', iconRef: null, resourceTags: [] },
+    openBinding: null,
+    actions: [
+      { kind: 'open', enabled: true, reasonCode: null, placement: 'primary', variant: 'default' },
+      { kind: 'restart', enabled: manage, reasonCode: manage ? null : 'PERMISSION_DENIED', placement: 'inline', variant: 'default' },
+    ],
+  })
+  const root = new Element('root')
+  const app = renderer.createApp({
+    setup: () => () => h(AppRuntimeNotice, {
+      card: makeAbnormalCard(canManage.value),
+      onStart: kind => events.push(kind),
+    }),
+  })
+  try {
+    app.mount(root)
+    assert.match(root.textContent, /应用启动超时，请检查日志或重启/)
+    const restartBtn = () => find(root, node => node.tag === 'button' && node.textContent === '重启')
+    assert.ok(restartBtn(), 'admin sees executable restart button in abnormal top bar')
+    restartBtn().props.onClick()
+    assert.deepEqual(events, ['restart'])
+
+    canManage.value = false
+    await nextTick()
+    assert.equal(restartBtn(), undefined, 'member must not see executable restart button')
+    assert.match(root.textContent, /应用启动超时，请检查日志或重启/)
+    assert.match(root.textContent, /请联系管理员处理/)
+  } finally {
+    app.unmount()
+  }
+})

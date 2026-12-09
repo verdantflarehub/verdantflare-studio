@@ -41,10 +41,13 @@ const progressPercent = computed(() => {
   return Math.min(100, Math.round((p.downloadedBytes / p.totalBytes) * 100))
 })
 const entryStatusLabel = computed(() => {
-  if (!props.card.openBinding) return '尚无可用入口'
   const intent = openIntentV2(props.card, props.stale)
-  if (intent === 'open') return '可用'
   if (intent === 'start') return '已停止（打开时提示启动）'
+  if (intent === 'open') {
+    if (props.card.state === 'abnormal') return props.card.openBinding ? '异常（可打开查看状态）' : '控制面暂不可达（可打开查看异常）'
+    return '可用'
+  }
+  if (!props.card.openBinding) return '尚无可用入口'
   return '暂不可用'
 })
 </script>

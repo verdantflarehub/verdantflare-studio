@@ -89,12 +89,32 @@ export interface OpenBindingV2 {
   artifactDigest: string
 }
 
-/** A stopped app enters the host interstitial without creating a Dashboard session. */
+const nonOpenableAbnormalReasons = new Set([
+  'BINDING_CONFLICT',
+  'WORKLOAD_BINDING_CONFLICT',
+  'MULTIPLE_WORKLOAD_BINDINGS',
+  'MULTIPLE_INSTALLATIONS',
+  'FOREIGN_WORKLOAD',
+  'OPERATION_CONFLICT',
+  'INSTALL_INCOMPLETE',
+])
+
+/**
+ * A stopped app enters the host interstitial without creating a Dashboard session;
+ * an installed abnormal app (D1 Option A) enters the host workspace showing the
+ * top abnormal notice bar even when the light control plane is unreachable.
+ */
 export function openIntentV2(card: CardV2, stale = false): 'open' | 'start' | 'unavailable' {
-  if (stale || !card.openBinding || card.openBinding.appVersion !== card.installedVersion
-    || !card.actions.some(action => action.kind === 'open' && action.enabled)) return 'unavailable'
-  if (card.state === 'running') return 'open'
+  if (stale || card.installedVersion == null
+    || (card.openBinding != null && card.openBinding.appVersion !== card.installedVersion)
+    || !card.actions.some(action => action.kind === 'open' && action.enabled)) {
+    return 'unavailable'
+  }
+  if (card.state === 'running') return card.openBinding ? 'open' : 'unavailable'
   if (card.state === 'stopped') return 'start'
+  if (card.state === 'abnormal' && !nonOpenableAbnormalReasons.has(card.stateReason ?? '')) {
+    return 'open'
+  }
   return 'unavailable'
 }
 

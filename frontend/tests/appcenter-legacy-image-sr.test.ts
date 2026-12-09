@@ -15,27 +15,45 @@ function makeCard(appId: string, cardKey: string): AppCenterCard {
   } as unknown as AppCenterCard
 }
 
-test('maps /apps/image-sr/* routes cleanly without ?path= or ?legacyCard=', () => {
-  const listTarget = legacyTarget('/apps/image-sr/')
-  assert.deepEqual(listTarget, { adapterId: 'image-iframe-v1', route: '/market?image=%2Fsr', cardKey: undefined, appId: 'image-sr' })
-  assert.equal(legacyAppLocation({ adapterId: 'image-iframe-v1', route: listTarget!.route }), '/apps/image-sr/')
-
-  const newTarget = legacyTarget('/apps/image-sr/new')
-  assert.deepEqual(newTarget, { adapterId: 'image-iframe-v1', route: '/market?image=%2Fsr%2Fnew', cardKey: undefined, appId: 'image-sr' })
-  assert.equal(legacyAppLocation({ adapterId: 'image-iframe-v1', route: newTarget!.route }), '/apps/image-sr/new')
-
-  const detailTarget = legacyTarget('/apps/image-sr/tasks/imgtask-42')
-  assert.deepEqual(detailTarget, { adapterId: 'image-iframe-v1', route: '/market?image=%2Fsr%2Ftasks%2Fimgtask-42', cardKey: undefined, appId: 'image-sr' })
-  assert.equal(legacyAppLocation({ adapterId: 'image-iframe-v1', route: detailTarget!.route }), '/apps/image-sr/tasks/imgtask-42')
+test('migrated operator routes (including image-sr) bypass legacy v1 intercepts and enter Wujie AppDashboard', () => {
+  for (const route of [
+    '/apps/image-sr/',
+    '/apps/image-sr/engines',
+    '/apps/image-sr/new',
+    '/apps/image-sr/tasks/imgtask-42',
+    '/apps/photocraft/',
+    '/apps/image-moss/',
+    '/apps/image-face-fusion/',
+    '/apps/speech-indextts2/',
+    '/apps/speech-cosyvoice3/',
+    '/apps/world-mirror/',
+    '/apps/world-3dgs/',
+    '/apps/world-dlss5/',
+    '/apps/music-3/',
+    '/apps/music-acestep/',
+    '/apps/music-uvr5/',
+    '/apps/music-rvc/',
+    '/apps/music-yue2/',
+    '/apps/video-lipsync/',
+    '/apps/video-h3-charswap/',
+    '/apps/video-engine-cluster/',
+  ]) {
+    assert.equal(legacyTarget(route), null, `${route} must not be intercepted by legacy v1 router`)
+  }
+  assert.throws(() => legacyTarget('/market?image=%2Fsr'), /INVALID_LEGACY_ROUTE/)
+  assert.equal(legacyTarget('/apps/image-mcp/')?.adapterId, 'image-iframe-v1')
+  assert.equal(legacyAppLocation({ adapterId: 'image-iframe-v1', route: '/market?image=%2Fdashboard%23tasks' }), '/apps/image-mcp/')
 })
 
-test('disambiguates coexisting image-mcp and image-sr cards under image-iframe-v1', () => {
+test('retains image-mcp under image-iframe-v1 while ignoring dynamic image-sr cards', () => {
   const view = {
-    items: [makeCard('image-mcp', 'card-mcp'), makeCard('image-sr', 'card-sr')],
+    items: [
+      makeCard('image-mcp', 'card-mcp'),
+      { cardKey: 'image-sr', appId: 'image-sr', display: { name: 'image-sr', description: '', groupId: 'image' }, actions: [{ kind: 'open', enabled: true }] },
+    ],
   } as unknown as AppCenterView
-  assert.equal(selectLegacyCard(view, legacyTarget('/apps/image-sr/')!).cardKey, 'card-sr')
   assert.equal(selectLegacyCard(view, legacyTarget('/apps/image-mcp/')!).cardKey, 'card-mcp')
-  assert.equal(legacyAdapterCardCount(view.items, 'image-iframe-v1', 'image-sr'), 1)
+  assert.equal(legacyAdapterCardCount(view.items, 'image-iframe-v1', 'image-sr'), 0)
   assert.equal(legacyAdapterCardCount(view.items, 'image-iframe-v1', 'image-mcp'), 1)
 })
 

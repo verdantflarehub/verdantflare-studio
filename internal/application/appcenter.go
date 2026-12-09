@@ -282,7 +282,7 @@ func (a *AppCenter) loadSnapshot(ctx context.Context, token, id string, scope ap
 			}
 			meta.Legacy = &binding
 			meta.EntryRevision = appcenter.Digest([]any{binding, backends[binding.AdapterID]})
-			meta.Entry = &appcenter.Entry{EntryID: binding.AdapterID, Transport: "legacy", Availability: "available", RequiresServiceReady: binding.AppID != "image-sr"}
+			meta.Entry = &appcenter.Entry{EntryID: binding.AdapterID, Transport: "legacy", Availability: "available", RequiresServiceReady: true}
 			if fact.Service.WorkloadUID == nil || *fact.Service.WorkloadUID != binding.WorkloadUID {
 				meta.Entry.Availability, meta.Entry.ReasonCode = "unavailable", appcenter.Text("BINDING_CONFLICT")
 			} else if backends[binding.AdapterID] == "" || backends[binding.AdapterID] != binding.BackendRevision {

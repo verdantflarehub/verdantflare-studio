@@ -384,7 +384,7 @@ func (a *AppCenter) OpenV2(ctx context.Context, token string, raw []byte) Result
 		if binding == nil || binding.BindingRevision != request.ExpectedBindingRevision {
 			return fail(409, "APPCENTER_BINDING_CHANGED")
 		}
-		if view.Stale || card.State != "running" {
+		if view.Stale || (card.State != "running" && card.State != "abnormal") {
 			return fail(409, "APPCENTER_OPEN_UNAVAILABLE")
 		}
 		enabled := false
