@@ -37,6 +37,12 @@ func (stubAppCenterV2Service) RefreshV2(context.Context, string) application.Res
 func (stubAppCenterV2Service) SubmitV2(context.Context, string, []byte) application.Result {
 	return application.Result{Status: 202, Data: []byte(`{"schemaVersion":2,"status":"accepted"}`), RequestID: "req-cmd"}
 }
+func (stubAppCenterV2Service) OpenV2(_ context.Context, token string, body []byte) application.Result {
+	if token != "tok-1" || !strings.Contains(string(body), `"expectedBindingRevision"`) {
+		return application.Result{Status: 400, Data: []byte(`{"code":"INVALID_APPCENTER_REQUEST"}`), RequestID: "req-open"}
+	}
+	return application.Result{Status: 200, Data: []byte(`{"schemaVersion":2,"transport":"dashboard","opened":{}}`), RequestID: "req-open"}
+}
 func (stubAppCenterV2Service) OpenEventsV2(context.Context, string) (*http.Response, string, error) {
 	body := "event: snapshot\ndata: {\"schemaVersion\":2,\"type\":\"snapshot\"}\n\n"
 	return &http.Response{
@@ -56,6 +62,30 @@ func TestAppCenterV2WebRoutes(t *testing.T) {
 		},
 	}
 	s.EnableAppCenter(r, stubAppCenterV2Service{})
+	for _, scenario := range []string{"valid", "no-session", "foreign-origin", "wrong-type"} {
+		req := httptest.NewRequest(http.MethodPost, "/studio/appcenter/v2/open", strings.NewReader(`{"schemaVersion":2,"cardKey":"sample","expectedBindingRevision":"revision"}`))
+		req.Header.Set("Origin", "https://studio.test")
+		req.Header.Set("Content-Type", "application/json")
+		want := 200
+		if scenario != "no-session" {
+			req.AddCookie(&http.Cookie{Name: cookieName, Value: "sid-1"})
+		} else {
+			want = 401
+		}
+		if scenario == "foreign-origin" {
+			req.Header.Set("Origin", "https://foreign.invalid")
+			want = 403
+		}
+		if scenario == "wrong-type" {
+			req.Header.Set("Content-Type", "text/plain")
+			want = 400
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s open: %d %s", scenario, w.Code, w.Body.String())
+		}
+	}
 
 	// 1. GET /studio/appcenter/v2/view
 	req := httptest.NewRequest(http.MethodGet, "/studio/appcenter/v2/view", nil)

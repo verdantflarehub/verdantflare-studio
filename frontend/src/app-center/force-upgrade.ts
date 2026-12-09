@@ -4,6 +4,12 @@ import type { AppCenterCard, CommandOperation } from './schema.generated'
 export const forceReasonCodes = ['FORCE_IN_PROCESS', 'FORCE_UNVERIFIABLE', 'FORCE_UNSUPPORTED', 'FORCE_BASIS_STALE', 'INSTALLATION_BUSY'] as const
 export type ForceReasonCode = typeof forceReasonCodes[number]
 export interface OperationFailure { code: string; reason: ForceReasonCode | null; text: string }
+export interface BlockedUpgradeInfo {
+  forceBasisOperationId: string
+  failedAt: string
+  appVersion: string
+  inFlight: number | null
+}
 
 const count = (detail: string) => { const match = /(\d+)/.exec(detail); return match ? Number(match[1]) : null }
 const stage = (detail: string) => /stages?[\s:=]+([A-Za-z0-9_.-]+)/i.exec(detail)?.[1] ?? null
@@ -30,9 +36,20 @@ export function operationFailure(error: CommandOperation['error'], label: (code:
   return { code: error.code, reason: null, text: label(error.code) }
 }
 
-/** The card shows the blocked upgrade only while no other operation is running. */
-export function upgradeBlocked(card: AppCenterCard, stale: boolean) {
-  return !stale && card.upgradeBlocked && !['OPERATION_IN_PROGRESS', 'RECOVERY_REQUIRED'].includes(card.statusCode) ? card.upgradeBlocked : null
+/** The card shows the blocked upgrade only while no operation is processing. */
+export function upgradeBlocked(card: AppCenterCard, stale: boolean): BlockedUpgradeInfo | null {
+  if (stale || card.state === 'processing') return null
+  const upgradeAction = card.actions.find(item => item.kind === 'upgrade')
+  const lastBusy = card.lastOperation?.action === 'upgrade'
+    && card.lastOperation.result === 'failed'
+    && card.lastOperation.reasonCode === 'INSTALLATION_BUSY'
+  if (!upgradeAction?.options?.forceConfirmation && !lastBusy) return null
+  return {
+    forceBasisOperationId: card.lastOperation?.operationId ?? card.cardKey,
+    failedAt: card.lastOperation?.finishedAt ?? '',
+    appVersion: card.candidateVersion ?? card.installedVersion ?? '版本待确认',
+    inFlight: card.lastOperation?.message ? count(card.lastOperation.message) : null,
+  }
 }
 
 export const inFlightLabel = (value: number | null) => value === null ? '数量待确认' : `${value} 笔`

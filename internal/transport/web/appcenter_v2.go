@@ -45,7 +45,7 @@ func (s *Server) serveAppCenterV2(c *gin.Context, token string, service AppCente
 		out := provider.RefreshV2(req.Context(), token)
 		writeV2JSON(c, out, fail)
 		return
-	case "/studio/appcenter/v2/commands":
+	case "/studio/appcenter/v2/commands", "/studio/appcenter/v2/open":
 		kind, _, err := mime.ParseMediaType(req.Header.Get("Content-Type"))
 		if err != nil || kind != "application/json" || req.Body == nil {
 			fail(400, "INVALID_APPCENTER_REQUEST")
@@ -56,7 +56,19 @@ func (s *Server) serveAppCenterV2(c *gin.Context, token string, service AppCente
 			fail(400, "INVALID_APPCENTER_REQUEST")
 			return
 		}
-		out := provider.SubmitV2(req.Context(), token, raw)
+		var out application.Result
+		if req.URL.Path == "/studio/appcenter/v2/open" {
+			opener, ok := service.(interface {
+				OpenV2(context.Context, string, []byte) application.Result
+			})
+			if !ok {
+				fail(503, "APPCENTER_DEPENDENCY_UNAVAILABLE")
+				return
+			}
+			out = opener.OpenV2(req.Context(), token, raw)
+		} else {
+			out = provider.SubmitV2(req.Context(), token, raw)
+		}
 		writeV2JSON(c, out, fail)
 		return
 	default:

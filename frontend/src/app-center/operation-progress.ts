@@ -32,8 +32,11 @@ export function createOperationProgress(read: Read) {
   function suspend() { epoch++; pending?.abort(); pending = null; publish({ busy: false, stale: Boolean(state.value) }) }
   function clear(next: Identity | null) { suspend(); identity = next; target = null; publish({ value: null, stale: false, error: '' }) }
   function select(card: AppCenterCard | undefined) {
-    const next = card?.operation.canRead && card.operation.quality === 'known' && card.operation.protocol === 'lifecycle' && card.operation.operationId
-      ? { id: card.operation.operationId, appId: card.appId, updated: card.operation.updatedAt } : null
+    const next = card?.progress
+      ? { id: card.progress.operationId, appId: card.appId, updated: card.progress.startedAt }
+      : card?.lastOperation
+        ? { id: card.lastOperation.operationId, appId: card.appId, updated: card.lastOperation.finishedAt }
+        : null
     if (next?.id !== target?.id || next?.appId !== target?.appId) { suspend(); publish({ value: null, stale: false, error: '' }) }
     else if (next?.updated !== target?.updated) publish({ stale: Boolean(state.value) })
     target = next

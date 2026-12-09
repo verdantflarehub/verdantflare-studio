@@ -49,7 +49,7 @@ func ReadPresentation(r io.Reader) (PresentationRegistry, error) {
 			version = *record.AppVersion
 		}
 		key := record.AppID + "@" + version
-		if records[key] || !groups[record.Display.GroupID] || record.Display.Quality != "known" || !fs.ValidPath(record.SourceRef) || strings.ContainsAny(record.SourceRef, "\\:") || record.SourceRef == "." {
+		if records[key] || !groups[record.Display.GroupID] || !fs.ValidPath(record.SourceRef) || strings.ContainsAny(record.SourceRef, "\\:") || record.SourceRef == "." {
 			return reg, ErrInvalid
 		}
 		records[key] = true
@@ -60,7 +60,7 @@ func ReadPresentation(r io.Reader) (PresentationRegistry, error) {
 // Presentation metadata never creates an entry or permission. Missing optional
 // registration is visible partial data; a configured malformed file is an error.
 func LoadPresentation(ctx context.Context, path string, facts Facts) ([]Group, map[string]Metadata, Source, error) {
-	source := Source{Source: "presentation", Quality: "unknown", ReasonCode: Text("PRESENTATION_UNREGISTERED")}
+	source := Source{Source: "presentation", ReasonCode: Text("PRESENTATION_UNREGISTERED")}
 	metadata := map[string]Metadata{}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, source, err
@@ -141,6 +141,6 @@ func LoadPresentation(ctx context.Context, path string, facts Facts) ([]Group, m
 		}
 	}
 	now := time.Now().UTC()
-	source = Source{Source: "presentation", Quality: "known", Revision: Text(Digest(reg)), ObservedAt: &now}
+	source = Source{Source: "presentation", Revision: Text(Digest(reg)), ObservedAt: &now}
 	return reg.Groups, metadata, source, nil
 }

@@ -20,7 +20,7 @@ export type ProgressStepV2 = 'downloading' | 'deploying' | 'waiting_start'
 export interface ProgressV2 {
   operationId: string
   verb: ProgressVerbV2
-  stepIndex: 1 | 2 | 3
+  stepIndex: number
   step: ProgressStepV2
   downloadedBytes: number
   totalBytes: number | null
@@ -50,6 +50,8 @@ export interface ActionV2 {
 }
 
 export interface CardV2 {
+	/** Studio attaches this from verified registrations; Core omits it. */
+	openBinding?: OpenBindingV2 | null
   cardKey: string
   appId: string
   revision: string
@@ -57,10 +59,12 @@ export interface CardV2 {
     name: string
     description: string
     groupId: string
-    publisherId: string
+    publisherId: string | null
     iconRef: string | null
-    resourceTags: unknown[]
-    quality: string
+    resourceTags: { kind: 'cpu' | 'gpu' | 'models'; value: number; unit: string; sourceRef: string }[]
+    models?: string[]
+    capabilities?: string[]
+    disabledReason?: string | null
   }
   installedVersion: string | null
   candidateVersion: string | null
@@ -72,6 +76,26 @@ export interface CardV2 {
   progress: ProgressV2 | null
   lastOperation: LastOperationV2 | null
   actions: ActionV2[]
+}
+
+export interface OpenBindingV2 {
+  installationId: string
+  appVersion: string
+  entryId: 'dashboard'
+  transport: 'dashboard'
+  bindingRevision: string
+  installationRevision: number
+  releaseRevision: string
+  artifactDigest: string
+}
+
+/** A stopped app enters the host interstitial without creating a Dashboard session. */
+export function openIntentV2(card: CardV2, stale = false): 'open' | 'start' | 'unavailable' {
+  if (stale || !card.openBinding || card.openBinding.appVersion !== card.installedVersion
+    || !card.actions.some(action => action.kind === 'open' && action.enabled)) return 'unavailable'
+  if (card.state === 'running') return 'open'
+  if (card.state === 'stopped') return 'start'
+  return 'unavailable'
 }
 
 export interface ViewV2 {

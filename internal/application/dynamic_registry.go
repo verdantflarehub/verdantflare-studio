@@ -47,6 +47,7 @@ func (a *AppCenter) syncDynamicRegistries(facts appcenter.Facts) {
 			InstallationID: item.Installation.InstallationID,
 			AppVersion:     item.Installation.AppVersion,
 			State:          item.Installation.State,
+			DesiredState:   item.Installation.DesiredState,
 		}
 		if item.Studio != nil && item.Studio.SchemaVersion == 1 {
 			if len(item.Studio.Dashboard) > 0 {
@@ -77,6 +78,19 @@ func (a *AppCenter) syncDynamicRegistries(facts appcenter.Facts) {
 				mcpFact.MCPService = item.Studio.MCP.Service
 				mcpFact.MCPTools = append([]string(nil), item.Studio.MCP.Tools...)
 			}
+		}
+		var manifest struct {
+			Domain       string   `json:"group_id"`
+			MediaDomain  string   `json:"media_domain"`
+			Capabilities []string `json:"capabilities"`
+		}
+		if json.Unmarshal(item.Catalog, &manifest) == nil {
+			mcpFact.MediaDomain = manifest.Domain
+			switch manifest.MediaDomain {
+			case "image", "music", "video", "speech", "world":
+				mcpFact.MediaDomain = manifest.MediaDomain
+			}
+			mcpFact.Capabilities = manifest.Capabilities
 		}
 		mcpFacts = append(mcpFacts, mcpFact)
 	}

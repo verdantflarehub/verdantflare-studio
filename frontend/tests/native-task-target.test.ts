@@ -5,11 +5,21 @@ import type { AppCenterView } from '../src/app-center/schema.generated'
 
 const now = Date.parse('2026-10-15T12:00:00Z')
 const target = { appId: 'video-mcp', path: '/dashboard/tasks/video_task_original' }
-const card = { appId: target.appId, cardKey: 'installation:01a130a5-2000-7000-8000-000000000003',
-  entry: { transport: 'legacy', entryId: 'video-iframe-v1', quality: 'known', availability: 'available' },
-  actions: [{ kind: 'open', enabled: true, entryId: 'video-iframe-v1' }] }
-const snapshot = () => ({ generatedAt: new Date(now - 1000).toISOString(), validUntil: new Date(now + 1000).toISOString(),
-  scope: { authorizationEpoch: 'epoch' }, items: [structuredClone(card)] }) as unknown as AppCenterView
+const card = {
+  appId: target.appId,
+  cardKey: 'installation:01a130a5-2000-7000-8000-000000000003',
+  state: 'running',
+  installedVersion: '1.0.0',
+  actions: [{ kind: 'open', enabled: true, placement: 'primary', variant: 'default', reasonCode: null }],
+}
+const snapshot = () => ({
+  schemaVersion: 2,
+  generatedAt: new Date(now - 1000).toISOString(),
+  syncedAt: new Date(now - 1000).toISOString(),
+  stale: false,
+  scope: { authorizationEpoch: 'epoch' },
+  items: [structuredClone(card)],
+}) as unknown as AppCenterView
 
 test('native task navigation retains the exact task and selects one currently authorized binding', () => {
   assert.equal(nativeTaskLocation(target, snapshot(), now, 'epoch'), '/apps/video-mcp/?video=%2Fdashboard%2Ftasks%2Fvideo_task_original&legacyCard=' + encodeURIComponent(card.cardKey))
@@ -22,13 +32,13 @@ test('native task navigation retains the exact task and selects one currently au
 })
 
 test('stale, revoked, unavailable, wrong-product and ambiguous targets fail before navigation', () => {
-  assert.throws(() => nativeTaskLocation(target, snapshot(), now + 1000, 'epoch'), /VIEW_EXPIRED/)
+  assert.throws(() => nativeTaskLocation(target, snapshot(), now + 180_000, 'epoch'), /VIEW_EXPIRED/)
   assert.throws(() => nativeTaskLocation(target, snapshot(), now, 'other'), /CONTEXT_CHANGED/)
   for (const mutate of [
     (v: AppCenterView) => { v.items = [] },
     (v: AppCenterView) => { v.items[0].actions[0].enabled = false },
     (v: AppCenterView) => { v.items[0].appId = 'other' },
     (v: AppCenterView) => { v.items.push(structuredClone(v.items[0])) },
-    (v: AppCenterView) => { v.items[0].entry!.availability = 'unavailable' },
+    (v: AppCenterView) => { v.items[0].state = 'not_installed' },
   ]) { const view = snapshot(); mutate(view); assert.throws(() => nativeTaskLocation(target, view, now, 'epoch')) }
 })

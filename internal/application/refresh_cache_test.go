@@ -242,7 +242,6 @@ func TestAppCenterSnapshotFollowsRegistryChanges(t *testing.T) {
 func TestAppCenterSnapshotCacheShortensDegradedTTL(t *testing.T) {
 	start := time.Now().UTC()
 	facts, id := refreshFixture(t, start)
-	facts.Items[0].Service.Quality = "unknown"
 	facts.Items[0].Service.State = "unknown"
 	facts.Items[0].Service.ObservedAt = nil
 	facts.Items[0].Service.ReasonCode = appcenter.Text("OBSERVATION_EXPIRED")

@@ -49,8 +49,19 @@ const renderer = createRenderer({
   patchProp(node, key, _old, value) { node.props[key] = value },
 })
 const find = (root, predicate) => predicate(root) ? root : root.children.map(child => find(child, predicate)).find(Boolean)
-const action = (id, kind, enabled = true) => ({ id, kind, enabled, reasonCode: enabled ? null : 'PERMISSION_DENIED', entryId: null, confirmation: 'none' })
+const digest = `sha256:${'a'.repeat(64)}`
+const action = (kind, placement = 'menu', enabled = true, options = undefined) => ({
+  kind, placement, variant: 'default', enabled, reasonCode: enabled ? null : 'PERMISSION_DENIED', ...(options ? { options } : {}),
+})
 const blocked = { forceBasisOperationId: '00000000-0000-7000-8000-0000000000f1', failedAt: '2026-12-05T14:10:00Z', appVersion: '0.5.22', inFlight: 1 }
+const lastBusyOp = {
+  operationId: blocked.forceBasisOperationId,
+  action: 'upgrade',
+  result: 'failed',
+  reasonCode: 'INSTALLATION_BUSY',
+  message: '1 in-flight calls',
+  finishedAt: blocked.failedAt,
+}
 const error = (code, message) => ({ code, message, request_id: 'trace' })
 
 test('operation failures derive force-upgrade reasons from the CONFLICT message prefix', () => {
@@ -66,32 +77,44 @@ test('operation failures derive force-upgrade reasons from the CONFLICT message 
     assert.equal(failure.reason, message.split(':')[0]); assert.equal(failure.text, text)
   }
   assert.equal(operationFailure(error('CONFLICT', 'FORCE_IN_PROCESS'), reasonLabel).text, '仍有进程内工作（正在提交或写入结果），请等待完成后重试升级。')
-  // Other codes and unprefixed conflicts keep the existing code labels.
   assert.deepEqual(operationFailure(error('CONFLICT', 'other conflict FORCE_IN_PROCESS'), reasonLabel), { code: 'CONFLICT', reason: null, text: reasonLabel('CONFLICT') })
   assert.deepEqual(operationFailure(error('SERVICE_UNAVAILABLE', 'FORCE_IN_PROCESS: 1'), reasonLabel), { code: 'SERVICE_UNAVAILABLE', reason: null, text: reasonLabel('SERVICE_UNAVAILABLE') })
   assert.equal(operationFailure(null, reasonLabel), null)
   assert.equal(reasonLabel('FORCE_BASIS_STALE'), forceReasonText('FORCE_BASIS_STALE'))
 })
 
-test('blocked upgrade offers retry and, with the server action, the forced upgrade', () => {
-  const card = { installation: { state: 'installed' }, statusCode: 'READY', upgradeBlocked: blocked, actions: [action('upgrade', 'upgrade'), action('stop', 'stop')] }
+test('blocked upgrade offers retry and, with forceConfirmation option, the forced upgrade', () => {
+  const card = {
+    cardKey: 'hf', appId: 'hf', revision: digest,
+    state: 'abnormal', stateReason: 'UPGRADE_FAILED', stateMessage: '更新失败',
+    installedVersion: '0.5.21', candidateVersion: '0.5.22', updateAvailable: true,
+    lastOperation: lastBusyOp,
+    actions: [action('upgrade', 'menu', true, { forceConfirmation: false }), action('stop', 'menu'), action('remove', 'menu')],
+  }
   assert.deepEqual(managementActions(card, false).map(item => item.label), ['重试升级', '停止', '移除'])
-  card.actions.push(action('force_upgrade', 'force_upgrade'))
-  assert.deepEqual(managementActions(card, false).map(item => [item.kind, item.label]), [['upgrade', '重试升级'], ['force_upgrade', '强制升级…'], ['stop', '停止'], ['delete', '移除']])
-  assert.equal(upgradeBlocked(card, false), blocked)
+  card.actions[0] = action('upgrade', 'menu', true, { forceConfirmation: true })
+  assert.deepEqual(managementActions(card, false).map(item => [item.kind, item.label]), [
+    ['upgrade', '重试升级'], ['force_upgrade', '强制升级…'], ['stop', '停止'], ['remove', '移除'],
+  ])
+  assert.deepEqual(upgradeBlocked(card, false), blocked)
   assert.equal(upgradeBlocked(card, true), null)
-  assert.equal(upgradeBlocked({ ...card, statusCode: 'OPERATION_IN_PROGRESS' }, false), null)
+  assert.equal(upgradeBlocked({ ...card, state: 'processing' }, false), null)
 })
 
 test('card shows the blocked state and dispatches the force action from its menu', async () => {
   const originalDocument = globalThis.document
   globalThis.document = { activeElement: null, addEventListener() {}, removeEventListener() {} }
   const AppCard = await component('AppCard')
-  const card = { cardKey: 'installation:hf', display: { name: 'Higgsfield', publisherId: null, iconRef: null, description: '', resourceTags: [] },
-    installation: { state: 'installed' }, installedVersion: '0.5.21', candidateVersion: '0.5.22', primaryActionId: 'detail', statusCode: 'READY',
-    upgradeBlocked: blocked, actions: [action('detail', 'detail'), action('upgrade', 'upgrade'), action('force_upgrade', 'force_upgrade')] }
+  const card = {
+    cardKey: 'hf', appId: 'hf', revision: digest,
+    display: { name: 'Higgsfield', publisherId: null, iconRef: null, description: '', groupId: 'video', resourceTags: [] },
+    installedVersion: '0.5.21', candidateVersion: '0.5.22', updateAvailable: true,
+    state: 'abnormal', stateReason: 'UPGRADE_FAILED', stateMessage: '更新失败', desiredState: 'running', progress: null,
+    lastOperation: lastBusyOp, openBinding: null,
+    actions: [action('open', 'primary'), action('upgrade', 'menu', true, { forceConfirmation: true }), action('remove', 'menu')],
+  }
   const root = new Element('root'), emitted = []
-  const app = renderer.createApp({ setup: () => () => h(AppCard, { card, stale: false, menuOpen: true, onMenu() {}, onAction: (_card, id) => emitted.push(id) }) })
+  const app = renderer.createApp({ setup: () => () => h(AppCard, { card, stale: false, menuOpen: true, onMenu() {}, onAction: (_card, kind) => emitted.push(kind) }) })
   try {
     app.mount(root)
     assert.equal(find(root, node => node.props.class === 'status blocked').textContent, '升级被在途任务阻止（1 笔）')

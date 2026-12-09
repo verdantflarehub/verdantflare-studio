@@ -1,10 +1,16 @@
 import { validAppCenterView } from './schema.generated.ts'
-import type { AppCenterCard, AppCenterScope, AppCenterView } from './schema.generated'
+import type { AppCenterCard, AppCenterScope, AppCenterView, V2CommandAccepted, V2CommandRequest } from './schema.generated'
+import { patchCardProgress } from './v2-client.ts'
+import type { ProgressEventV2 } from './v2-client'
+
+export const SNAPSHOT_TTL_MS = 180_000
 
 export type Identity = Pick<AppCenterScope, 'userId' | 'organizationId' | 'stationId'>
 export interface AppCenterTransport {
   read(signal: AbortSignal): Promise<unknown>
   clock?(value: unknown): (() => number) | undefined
+  refresh?(signal?: AbortSignal): Promise<unknown>
+  submitCommand?(input: V2CommandRequest, signal?: AbortSignal): Promise<V2CommandAccepted>
 }
 export interface AppCenterState {
   status: 'idle' | 'loading' | 'empty' | 'ready' | 'error'
@@ -19,45 +25,59 @@ export class AppCenterError extends Error {
 const invalid = (): never => { throw new AppCenterError(502, 'APPCENTER_INVALID_VIEW') }
 const scopeMatches = (a: Identity, b: Identity) => a.userId === b.userId && a.organizationId === b.organizationId && a.stationId === b.stationId
 
-/** Shape is generated from central schemas; the remaining checks bind one snapshot. */
-export function decodeView(value: unknown, identity: Identity, now: number): AppCenterView {
+export function snapshotExpired(view: Pick<AppCenterView, 'generatedAt' | 'syncedAt' | 'stale'>, now: number): boolean {
+  if (!Number.isFinite(now) || view.stale) return true
+  const basis = Date.parse(view.syncedAt ?? view.generatedAt)
+  return !Number.isFinite(basis) || basis + SNAPSHOT_TTL_MS <= now
+}
+
+/** Shape is generated from central v2 schemas; the remaining checks bind one snapshot. */
+export function decodeView(value: unknown, identity: Identity, _now?: number): AppCenterView {
   if (!validAppCenterView(value) || !scopeMatches(value.scope, identity)) return invalid()
-  const generated = Date.parse(value.generatedAt), until = Date.parse(value.validUntil)
-  if (Number.isNaN(generated) || Number.isNaN(until)) return invalid()
-  const keys = new Set<string>(), sourceNames = new Set<string>(), groupNames = new Set<string>()
-  for (const source of value.sources) { if (sourceNames.has(source.source)) return invalid(); sourceNames.add(source.source) }
-  for (const source of ['catalog', 'installations', 'observations', 'operations', 'presentation', 'entries']) if (!sourceNames.has(source)) return invalid()
-  for (const group of value.groups) { if (groupNames.has(group.id)) return invalid(); groupNames.add(group.id) }
+  const generated = Date.parse(value.generatedAt)
+  const synced = value.syncedAt === null ? generated : Date.parse(value.syncedAt)
+  if (Number.isNaN(generated) || Number.isNaN(synced)) return invalid()
+  const keys = new Set<string>(), groupNames = new Set<string>()
+  for (const group of value.groups) {
+    if (groupNames.has(group.id)) return invalid()
+    groupNames.add(group.id)
+  }
   for (const card of value.items) {
-    if (keys.has(card.cardKey) || (card.origin === 'installation') !== (card.installation !== null)) return invalid()
+    if (keys.has(card.cardKey)) return invalid()
     keys.add(card.cardKey)
-    if (card.installation && (card.cardKey !== `installation:${card.installation.installationId}` || card.installedVersion !== card.installation.appVersion)) return invalid()
-	if (card.origin === 'catalog' && card.cardKey !== `catalog:${card.appId}` || card.origin === 'observation' && card.cardKey !== card.service.observationKey) return invalid()
-    const actionIds = new Set<string>()
-    for (const action of card.actions) {
-      if (actionIds.has(action.id) || action.kind === 'open' && (!card.entry || action.entryId !== card.entry.entryId)) return invalid()
-      actionIds.add(action.id)
+    if (card.openBinding && (card.state === 'not_installed' || card.openBinding.appVersion !== card.installedVersion)) {
+      return invalid()
     }
-    if (!actionIds.has(card.primaryActionId)) return invalid()
+    const actionKinds = new Set<string>()
+    for (const action of card.actions) {
+      if (actionKinds.has(action.kind)) return invalid()
+      actionKinds.add(action.kind)
+    }
   }
   return structuredClone(value)
 }
 
-/** Counts, filters and launchers consume the same cards; no App names or deployment guesses. */
-export function selectCards(view: AppCenterView | null, query = '', group = 'all', filter = 'all', fresh = true) {
+/** Counts, filters and launchers consume the same v2 cards; no App names or deployment guesses. */
+export function selectCards(view: AppCenterView | null, query = '', group = 'all', filter = 'all', _fresh = true) {
   const all = view?.items ?? []
-  const installed = (card: AppCenterCard) => card.installationQuality === 'known' && card.installation?.state === 'installed'
-  const active = (card: AppCenterCard) => card.operation.quality === 'known' && card.operation.blocking
+  const installed = (card: AppCenterCard) => card.state !== 'not_installed' && card.installedVersion !== null
+  const active = (card: AppCenterCard) => card.state === 'processing'
+  const isPreinstalled = (card: AppCenterCard) => (card as AppCenterCard & { preinstalled?: boolean }).preinstalled === true
   const needle = query.trim().toLocaleLowerCase()
   const items = all.filter(card => (group === 'all' || card.display.groupId === group)
     && (filter === 'all' || filter === 'installed' && installed(card) || filter === 'active' && active(card))
     && (!needle || [card.display.name, card.display.description, card.appId, card.display.publisherId ?? '',
       ...(card.display.models ?? []), ...(card.display.capabilities ?? [])].some(text => text.toLocaleLowerCase().includes(needle))))
-  return { items, preinstalled: items.filter(card => card.preinstalled), applications: items.filter(card => !card.preinstalled), counts: {
-    all: view ? all.length : null,
-    installed: view && all.every(card => card.installationQuality === 'known') ? all.filter(installed).length : null,
-    active: view && all.every(card => card.operation.quality === 'known') ? all.filter(active).length : null,
-  } }
+  return {
+    items,
+    preinstalled: items.filter(isPreinstalled),
+    applications: items.filter(card => !isPreinstalled(card)),
+    counts: {
+      all: view ? all.length : null,
+      installed: view ? all.filter(installed).length : null,
+      active: view ? all.filter(active).length : null,
+    },
+  }
 }
 
 export function createAppCenterController(transport: AppCenterTransport, now = Date.now) {
@@ -74,15 +94,33 @@ export function createAppCenterController(transport: AppCenterTransport, now = D
     publish({ status: 'idle', value: null, refreshing: false, stale: true, error: '' })
   }
   function expire() {
-    if (state.value && !state.stale && Date.parse(state.value.validUntil) <= currentTime()) publish({ ...state, stale: true })
+    if (state.value && !state.stale && snapshotExpired(state.value, currentTime())) {
+      publish({ ...state, stale: true })
+    }
   }
-  function canExecute(cardKey: string, actionId: string, bindingRevision?: string): boolean {
+  function patchProgress(event: ProgressEventV2) {
+    if (!state.value) return
+    let changed = false
+    const items = state.value.items.map(card => {
+      const next = patchCardProgress(card, event)
+      if (next !== card) changed = true
+      return next
+    })
+    if (changed) publish({ ...state, value: { ...state.value, items } })
+  }
+  function canExecute(cardKey: string, actionKind: string, expectedRevision?: string): boolean {
     expire()
     if (suspended || !state.value || state.status === 'error') return false
     const card = state.value.items.find(c => c.cardKey === cardKey)
     if (!card) return false
-    if (bindingRevision && card.bindingRevision !== bindingRevision) return false
-    return card.actions.some(action => action.id === actionId && action.enabled)
+    const normalizedKind = actionKind === 'force_upgrade' ? 'upgrade' : actionKind
+    if (expectedRevision) {
+      const matches = normalizedKind === 'open'
+        ? (card.openBinding?.bindingRevision === expectedRevision || card.revision === expectedRevision)
+        : card.revision === expectedRevision
+      if (!matches) return false
+    }
+    return card.actions.some(action => action.kind === normalizedKind && action.enabled)
   }
   async function refresh(): Promise<void> {
     if (!identity) return
@@ -98,14 +136,26 @@ export function createAppCenterController(transport: AppCenterTransport, now = D
       if (controller.signal.aborted) throw new AppCenterError(408, 'APPCENTER_TIMEOUT')
       const clock = transport.clock ? transport.clock(raw) : now
       if (!clock) return invalid()
-      const value = decodeView(raw, expected, clock())
+      const at = clock()
+      const value = decodeView(raw, expected, at)
       snapshotClock = clock
-      publish({ status: value.items.length ? 'ready' : 'empty', value, refreshing: false, stale: false, error: '' })
+      publish({
+        status: value.items.length ? 'ready' : 'empty',
+        value,
+        refreshing: false,
+        stale: snapshotExpired(value, at),
+        error: '',
+      })
     } catch (error) {
       if (epoch !== generation) return
       const denied = error instanceof AppCenterError && (error.status === 401 || error.status === 403)
-      publish({ status: 'error', value: denied ? null : state.value, refreshing: false, stale: true,
-        error: error instanceof AppCenterError ? error.code : 'APPCENTER_DEPENDENCY_UNAVAILABLE' })
+      publish({
+        status: 'error',
+        value: denied ? null : state.value,
+        refreshing: false,
+        stale: true,
+        error: error instanceof AppCenterError ? error.code : 'APPCENTER_DEPENDENCY_UNAVAILABLE',
+      })
     } finally { clearTimeout(timer); if (pending === controller) pending = null }
   }
   /** Reuses a read already running for this identity instead of restarting it. */
@@ -118,7 +168,8 @@ export function createAppCenterController(transport: AppCenterTransport, now = D
   }
   function dispose() { clear(); listeners.clear() }
   function suspend() { cancel(); suspended = true; publish({ ...state, status: state.value ? state.status : 'idle', refreshing: false, stale: true }) }
-  return { get state() { return state }, clear, refresh, join, expire, canExecute, currentTime, dispose, suspend,
+  return {
+    get state() { return state }, clear, refresh, join, expire, patchProgress, canExecute, currentTime, dispose, suspend,
     subscribe(listener: (state: AppCenterState) => void) { listeners.add(listener); listener(state); return () => { listeners.delete(listener) } },
   }
 }

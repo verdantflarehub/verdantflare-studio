@@ -49,6 +49,7 @@ type ServiceRegistration struct {
 	UpdatedAt           string           `json:"updated_at"`
 	Tools               []ToolDefinition `json:"tools"`
 }
+
 // ErrAppStopped is returned when the owning application has desired_state=stopped.
 var ErrAppStopped = errors.New("APP_STOPPED")
 
@@ -92,7 +93,7 @@ func (g *Gateway) IsAppStopped(appID string) bool {
 	}
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	return g.stoppedApps[appID]
+	return g.stoppedApps[appID] || g.installedFacts[appID].DesiredState == "stopped"
 }
 
 // RecordToolOwnership records a tombstone mapping toolName -> appID so stopped apps
@@ -376,7 +377,10 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	} else if g.toolTombstones != nil {
 		ownerAppID = g.toolTombstones[name]
 	}
-	stopped := ownerAppID != "" && g.stoppedApps[ownerAppID]
+	if ownerAppID == "" {
+		ownerAppID = g.knownDeclaredOwners[name]
+	}
+	stopped := ownerAppID != "" && (g.stoppedApps[ownerAppID] || g.installedFacts[ownerAppID].DesiredState == "stopped")
 	g.mu.RUnlock()
 	if stopped {
 		return nil, 409, ErrAppStopped
@@ -435,15 +439,15 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	client := g.httpClient
-	if name == "music.generate" {
+	if name == "music.generate" || name == "music3.generate" || name == "acestep.generate" || name == "uvr5.separate" || name == "rvc.convert" || name == "yue2.generate" || name == "worldmirror.reconstruct" || name == "world3dgs.reconstruct" || name == "worlddlss5.enhance" || name == "videolipsync.sync" || name == "h3charswap.swap" || name == "videoh3.generate" || name == "videoh3.regenerate2k" || name == "videoh3.interpolate" || name == "videoh3.depth" {
 		copy := *client
 		copy.Timeout = MusicGenerateTimeout
 		client = &copy
-	} else if name == "image.faceswap" {
+	} else if name == "image.faceswap" || name == "facefusion.swap" {
 		copy := *client
 		copy.Timeout = ImageFaceSwapTimeout
 		client = &copy
-	} else if name == "image.wait" || name == "image.create" || name == "image.generate" || name == "image.edit" || name == "image.inpaint" || name == "image.upscale" || name == "imagesr.upscale" {
+	} else if name == "image.wait" || name == "image.create" || name == "image.generate" || name == "image.edit" || name == "image.inpaint" || name == "image.upscale" || name == "imagesr.upscale" || name == "imagemoss.generate" || name == "indextts2.synthesize" || name == "cosyvoice3.synthesize" {
 		copy := *client
 		copy.Timeout = ImageWaitTimeout
 		client = &copy
@@ -495,6 +499,9 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		return fail("downstream protocol error", "protocol", "rpc_error", resp.StatusCode)
 	}
 	if result, ok := envelope["result"]; ok {
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			result = g.projectOperatorCapabilities(name, result)
+		}
 		if musicTool(name) {
 			return musicResult(result), resp.StatusCode, nil
 		}

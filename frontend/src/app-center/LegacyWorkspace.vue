@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import type { RouteLocationRaw } from 'vue-router'
 import { useHostStore } from '../platform/hostStore'
 import { useAppCenterStore } from './store'
-import { createLegacyClient, legacyAdapterCardCount, legacyAppLocation, legacyTarget, selectLegacyCard, srPath } from './legacy'
+import { createLegacyClient, legacyAdapterCardCount, legacyAppLocation, legacyCardRevision, legacyTarget, selectLegacyCard, srPath } from './legacy'
 import type { LegacyOpened, LegacyTarget } from './legacy'
 import type { AppCenterCard } from './schema.generated'
 import { reasonLabel } from './labels'
@@ -57,8 +57,10 @@ async function authorize() {
   // the view whenever its validity window passes.
   if (!store.state.value || store.state.status === 'error') await store.ensureView()
   const current = store.state.value
+  const selectedRev = legacyCardRevision(selected.card)
+  const currentCard = current?.items.find(card => card.cardKey === selected.card.cardKey)
   if (selection.value !== selected || selected.identity !== identity.value || current && (JSON.stringify(current.scope) !== selected.scope
-    || current.items.find(card => card.cardKey === selected.card.cardKey)?.bindingRevision !== selected.card.bindingRevision)) {
+    || (currentCard ? legacyCardRevision(currentCard) : undefined) !== selectedRev)) {
     const changed = new Error('APPCENTER_BINDING_CHANGED')
     if (selection.value === selected) fail(changed)
     throw changed
@@ -66,7 +68,7 @@ async function authorize() {
   // A hidden page or failed read must block forwarding without erasing the
   // still-bound workspace or claiming that its identity changed.
   if (!current || store.state.status === 'error' || document.hidden) throw new Error('APPCENTER_DEPENDENCY_UNAVAILABLE')
-  if (!store.canExecute(selected.card.cardKey, 'open', selected.card.bindingRevision)) {
+  if (!store.canExecute(selected.card.cardKey, 'open', selectedRev)) {
     const denied = new Error(current.items.find(card => card.cardKey === selected.card.cardKey)?.actions.find(action => action.kind === 'open')?.reasonCode ?? 'APPCENTER_OPEN_UNAVAILABLE')
     fail(denied); throw denied
   }
@@ -82,7 +84,7 @@ async function navigate(route: string) {
     const next = legacyTarget(route)
     if (!next || next.adapterId !== selected.opened.adapterId) throw new Error('INVALID_LEGACY_ROUTE')
     await authorize()
-    store.pinOpen(selected.card.cardKey, selected.card.bindingRevision)
+    store.pinOpen(selected.card.cardKey, legacyCardRevision(selected.card))
     const sameAdapterCount = legacyAdapterCardCount(store.state.value?.items ?? [], selected.opened.adapterId, selected.card.appId)
     const failed = await router.push(legacyAppLocation({ ...selected.opened, route: next.route }, sameAdapterCount > 1 ? selected.card.cardKey : undefined))
     if (failed) store.takeOpenBinding(selected.card.cardKey)
@@ -109,29 +111,30 @@ watch(() => [props.target?.route, props.target?.cardKey, props.routeError, ident
     const view = store.state.value
     if (!view) throw new Error('APPCENTER_OPEN_UNAVAILABLE')
     const card = selectLegacyCard(view, target), pinned = store.takeOpenEntry<LegacyOpened>(card.cardKey)
+    const cardRev = legacyCardRevision(card)
     const expected = pinned?.revision
-    if (expected && expected !== card.bindingRevision) throw new Error('APPCENTER_BINDING_CHANGED')
-    if (!store.canExecute(card.cardKey, 'open', card.bindingRevision)) {
+    if (expected && expected !== cardRev) throw new Error('APPCENTER_BINDING_CHANGED')
+    if (!store.canExecute(card.cardKey, 'open', cardRev)) {
       if (store.state.stale) {
         await store.ensureView()
         const refreshedView = store.state.value
         if (!refreshedView) throw new Error('APPCENTER_OPEN_UNAVAILABLE')
         const refreshedCard = selectLegacyCard(refreshedView, target)
-        if (!store.canExecute(refreshedCard.cardKey, 'open', refreshedCard.bindingRevision)) {
+        if (!store.canExecute(refreshedCard.cardKey, 'open', legacyCardRevision(refreshedCard))) {
           throw new Error(refreshedCard.actions.find(action => action.kind === 'open')?.reasonCode ?? 'APPCENTER_OPEN_UNAVAILABLE')
         }
       } else {
         throw new Error(card.actions.find(action => action.kind === 'open')?.reasonCode ?? 'APPCENTER_OPEN_UNAVAILABLE')
       }
     }
-    if (pinned?.payload && pinned.payload.bindingRevision === card.bindingRevision && pinned.payload.adapterId === target.adapterId) {
+    if (pinned?.payload && pinned.payload.bindingRevision === cardRev && pinned.payload.adapterId === target.adapterId) {
       opened = pinned.payload
     } else {
       opened = await client.open(view, card, AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]))
     }
     if (epoch !== generation || controller.signal.aborted) return
     const current = store.state.value
-    if (!current || JSON.stringify(current.scope) !== JSON.stringify(view.scope) || !store.canExecute(card.cardKey, 'open', card.bindingRevision)) throw new Error('APPCENTER_BINDING_CHANGED')
+    if (!current || JSON.stringify(current.scope) !== JSON.stringify(view.scope) || !store.canExecute(card.cardKey, 'open', cardRev)) throw new Error('APPCENTER_BINDING_CHANGED')
     clearSelection()
     selection.value = { card, opened, route: target.route, scope: JSON.stringify(view.scope), identity: identity.value }; adopted = true
   } catch (e) { if (epoch === generation) fail(e) }
@@ -139,7 +142,8 @@ watch(() => [props.target?.route, props.target?.cardKey, props.routeError, ident
 }, { immediate: true, flush: 'sync' })
 watch(() => store.state.value, view => {
   const selected = selection.value
-  if (selected && (!view || JSON.stringify(view.scope) !== selected.scope || view.items.find(card => card.cardKey === selected.card.cardKey)?.bindingRevision !== selected.card.bindingRevision)) {
+  const currentCard = view?.items.find(card => card.cardKey === selected?.card.cardKey)
+  if (selected && (!view || JSON.stringify(view.scope) !== selected.scope || (currentCard ? legacyCardRevision(currentCard) : undefined) !== legacyCardRevision(selected.card))) {
     pending?.abort(); generation++; loading.value = false; fail(new Error('APPCENTER_BINDING_CHANGED'))
   }
 })
@@ -193,8 +197,8 @@ onBeforeUnmount(() => { generation++; pending?.abort(); clearSelection() })
     <p v-if="loading && !selection" role="status">正在确认应用入口…</p>
     <div v-if="error" class="panel legacy-error" role="alert"><p>{{ reasonLabel(error) }}</p><button class="btn" @click="retry++">重试</button><button class="btn" @click="router.push(props.returnLocation ?? '/market')">返回应用中心</button></div>
     <template v-if="selection">
-      <LegacyBlenderHost v-if="selection.opened.adapterId === 'blender-host-v1'" :key="selection.card.bindingRevision + (selection.opened.resourceBase ?? '')" :route="selection.route" :resource-base="selection.opened.resourceBase" :mcp-origin="selection.opened.mcpOrigin" :authorize="authorize" @navigate="navigate" />
-      <LegacyMediaHost v-else :key="selection.card.bindingRevision + (selection.opened.resourceBase ?? '')" :adapter-id="selection.opened.adapterId" :resource-base="selection.opened.resourceBase" :route="selection.route" :title="selection.card.display.name" :authorize="authorize" @navigate="navigate" @task-label="setTaskLabel" @error="fail" @reconnect="retry++" />
+      <LegacyBlenderHost v-if="selection.opened.adapterId === 'blender-host-v1'" :key="legacyCardRevision(selection.card) + (selection.opened.resourceBase ?? '')" :route="selection.route" :resource-base="selection.opened.resourceBase" :mcp-origin="selection.opened.mcpOrigin" :authorize="authorize" @navigate="navigate" />
+      <LegacyMediaHost v-else :key="legacyCardRevision(selection.card) + (selection.opened.resourceBase ?? '')" :adapter-id="selection.opened.adapterId" :resource-base="selection.opened.resourceBase" :route="selection.route" :title="selection.card.display.name" :authorize="authorize" @navigate="navigate" @task-label="setTaskLabel" @error="fail" @reconnect="retry++" />
     </template>
   </div></main>
 </template>

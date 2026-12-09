@@ -10,9 +10,11 @@ import (
 	"github.com/google/uuid"
 )
 
-// GetV2 proxies GET /appcenter/v2/view from Station Core.
+// GetV2 attaches Studio-owned entry bindings to the Core lifecycle view.
 func (a *AppCenter) GetV2(ctx context.Context, token string) Result {
-	return a.proxyV2JSON(ctx, http.MethodGet, "/appcenter/v2/view", token, nil)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return a.bindV2(ctx, token, a.proxyV2JSON(ctx, http.MethodGet, "/appcenter/v2/view", token, nil))
 }
 
 // RefreshV2 proxies POST /appcenter/v2/refresh to Station Core (10s coalesced).

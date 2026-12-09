@@ -27,6 +27,7 @@ class Element {
     return this.children.flatMap(child => [...(child.props.role === 'menuitem' ? [child] : []), ...child.querySelectorAll()])
   }
   focus() { document.activeElement = this; for (const listener of listeners.get('focusin') ?? []) listener({ target: this }) }
+  get textContent() { return this.text ?? this.children.map(child => child.textContent).join('') }
 }
 const listeners = new Map()
 const renderer = createRenderer({
@@ -44,19 +45,25 @@ const renderer = createRenderer({
   patchProp(node, key, _old, value) { node.props[key] = value },
 })
 const find = (root, predicate) => predicate(root) ? root : root.children.map(child => find(child, predicate)).find(Boolean)
-const findAll = (root, predicate) => [...(predicate(root) ? [root] : []), ...root.children.flatMap(child => findAll(child, predicate))]
-const action = (id, kind, enabled = true) => ({ id, kind, enabled, reasonCode: enabled ? null : 'PERMISSION_DENIED', entryId: null, confirmation: 'none' })
+const digest = `sha256:${'a'.repeat(64)}`
+const action = (kind, placement, enabled = true, variant = 'default') => ({
+  kind, placement, variant, enabled, reasonCode: enabled ? null : 'PERMISSION_DENIED',
+})
 
-test('uninstalled card shows disabled install and visible denial, then enables the same server action', async () => {
+test('uninstalled card shows disabled install and visible denial, then enables the same v2 action', async () => {
   const originalDocument = globalThis.document
   globalThis.document = { addEventListener() {}, removeEventListener() {} }
   const AppCard = await component('AppCard')
-  const card = ref({ cardKey: 'catalog:sample', display: { name: 'Sample', resourceTags: [] },
-    installation: null, candidateVersion: '1.0.0', primaryActionId: 'install', statusCode: 'NOT_INSTALLED',
-    actions: [{ ...action('install', 'install', false), reasonCode: 'RELEASE_UNVERIFIED' }] })
+  const card = ref({
+    cardKey: 'sample', appId: 'sample', revision: digest,
+    display: { name: 'Sample', description: '', groupId: 'system', publisherId: null, iconRef: null, resourceTags: [] },
+    installedVersion: null, candidateVersion: '1.0.0', updateAvailable: false,
+    state: 'not_installed', stateReason: null, stateMessage: null, desiredState: null, progress: null, lastOperation: null, openBinding: null,
+    actions: [{ ...action('install', 'primary', false), reasonCode: 'RELEASE_UNVERIFIED' }],
+  })
   const root = new Element('root'), emitted = []
   const app = renderer.createApp({ setup: () => () => h(AppCard, { card: card.value, stale: false, menuOpen: false,
-    onAction: (_card, id) => emitted.push(id) }) })
+    onAction: (_card, kind) => emitted.push(kind) }) })
   try {
     app.mount(root)
     const button = () => find(root, node => node.tag === 'button' && node.text === '安装')
@@ -75,20 +82,28 @@ test('uninstalled card shows disabled install and visible denial, then enables t
   }
 })
 
-test('card menu dispatches exact server actions, supports focus navigation, denies stale actions and cleans up', async () => {
+test('card menu dispatches v2 actions, supports focus navigation, denies stale actions, and handles stopped inline start', async () => {
   const originalDocument = globalThis.document
   globalThis.document = { activeElement: null,
     addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn) },
     removeEventListener(type, fn) { listeners.get(type)?.delete(fn) },
   }
   const AppCard = await component('AppCard')
-  const card = ref({ cardKey: 'installation:example', display: { name: 'Example', publisherId: null, iconRef: null, description: '', resourceTags: [] },
-    installation: { state: 'installed' }, installedVersion: '1.0.0', candidateVersion: '2.0.0', primaryActionId: 'entry.main', statusCode: 'READY',
-    actions: [action('entry.main', 'open'), action('service.stop', 'stop'), action('installation.remove', 'delete', false)] })
+  const card = ref({
+    cardKey: 'example', appId: 'example', revision: digest,
+    display: { name: 'Example', publisherId: null, iconRef: null, description: '', groupId: 'system', resourceTags: [] },
+    installedVersion: '1.0.0', candidateVersion: '2.0.0', updateAvailable: true,
+    state: 'running', stateReason: null, stateMessage: null, desiredState: 'running', progress: null, lastOperation: null,
+    openBinding: {
+      installationId: '01980000-0000-7000-8000-000000000001', appVersion: '1.0.0', entryId: 'dashboard', transport: 'dashboard',
+      bindingRevision: digest, installationRevision: 1, releaseRevision: digest, artifactDigest: digest,
+    },
+    actions: [action('open', 'primary'), action('stop', 'menu'), action('remove', 'menu', false)],
+  })
   const stale = ref(false), menuOpen = ref(false), emitted = []
   const root = new Element('root')
   const app = renderer.createApp({ setup: () => () => h(AppCard, { card: card.value, stale: stale.value, menuOpen: menuOpen.value,
-    onMenu: key => { menuOpen.value = key === card.value.cardKey }, onAction: (target, id) => emitted.push([target.cardKey, id]) }) })
+    onMenu: key => { menuOpen.value = key === card.value.cardKey }, onAction: (target, kind) => emitted.push([target.cardKey, kind]) }) })
   try {
     app.mount(root)
     const trigger = () => find(root, node => node.props['aria-haspopup'] === 'menu')
@@ -105,7 +120,7 @@ test('card menu dispatches exact server actions, supports focus navigation, deni
     assert.equal(menuOpen.value, false); assert.equal(document.activeElement, trigger())
     await trigger().props.onClick(); await nextTick()
     menu().querySelectorAll()[0].props.onClick(); await nextTick()
-    assert.deepEqual(emitted, [['installation:example', 'service.stop']])
+    assert.deepEqual(emitted, [['example', 'stop']])
     assert.equal(menuOpen.value, false)
     assert.equal(document.activeElement, trigger())
     stale.value = true; await nextTick()
@@ -115,13 +130,53 @@ test('card menu dispatches exact server actions, supports focus navigation, deni
     assert.equal(emitted.length, 1)
     for (const listener of listeners.get('pointerdown')) listener({ target: new Element('outside') })
     await nextTick(); assert.equal(menuOpen.value, false)
-    stale.value = false; card.value.primaryActionId = 'service.start'; card.value.actions.push(action('service.start', 'start'))
+    stale.value = false
+    card.value.state = 'stopped'
+    card.value.desiredState = 'stopped'
+    card.value.actions = [action('open', 'primary'), action('start', 'inline'), action('remove', 'menu', false)]
     await nextTick()
+    const openBtn = find(root, node => node.tag === 'button' && node.text === '打开')
+    assert.equal(openBtn.props.disabled, false, 'stopped app keeps primary open enabled for interstitial')
     find(root, node => node.tag === 'button' && node.text === '启动').props.onClick()
-    assert.deepEqual(emitted[1], ['installation:example', 'service.start'])
+    assert.deepEqual(emitted[1], ['example', 'start'])
   } finally {
     app.unmount()
     assert.ok([...listeners.values()].every(set => set.size === 0))
     globalThis.document = originalDocument
+  }
+})
+
+test('StoppedAppInterstitial offers start-and-open for managers and contact-admin message for members', async () => {
+  const StoppedAppInterstitial = await component('StoppedAppInterstitial')
+  const canManage = ref(true), starting = ref(false), events = []
+  const root = new Element('root')
+  const app = renderer.createApp({
+    setup: () => () => h(StoppedAppInterstitial, {
+      appName: 'ImageSR 2.0',
+      canManage: canManage.value,
+      starting: starting.value,
+      onStart: () => events.push('start'),
+      onBack: () => events.push('back'),
+    }),
+  })
+  try {
+    app.mount(root)
+    assert.match(root.textContent, /ImageSR 2\.0 已停止/)
+    const startBtn = () => find(root, node => node.tag === 'button' && node.textContent.includes('启动'))
+    assert.equal(startBtn().props.disabled, false)
+    startBtn().props.onClick()
+    assert.deepEqual(events, ['start'])
+
+    starting.value = true; await nextTick()
+    assert.equal(startBtn().props.disabled, true)
+    assert.match(startBtn().textContent, /启动中/)
+
+    canManage.value = false; starting.value = false; await nextTick()
+    assert.equal(startBtn(), undefined)
+    assert.match(root.textContent, /请联系管理员/)
+    find(root, node => node.tag === 'button' && node.textContent === '返回应用中心').props.onClick()
+    assert.deepEqual(events, ['start', 'back'])
+  } finally {
+    app.unmount()
   }
 })

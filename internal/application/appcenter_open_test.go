@@ -122,7 +122,6 @@ func TestAppCenterOpenPinsTargetAndReauthorizes(t *testing.T) {
 				other := facts.Items[0]
 				other.AppID = "unrelated"
 				other.Installation = nil
-				other.Origin = "catalog"
 				other.CardKey = "catalog:unrelated"
 				facts.Items = append(facts.Items, other)
 			case "stale-binding":
@@ -130,7 +129,7 @@ func TestAppCenterOpenPinsTargetAndReauthorizes(t *testing.T) {
 			case "entry-substitution":
 				request.EntryID = "legacy"
 			case "blocking":
-				facts.Items[0].Operation.Blocking = true
+				facts.Items[0].Operation = appcenter.Operation{CanRead: true, OperationID: appcenter.Text("00000000-0000-7000-8000-000000000006"), Protocol: appcenter.Text("lifecycle"), Status: appcenter.Text("running"), UpdatedAt: &now}
 			case "stopped":
 				facts.Items[0].Service.State = "stopped"
 			case "unverified", "legacy-unverified":

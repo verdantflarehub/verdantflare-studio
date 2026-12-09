@@ -121,13 +121,17 @@ test('binding changes after prepare cannot be silently reconfirmed', async () =>
   await assert.rejects(c.execute(card, 'install', () => ++checks === 1), /BINDING_CHANGED/)
   assert.equal(h.records.size, 0); assert.equal(h.sent.length, 0)
 })
-test('durable records reject changed scope, injected fields and oversized input', async () => {
+test('session records reject changed scope, injected fields and oversized input without requiring IndexedDB', async () => {
   const record = { key: prepared.command.idempotency_key, body: JSON.stringify({ schemaVersion: 1, prepared }), operationId: null }
   assert.deepEqual(parsePending(record, commandScope(identity)), prepared)
   assert.throws(() => parsePending(record, commandScope({ ...identity, stationId: 'other' })))
   assert.throws(() => parsePending({ ...record, credentials: 'forbidden' } as PendingCommand, commandScope(identity)))
   assert.throws(() => parsePending({ ...record, body: ' '.repeat(17000) }, commandScope(identity)))
-  await assert.rejects(createCommandStorage(undefined).load(commandScope(identity)), /STORAGE_UNAVAILABLE/)
+  const storage = createCommandStorage(undefined)
+  const loaded = await storage.load(commandScope(identity))
+  await storage.put(loaded.lease, record)
+  assert.equal((await storage.load(commandScope(identity))).records.length, 1)
+  assert.equal((await createCommandStorage(undefined).load(commandScope(identity))).records.length, 0)
 })
 test('operation schema preserves old semantics and rejects false terminal state', () => {
   assert.equal(validCommandOperation(operation), true)

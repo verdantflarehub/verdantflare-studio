@@ -1,5 +1,7 @@
 import type { RouteLocationRaw } from 'vue-router'
+import { snapshotExpired } from '../app-center/controller.ts'
 import type { AppCenterView } from '../app-center/schema.generated'
+import { openIntentV2 } from '../app-center/v2-client.ts'
 import { assertAppPath } from '../app-dashboard/sdk.ts'
 import { dashboardLocation } from '../app-dashboard/routes.ts'
 import type { Json } from '../app-dashboard/types'
@@ -33,24 +35,18 @@ export function appTargetLocation(target: AppTarget, navigation: NavigationEnvel
   if (entries.length !== 1) throw new Error('APP_NAVIGATION_UNAVAILABLE')
   return dashboardLocation(entries[0].appId, target.path)
 }
-/** Resolves an installed AppCenter Dashboard app (including non-sidebar apps such as viewer and tryon). */
+/** Resolves an installed AppCenter v2 Dashboard app (including non-sidebar apps such as viewer and tryon). */
 export function appCenterTargetLocation(target: AppTarget, view: AppCenterView, now: number, authorizationEpoch: string) {
-  if (!Number.isFinite(now) || Date.parse(view.validUntil) <= now) throw new Error('APPCENTER_VIEW_EXPIRED')
+  if (snapshotExpired(view, now)) throw new Error('APPCENTER_VIEW_EXPIRED')
   if (view.scope.authorizationEpoch !== authorizationEpoch) throw new Error('CONTEXT_CHANGED')
-  const matches = view.items.filter(card => card.appId === target.appId && card.installation?.state === 'installed')
+  const matches = view.items.filter(card => card.appId === target.appId && card.state !== 'not_installed' && card.installedVersion !== null)
   if (matches.length !== 1) throw new Error('APP_NAVIGATION_UNAVAILABLE')
   const card = matches[0]
-  if (card.installationQuality !== 'known' || !card.entry || card.entry.transport !== 'dashboard') {
-    throw new Error('APP_NAVIGATION_UNAVAILABLE')
-  }
-  const open = card.actions.find(action => action.kind === 'open' && action.entryId === card.entry?.entryId)
-    ?? card.actions.find(action => action.kind === 'open')
-  if (card.entry.availability === 'denied'
-    || (card.entry.reasonCode !== null && deniedReasonCodes.has(card.entry.reasonCode))
-    || (open?.reasonCode !== null && open?.reasonCode !== undefined && deniedReasonCodes.has(open.reasonCode))) {
+  const open = card.actions.find(action => action.kind === 'open')
+  if (open?.reasonCode !== null && open?.reasonCode !== undefined && deniedReasonCodes.has(open.reasonCode)) {
     throw new Error('PERMISSION_DENIED')
   }
-  if (card.entry.quality !== 'known' || card.entry.availability !== 'available' || !open?.enabled || open.entryId !== card.entry.entryId) {
+  if (card.openBinding?.transport !== 'dashboard' || openIntentV2(card, view.stale) === 'unavailable') {
     throw new Error('APP_NAVIGATION_UNAVAILABLE')
   }
   return dashboardLocation(card.appId, target.path)

@@ -8,11 +8,26 @@ import {
   createV2Calibration,
   DESKTOP_FALLBACK_INTERVAL_MS,
   patchCardProgress,
+  openIntentV2,
   type CardV2,
   type ProgressEventV2,
   type ViewV2,
 } from '../src/app-center/v2-client.ts'
 import { createCommandStorage } from '../src/app-center/command-storage.ts'
+
+test('v2 open requires a matching binding and separates stopped from running', () => {
+  const view = JSON.parse(readFileSync(resolve(import.meta.dirname, 'fixtures/appcenter-v2/view.json'), 'utf-8')) as ViewV2
+  const card = structuredClone(view.items.find(card => card.state === 'running')!)
+  assert.equal(openIntentV2(card), 'unavailable')
+  card.openBinding = { installationId: 'installed-app', appVersion: card.installedVersion!, entryId: 'dashboard', transport: 'dashboard',
+    bindingRevision: 'sha256:' + 'a'.repeat(64), installationRevision: 1, releaseRevision: 'sha256:' + 'b'.repeat(64), artifactDigest: 'sha256:' + 'c'.repeat(64) }
+  assert.equal(openIntentV2(card), 'open')
+  assert.equal(openIntentV2(card, true), 'unavailable')
+  assert.equal(openIntentV2({ ...card, state: 'stopped' }), 'start')
+  for (const state of ['not_installed', 'abnormal', 'processing'] as const) assert.equal(openIntentV2({ ...card, state }), 'unavailable')
+  assert.equal(openIntentV2({ ...card, installedVersion: 'different' }), 'unavailable')
+  assert.equal(openIntentV2({ ...card, actions: [] }), 'unavailable')
+})
 
 test('v2 fixtures parse and patchCardProgress guards monotonicity and terminal cards', () => {
   const fixturePath = resolve(import.meta.dirname, 'fixtures/appcenter-v2/view.json')

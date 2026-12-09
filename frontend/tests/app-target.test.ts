@@ -3,24 +3,53 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { appCenterReturnLocation, appCenterTargetLocation, appTargetLocation, decodeAppTarget, legacyAppTarget } from '../src/navigation/app-target.ts'
 import { STUDIO_FRONTEND_VERSION, consumeBuildReloadTicket, hasServerBuildSkew } from '../src/platform/versionGuard.ts'
-import type { AppCenterView } from '../src/app-center/schema.generated'
+import type { AppCenterCard, AppCenterView } from '../src/app-center/schema.generated'
 import type { NavigationEnvelope } from '../src/navigation/controller'
 
 const now = Date.parse('2026-11-14T06:00:00Z')
-const viewerCard = {
-  cardKey: 'installation:01980000-0000-7000-8000-000000000099',
+const digest = `sha256:${'a'.repeat(64)}`
+const viewerCard: AppCenterCard = {
+  cardKey: 'viewer',
   appId: 'viewer',
-  installationQuality: 'known',
-  installation: { installationId: '01980000-0000-7000-8000-000000000099', revision: 1, appVersion: '0.1.3', state: 'installed', lastOperationId: null },
-  entry: { entryId: 'dashboard-main', transport: 'dashboard', quality: 'known', availability: 'available', reasonCode: null, requiresServiceReady: false, minimumHostVersion: null },
-  actions: [{ id: 'open', kind: 'open', enabled: true, reasonCode: null, entryId: 'dashboard-main', confirmation: 'none' }],
+  revision: digest,
+  display: { name: 'Viewer', description: '', groupId: 'desktop', publisherId: 'vf', iconRef: null, resourceTags: [] },
+  installedVersion: '0.1.3',
+  candidateVersion: '0.1.3',
+  updateAvailable: false,
+  state: 'running',
+  stateReason: null,
+  stateMessage: null,
+  desiredState: 'running',
+  progress: null,
+  lastOperation: null,
+  openBinding: {
+    installationId: '01980000-0000-7000-8000-000000000099',
+    appVersion: '0.1.3',
+    entryId: 'dashboard',
+    transport: 'dashboard',
+    bindingRevision: digest,
+    installationRevision: 1,
+    releaseRevision: digest,
+    artifactDigest: digest,
+  },
+  actions: [{ kind: 'open', enabled: true, reasonCode: null, placement: 'primary', variant: 'default' }],
 }
-const appCenterSnapshot = () => ({
+const appCenterSnapshot = (): AppCenterView => ({
+  schemaVersion: 2,
+  requestId: 'req-1',
+  revision: digest,
   generatedAt: new Date(now - 1000).toISOString(),
-  validUntil: new Date(now + 5000).toISOString(),
-  scope: { authorizationEpoch: 'epoch-1' },
+  syncedAt: new Date(now - 1000).toISOString(),
+  stale: false,
+  scope: {
+    userId: '01980000-0000-7000-8000-000000000001',
+    organizationId: '01980000-0000-7000-8000-000000000002',
+    stationId: '01980000-0000-7000-8000-000000000003',
+    authorizationEpoch: 'epoch-1',
+  },
+  groups: [],
   items: [structuredClone(viewerCard)],
-}) as unknown as AppCenterView
+})
 
 test('cross-app navigation accepts product and path only and resolves an unpinned authorized install', () => {
   const target = decodeAppTarget({ appId: 'project', path: '/projects?revision=fixed' })
@@ -31,31 +60,44 @@ test('cross-app navigation accepts product and path only and resolves an unpinne
   assert.throws(() => appTargetLocation(target, { ...navigation, mode: 'legacy' }))
 })
 
-test('non-sidebar installed Dashboard apps resolve through the identity-bound AppCenter snapshot', () => {
+test('non-sidebar installed Dashboard apps resolve through the identity-bound AppCenter v2 snapshot', () => {
   const viewerTarget = decodeAppTarget({ appId: 'viewer', path: '/?source=world&asset=01980000-0000-7000-8000-000000000010&version=01980000-0000-7000-8000-000000000011' })
   assert.deepEqual(appCenterTargetLocation(viewerTarget, appCenterSnapshot(), now, 'epoch-1'), {
     path: '/apps/viewer/',
     query: { source: 'world', asset: '01980000-0000-7000-8000-000000000010', version: '01980000-0000-7000-8000-000000000011' },
   })
 
+  // Stopped app still resolves to the app route so StoppedAppInterstitial renders.
+  const stoppedView = appCenterSnapshot()
+  stoppedView.items[0].state = 'stopped'
+  stoppedView.items[0].desiredState = 'stopped'
+  assert.deepEqual(appCenterTargetLocation(viewerTarget, stoppedView, now, 'epoch-1'), {
+    path: '/apps/viewer/',
+    query: { source: 'world', asset: '01980000-0000-7000-8000-000000000010', version: '01980000-0000-7000-8000-000000000011' },
+  })
+
   const tryonView = appCenterSnapshot()
   tryonView.items[0].appId = 'tryon'
+  tryonView.items[0].cardKey = 'tryon'
   const tryonTarget = decodeAppTarget({ appId: 'tryon', path: '/?costume=01980000-0000-7000-8000-000000000020' })
   assert.deepEqual(appCenterTargetLocation(tryonTarget, tryonView, now, 'epoch-1'), {
     path: '/apps/tryon/',
     query: { costume: '01980000-0000-7000-8000-000000000020' },
   })
 
-  assert.throws(() => appCenterTargetLocation(viewerTarget, appCenterSnapshot(), now + 10_000, 'epoch-1'), /APPCENTER_VIEW_EXPIRED/)
+  assert.throws(() => appCenterTargetLocation(viewerTarget, appCenterSnapshot(), now + 180_000, 'epoch-1'), /APPCENTER_VIEW_EXPIRED/)
+  const staleView = appCenterSnapshot()
+  staleView.stale = true
+  assert.throws(() => appCenterTargetLocation(viewerTarget, staleView, now, 'epoch-1'), /APPCENTER_VIEW_EXPIRED/)
   assert.throws(() => appCenterTargetLocation(viewerTarget, appCenterSnapshot(), now, 'epoch-other'), /CONTEXT_CHANGED/)
 
   const uninstalled = appCenterSnapshot()
-  uninstalled.items[0].installation = null
+  uninstalled.items[0].state = 'not_installed'
+  uninstalled.items[0].installedVersion = null
+  uninstalled.items[0].openBinding = null
   assert.throws(() => appCenterTargetLocation(viewerTarget, uninstalled, now, 'epoch-1'), /APP_NAVIGATION_UNAVAILABLE/)
 
   const forbidden = appCenterSnapshot()
-  forbidden.items[0].entry!.availability = 'denied'
-  forbidden.items[0].entry!.reasonCode = 'PERMISSION_DENIED'
   forbidden.items[0].actions[0].enabled = false
   forbidden.items[0].actions[0].reasonCode = 'PERMISSION_DENIED'
   assert.throws(() => appCenterTargetLocation(viewerTarget, forbidden, now, 'epoch-1'), /PERMISSION_DENIED/)

@@ -15,12 +15,12 @@ type Scope struct {
 }
 type Source struct {
 	Source     string     `json:"source"`
-	Quality    string     `json:"quality"`
 	Revision   *string    `json:"revision"`
 	ObservedAt *time.Time `json:"observedAt"`
 	ReasonCode *string    `json:"reasonCode"`
 }
 type Installation struct {
+	DesiredState    string  `json:"desiredState,omitempty"`
 	InstallationID  string  `json:"installationId"`
 	Revision        int64   `json:"revision"`
 	AppVersion      string  `json:"appVersion"`
@@ -28,7 +28,6 @@ type Installation struct {
 	LastOperationID *string `json:"lastOperationId"`
 }
 type Service struct {
-	Quality        string     `json:"quality"`
 	State          string     `json:"state"`
 	ObservedAt     *time.Time `json:"observedAt"`
 	ReasonCode     *string    `json:"reasonCode"`
@@ -39,12 +38,9 @@ type CoreService struct {
 	WorkloadUID *string `json:"workloadUID"`
 }
 type Operation struct {
-	Quality     string     `json:"quality"`
-	Blocking    bool       `json:"blocking"`
 	OperationID *string    `json:"operationId"`
 	Protocol    *string    `json:"protocol"`
 	Status      *string    `json:"status"`
-	Phase       *string    `json:"phase"`
 	CanRead     bool       `json:"canRead"`
 	UpdatedAt   *time.Time `json:"updatedAt"`
 }
@@ -93,18 +89,16 @@ type FactStudio struct {
 	Digest               string          `json:"digest"`
 }
 type Fact struct {
-	CardKey             string          `json:"cardKey"`
-	AppID               string          `json:"appId"`
-	Origin              string          `json:"origin"`
-	Catalog             json.RawMessage `json:"catalog"`
-	Installation        *Installation   `json:"installation"`
-	InstallationQuality string          `json:"installationQuality"`
-	Service             CoreService     `json:"service"`
-	Operation           Operation       `json:"operation"`
-	Lifecycle           Lifecycle       `json:"lifecycle"`
-	StudioSource        string          `json:"studioSource,omitempty"`
-	StudioReasonCode    *string         `json:"studioReasonCode,omitempty"`
-	Studio              *FactStudio     `json:"studio,omitempty"`
+	CardKey          string          `json:"cardKey"`
+	AppID            string          `json:"appId"`
+	Catalog          json.RawMessage `json:"catalog"`
+	Installation     *Installation   `json:"installation"`
+	Service          CoreService     `json:"service"`
+	Operation        Operation       `json:"operation"`
+	Lifecycle        Lifecycle       `json:"lifecycle"`
+	StudioSource     string          `json:"studioSource,omitempty"`
+	StudioReasonCode *string         `json:"studioReasonCode,omitempty"`
+	Studio           *FactStudio     `json:"studio,omitempty"`
 }
 type Facts struct {
 	SchemaVersion int       `json:"schemaVersion"`
@@ -128,7 +122,6 @@ type Display struct {
 	PublisherID    *string       `json:"publisherId"`
 	IconRef        *string       `json:"iconRef"`
 	ResourceTags   []ResourceTag `json:"resourceTags"`
-	Quality        string        `json:"quality"`
 	Models         *[]string     `json:"models,omitempty"`
 	Capabilities   *[]string     `json:"capabilities,omitempty"`
 	DisabledReason *string       `json:"disabledReason,omitempty"`
@@ -147,7 +140,6 @@ type Helm struct {
 type Entry struct {
 	EntryID              string  `json:"entryId"`
 	Transport            string  `json:"transport"`
-	Quality              string  `json:"quality"`
 	Availability         string  `json:"availability"`
 	ReasonCode           *string `json:"reasonCode"`
 	RequiresServiceReady bool    `json:"requiresServiceReady"`
@@ -162,24 +154,22 @@ type Action struct {
 	Confirmation string  `json:"confirmation"`
 }
 type Card struct {
-	CardKey             string          `json:"cardKey"`
-	AppID               string          `json:"appId"`
-	Origin              string          `json:"origin"`
-	Display             Display         `json:"display"`
-	InstalledVersion    *string         `json:"installedVersion"`
-	CandidateVersion    *string         `json:"candidateVersion"`
-	Installation        *Installation   `json:"installation"`
-	InstallationQuality string          `json:"installationQuality"`
-	Service             Service         `json:"service"`
-	Operation           Operation       `json:"operation"`
-	Entry               *Entry          `json:"entry"`
-	BindingRevision     string          `json:"bindingRevision"`
-	StatusCode          string          `json:"statusCode"`
-	PrimaryActionID     string          `json:"primaryActionId"`
-	Actions             []Action        `json:"actions"`
-	Preinstalled        bool            `json:"preinstalled"`
-	Helm                *Helm           `json:"helm,omitempty"`
-	UpgradeBlocked      *UpgradeBlocked `json:"upgradeBlocked,omitempty"`
+	CardKey          string          `json:"cardKey"`
+	AppID            string          `json:"appId"`
+	Display          Display         `json:"display"`
+	InstalledVersion *string         `json:"installedVersion"`
+	CandidateVersion *string         `json:"candidateVersion"`
+	Installation     *Installation   `json:"installation"`
+	Service          Service         `json:"service"`
+	Operation        Operation       `json:"operation"`
+	Entry            *Entry          `json:"entry"`
+	BindingRevision  string          `json:"bindingRevision"`
+	StatusCode       string          `json:"statusCode"`
+	PrimaryActionID  string          `json:"primaryActionId"`
+	Actions          []Action        `json:"actions"`
+	Preinstalled     bool            `json:"preinstalled"`
+	Helm             *Helm           `json:"helm,omitempty"`
+	UpgradeBlocked   *UpgradeBlocked `json:"upgradeBlocked,omitempty"`
 }
 type Group struct {
 	ID    string `json:"id"`

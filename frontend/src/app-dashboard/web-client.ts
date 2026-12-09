@@ -143,6 +143,15 @@ export function createDashboardWebClient(
 
   return Object.freeze({
     now,
+    async openAppCenterV2(input: { schemaVersion: 2; cardKey: string; expectedBindingRevision: string }, installationId: string, signal?: AbortSignal): Promise<OpenedDashboard> {
+      const response = await call('/studio/appcenter/v2/open', 'POST', input, signal)
+      if (response.status !== 200) return failure(codeFrom(response.data))
+      const body = response.data
+      if (!body || typeof body !== 'object' || Array.isArray(body)
+        || Object.keys(body).sort().join(',') !== 'opened,schemaVersion,transport'
+        || body.schemaVersion !== 2 || body.transport !== 'dashboard') return failure('INVALID_DASHBOARD_RESPONSE')
+      return opened({ ...response, data: body.opened }, installationId)
+    },
     async openAppCenter(input: AppCenterOpenInput, installationId: string, signal?: AbortSignal): Promise<OpenedDashboard> {
       const response = await call('/studio/appcenter/v1/open', 'POST', input, signal)
       if (response.status !== 200) return failure(codeFrom(response.data))

@@ -15,28 +15,24 @@
       "sources": [
         {
           "source": "catalog",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "installations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "observations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "operations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
@@ -46,7 +42,6 @@
         {
           "cardKey": "installation:00000000-0000-7000-8000-000000000004",
           "appId": "sample",
-          "origin": "installation",
           "catalog": null,
           "installation": {
             "installationId": "00000000-0000-7000-8000-000000000004",
@@ -55,9 +50,7 @@
             "state": "installed",
             "lastOperationId": null
           },
-          "installationQuality": "known",
           "service": {
-            "quality": "known",
             "state": "ready",
             "observedAt": "2026-10-12T00:00:00Z",
             "reasonCode": null,
@@ -65,12 +58,9 @@
             "workloadUID": "00000000-0000-7000-8000-000000000005"
           },
           "operation": {
-            "quality": "known",
-            "blocking": false,
             "operationId": null,
             "protocol": null,
             "status": null,
-            "phase": null,
             "canRead": false,
             "updatedAt": null
           },
@@ -89,13 +79,11 @@
           "groupId": "other",
           "publisherId": null,
           "iconRef": null,
-          "resourceTags": [],
-          "quality": "known"
+          "resourceTags": []
         },
         "Entry": {
           "entryId": "dashboard",
           "transport": "dashboard",
-          "quality": "known",
           "availability": "available",
           "reasonCode": null,
           "requiresServiceReady": true,
@@ -131,28 +119,24 @@
       "sources": [
         {
           "source": "catalog",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "installations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "observations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "operations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
@@ -162,7 +146,6 @@
         {
           "cardKey": "installation:00000000-0000-7000-8000-000000000004",
           "appId": "sample",
-          "origin": "installation",
           "catalog": null,
           "installation": {
             "installationId": "00000000-0000-7000-8000-000000000004",
@@ -171,9 +154,7 @@
             "state": "installed",
             "lastOperationId": null
           },
-          "installationQuality": "known",
           "service": {
-            "quality": "known",
             "state": "ready",
             "observedAt": "2026-10-12T00:00:00Z",
             "reasonCode": null,
@@ -181,12 +162,9 @@
             "workloadUID": "00000000-0000-7000-8000-000000000005"
           },
           "operation": {
-            "quality": "known",
-            "blocking": false,
             "operationId": null,
             "protocol": null,
             "status": null,
-            "phase": null,
             "canRead": false,
             "updatedAt": null
           },
@@ -223,28 +201,24 @@
       "sources": [
         {
           "source": "catalog",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "installations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "observations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "operations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
@@ -254,7 +228,6 @@
         {
           "cardKey": "installation:00000000-0000-7000-8000-000000000004",
           "appId": "sample",
-          "origin": "installation",
           "catalog": null,
           "installation": {
             "installationId": "00000000-0000-7000-8000-000000000004",
@@ -263,9 +236,7 @@
             "state": "installed",
             "lastOperationId": null
           },
-          "installationQuality": "known",
           "service": {
-            "quality": "unknown",
             "state": "unknown",
             "observedAt": "2026-10-12T00:00:00Z",
             "reasonCode": null,
@@ -273,12 +244,9 @@
             "workloadUID": "00000000-0000-7000-8000-000000000005"
           },
           "operation": {
-            "quality": "known",
-            "blocking": false,
             "operationId": null,
             "protocol": null,
             "status": null,
-            "phase": null,
             "canRead": false,
             "updatedAt": null
           },
@@ -297,13 +265,11 @@
           "groupId": "other",
           "publisherId": null,
           "iconRef": null,
-          "resourceTags": [],
-          "quality": "known"
+          "resourceTags": []
         },
         "Entry": {
           "entryId": "dashboard",
           "transport": "dashboard",
-          "quality": "known",
           "availability": "available",
           "reasonCode": null,
           "requiresServiceReady": true,
@@ -339,28 +305,24 @@
       "sources": [
         {
           "source": "catalog",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "installations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "observations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "operations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
@@ -370,7 +332,6 @@
         {
           "cardKey": "installation:00000000-0000-7000-8000-000000000004",
           "appId": "sample",
-          "origin": "installation",
           "catalog": null,
           "installation": {
             "installationId": "00000000-0000-7000-8000-000000000004",
@@ -379,22 +340,17 @@
             "state": "installed",
             "lastOperationId": null
           },
-          "installationQuality": "conflict",
           "service": {
-            "quality": "known",
-            "state": "ready",
+            "state": "unknown",
             "observedAt": "2026-10-12T00:00:00Z",
-            "reasonCode": null,
+            "reasonCode": "MULTIPLE_INSTALLATIONS",
             "observationKey": "obs:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             "workloadUID": "00000000-0000-7000-8000-000000000005"
           },
           "operation": {
-            "quality": "known",
-            "blocking": false,
             "operationId": null,
             "protocol": null,
             "status": null,
-            "phase": null,
             "canRead": false,
             "updatedAt": null
           },
@@ -413,13 +369,11 @@
           "groupId": "other",
           "publisherId": null,
           "iconRef": null,
-          "resourceTags": [],
-          "quality": "known"
+          "resourceTags": []
         },
         "Entry": {
           "entryId": "dashboard",
           "transport": "dashboard",
-          "quality": "known",
           "availability": "available",
           "reasonCode": null,
           "requiresServiceReady": true,
@@ -454,28 +408,24 @@
       "sources": [
         {
           "source": "catalog",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "installations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "observations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "operations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
@@ -485,7 +435,6 @@
         {
           "cardKey": "installation:00000000-0000-7000-8000-000000000004",
           "appId": "sample",
-          "origin": "installation",
           "catalog": null,
           "installation": {
             "installationId": "00000000-0000-7000-8000-000000000004",
@@ -494,9 +443,7 @@
             "state": "installed",
             "lastOperationId": null
           },
-          "installationQuality": "known",
           "service": {
-            "quality": "known",
             "state": "stopped",
             "observedAt": "2026-10-12T00:00:00Z",
             "reasonCode": null,
@@ -504,12 +451,9 @@
             "workloadUID": "00000000-0000-7000-8000-000000000005"
           },
           "operation": {
-            "quality": "known",
-            "blocking": false,
             "operationId": null,
             "protocol": null,
             "status": null,
-            "phase": null,
             "canRead": false,
             "updatedAt": null
           },
@@ -528,13 +472,11 @@
           "groupId": "other",
           "publisherId": null,
           "iconRef": null,
-          "resourceTags": [],
-          "quality": "known"
+          "resourceTags": []
         },
         "Entry": {
           "entryId": "dashboard",
           "transport": "dashboard",
-          "quality": "known",
           "availability": "available",
           "reasonCode": null,
           "requiresServiceReady": true,
@@ -570,28 +512,24 @@
       "sources": [
         {
           "source": "catalog",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "installations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "observations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "operations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
@@ -601,7 +539,6 @@
         {
           "cardKey": "installation:00000000-0000-7000-8000-000000000004",
           "appId": "sample",
-          "origin": "installation",
           "catalog": null,
           "installation": {
             "installationId": "00000000-0000-7000-8000-000000000004",
@@ -610,9 +547,7 @@
             "state": "installed",
             "lastOperationId": null
           },
-          "installationQuality": "known",
           "service": {
-            "quality": "known",
             "state": "stopped",
             "observedAt": "2026-10-12T00:00:00Z",
             "reasonCode": null,
@@ -620,12 +555,9 @@
             "workloadUID": "00000000-0000-7000-8000-000000000005"
           },
           "operation": {
-            "quality": "known",
-            "blocking": false,
             "operationId": null,
             "protocol": null,
             "status": null,
-            "phase": null,
             "canRead": false,
             "updatedAt": null
           },
@@ -653,13 +585,11 @@
           "groupId": "other",
           "publisherId": null,
           "iconRef": null,
-          "resourceTags": [],
-          "quality": "known"
+          "resourceTags": []
         },
         "Entry": {
           "entryId": "dashboard",
           "transport": "dashboard",
-          "quality": "known",
           "availability": "available",
           "reasonCode": null,
           "requiresServiceReady": true,
@@ -696,28 +626,24 @@
       "sources": [
         {
           "source": "catalog",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "installations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "observations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "operations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
@@ -727,7 +653,6 @@
         {
           "cardKey": "installation:00000000-0000-7000-8000-000000000004",
           "appId": "sample",
-          "origin": "installation",
           "catalog": null,
           "installation": {
             "installationId": "00000000-0000-7000-8000-000000000004",
@@ -736,9 +661,7 @@
             "state": "pending",
             "lastOperationId": null
           },
-          "installationQuality": "known",
           "service": {
-            "quality": "known",
             "state": "ready",
             "observedAt": "2026-10-12T00:00:00Z",
             "reasonCode": null,
@@ -746,12 +669,9 @@
             "workloadUID": "00000000-0000-7000-8000-000000000005"
           },
           "operation": {
-            "quality": "known",
-            "blocking": false,
             "operationId": null,
             "protocol": null,
             "status": null,
-            "phase": null,
             "canRead": false,
             "updatedAt": null
           },
@@ -770,13 +690,11 @@
           "groupId": "other",
           "publisherId": null,
           "iconRef": null,
-          "resourceTags": [],
-          "quality": "known"
+          "resourceTags": []
         },
         "Entry": {
           "entryId": "dashboard",
           "transport": "dashboard",
-          "quality": "known",
           "availability": "available",
           "reasonCode": null,
           "requiresServiceReady": true,
@@ -811,28 +729,24 @@
       "sources": [
         {
           "source": "catalog",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "installations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "observations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "operations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
@@ -842,7 +756,6 @@
         {
           "cardKey": "installation:00000000-0000-7000-8000-000000000004",
           "appId": "sample",
-          "origin": "installation",
           "catalog": null,
           "installation": {
             "installationId": "00000000-0000-7000-8000-000000000004",
@@ -851,9 +764,7 @@
             "state": "failed",
             "lastOperationId": null
           },
-          "installationQuality": "known",
           "service": {
-            "quality": "known",
             "state": "ready",
             "observedAt": "2026-10-12T00:00:00Z",
             "reasonCode": null,
@@ -861,12 +772,9 @@
             "workloadUID": "00000000-0000-7000-8000-000000000005"
           },
           "operation": {
-            "quality": "known",
-            "blocking": false,
             "operationId": null,
             "protocol": null,
             "status": null,
-            "phase": null,
             "canRead": false,
             "updatedAt": null
           },
@@ -885,13 +793,11 @@
           "groupId": "other",
           "publisherId": null,
           "iconRef": null,
-          "resourceTags": [],
-          "quality": "known"
+          "resourceTags": []
         },
         "Entry": {
           "entryId": "dashboard",
           "transport": "dashboard",
-          "quality": "known",
           "availability": "available",
           "reasonCode": null,
           "requiresServiceReady": true,
@@ -926,28 +832,24 @@
       "sources": [
         {
           "source": "catalog",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "installations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "observations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "operations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
@@ -957,7 +859,6 @@
         {
           "cardKey": "installation:00000000-0000-7000-8000-000000000004",
           "appId": "sample",
-          "origin": "installation",
           "catalog": null,
           "installation": {
             "installationId": "00000000-0000-7000-8000-000000000004",
@@ -966,9 +867,7 @@
             "state": "installed",
             "lastOperationId": null
           },
-          "installationQuality": "known",
           "service": {
-            "quality": "known",
             "state": "degraded",
             "observedAt": "2026-10-12T00:00:00Z",
             "reasonCode": null,
@@ -976,12 +875,9 @@
             "workloadUID": "00000000-0000-7000-8000-000000000005"
           },
           "operation": {
-            "quality": "known",
-            "blocking": false,
             "operationId": null,
             "protocol": null,
             "status": null,
-            "phase": null,
             "canRead": false,
             "updatedAt": null
           },
@@ -1000,13 +896,11 @@
           "groupId": "other",
           "publisherId": null,
           "iconRef": null,
-          "resourceTags": [],
-          "quality": "known"
+          "resourceTags": []
         },
         "Entry": {
           "entryId": "dashboard",
           "transport": "dashboard",
-          "quality": "known",
           "availability": "available",
           "reasonCode": null,
           "requiresServiceReady": true,
@@ -1042,28 +936,24 @@
       "sources": [
         {
           "source": "catalog",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "installations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "observations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "operations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
@@ -1073,7 +963,6 @@
         {
           "cardKey": "installation:00000000-0000-7000-8000-000000000004",
           "appId": "sample",
-          "origin": "installation",
           "catalog": null,
           "installation": {
             "installationId": "00000000-0000-7000-8000-000000000004",
@@ -1082,9 +971,7 @@
             "state": "installed",
             "lastOperationId": null
           },
-          "installationQuality": "known",
           "service": {
-            "quality": "known",
             "state": "ready",
             "observedAt": "2026-10-12T00:00:00Z",
             "reasonCode": null,
@@ -1092,12 +979,9 @@
             "workloadUID": "00000000-0000-7000-8000-000000000005"
           },
           "operation": {
-            "quality": "known",
-            "blocking": false,
             "operationId": null,
             "protocol": null,
             "status": null,
-            "phase": null,
             "canRead": false,
             "updatedAt": null
           },
@@ -1116,13 +1000,11 @@
           "groupId": "other",
           "publisherId": null,
           "iconRef": null,
-          "resourceTags": [],
-          "quality": "known"
+          "resourceTags": []
         },
         "Entry": {
           "entryId": "dashboard",
           "transport": "dashboard",
-          "quality": "known",
           "availability": "denied",
           "reasonCode": "PERMISSION_DENIED",
           "requiresServiceReady": true,
@@ -1157,28 +1039,24 @@
       "sources": [
         {
           "source": "catalog",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "installations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "observations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "operations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
@@ -1188,7 +1066,6 @@
         {
           "cardKey": "installation:00000000-0000-7000-8000-000000000004",
           "appId": "sample",
-          "origin": "installation",
           "catalog": null,
           "installation": {
             "installationId": "00000000-0000-7000-8000-000000000004",
@@ -1197,9 +1074,7 @@
             "state": "installed",
             "lastOperationId": null
           },
-          "installationQuality": "known",
           "service": {
-            "quality": "known",
             "state": "ready",
             "observedAt": "2026-10-12T00:00:00Z",
             "reasonCode": null,
@@ -1207,12 +1082,9 @@
             "workloadUID": "00000000-0000-7000-8000-000000000005"
           },
           "operation": {
-            "quality": "known",
-            "blocking": false,
             "operationId": null,
             "protocol": null,
             "status": null,
-            "phase": null,
             "canRead": false,
             "updatedAt": null
           },
@@ -1231,13 +1103,11 @@
           "groupId": "other",
           "publisherId": null,
           "iconRef": null,
-          "resourceTags": [],
-          "quality": "known"
+          "resourceTags": []
         },
         "Entry": {
           "entryId": "dashboard",
           "transport": "dashboard",
-          "quality": "known",
           "availability": "incompatible",
           "reasonCode": "HOST_INCOMPATIBLE",
           "requiresServiceReady": true,
@@ -1272,28 +1142,24 @@
       "sources": [
         {
           "source": "catalog",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "installations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "observations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "operations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
@@ -1303,7 +1169,6 @@
         {
           "cardKey": "installation:00000000-0000-7000-8000-000000000004",
           "appId": "sample",
-          "origin": "installation",
           "catalog": null,
           "installation": {
             "installationId": "00000000-0000-7000-8000-000000000004",
@@ -1312,9 +1177,7 @@
             "state": "installed",
             "lastOperationId": null
           },
-          "installationQuality": "known",
           "service": {
-            "quality": "known",
             "state": "ready",
             "observedAt": "2026-10-12T00:00:00Z",
             "reasonCode": null,
@@ -1322,18 +1185,24 @@
             "workloadUID": "00000000-0000-7000-8000-000000000005"
           },
           "operation": {
-            "quality": "known",
-            "blocking": true,
             "operationId": null,
             "protocol": null,
             "status": null,
-            "phase": null,
             "canRead": false,
             "updatedAt": null
           },
           "lifecycle": {
             "policyRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "candidates": []
+            "candidates": [
+              {
+                "kind": "stop",
+                "enabled": false,
+                "reasonCode": "OPERATION_IN_PROGRESS",
+                "appVersion": "1.0.0",
+                "releaseDigest": null,
+                "expectedWorkloadUID": null
+              }
+            ]
           }
         }
       ]
@@ -1346,13 +1215,11 @@
           "groupId": "other",
           "publisherId": null,
           "iconRef": null,
-          "resourceTags": [],
-          "quality": "known"
+          "resourceTags": []
         },
         "Entry": {
           "entryId": "dashboard",
           "transport": "dashboard",
-          "quality": "known",
           "availability": "available",
           "reasonCode": null,
           "requiresServiceReady": true,
@@ -1388,28 +1255,24 @@
       "sources": [
         {
           "source": "catalog",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "installations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "observations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "operations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
@@ -1419,7 +1282,6 @@
         {
           "cardKey": "installation:00000000-0000-7000-8000-000000000004",
           "appId": "sample",
-          "origin": "installation",
           "catalog": null,
           "installation": {
             "installationId": "00000000-0000-7000-8000-000000000004",
@@ -1428,9 +1290,7 @@
             "state": "installed",
             "lastOperationId": null
           },
-          "installationQuality": "known",
           "service": {
-            "quality": "known",
             "state": "ready",
             "observedAt": "2026-10-12T00:00:00Z",
             "reasonCode": null,
@@ -1438,12 +1298,9 @@
             "workloadUID": "00000000-0000-7000-8000-000000000005"
           },
           "operation": {
-            "quality": "known",
-            "blocking": true,
             "operationId": "00000000-0000-7000-8000-000000000006",
             "protocol": "transition",
             "status": "recovery_required",
-            "phase": "recovery_required",
             "canRead": true,
             "updatedAt": "2026-10-12T00:00:00Z"
           },
@@ -1462,13 +1319,11 @@
           "groupId": "other",
           "publisherId": null,
           "iconRef": null,
-          "resourceTags": [],
-          "quality": "known"
+          "resourceTags": []
         },
         "Entry": {
           "entryId": "dashboard",
           "transport": "dashboard",
-          "quality": "known",
           "availability": "available",
           "reasonCode": null,
           "requiresServiceReady": true,
@@ -1479,7 +1334,7 @@
       }
     },
     "expected": {
-      "status": "RECOVERY_REQUIRED",
+      "status": "OPERATION_IN_PROGRESS",
       "primary": "progress",
       "enabled": [
         "detail",
@@ -1505,28 +1360,24 @@
       "sources": [
         {
           "source": "catalog",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "installations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "observations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "operations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
@@ -1536,12 +1387,9 @@
         {
           "cardKey": "obs:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
           "appId": "sample",
-          "origin": "observation",
           "catalog": null,
           "installation": null,
-          "installationQuality": "known",
           "service": {
-            "quality": "known",
             "state": "ready",
             "observedAt": "2026-10-12T00:00:00Z",
             "reasonCode": null,
@@ -1549,12 +1397,9 @@
             "workloadUID": "00000000-0000-7000-8000-000000000005"
           },
           "operation": {
-            "quality": "known",
-            "blocking": false,
             "operationId": null,
             "protocol": null,
             "status": null,
-            "phase": null,
             "canRead": false,
             "updatedAt": null
           },
@@ -1573,13 +1418,11 @@
           "groupId": "other",
           "publisherId": null,
           "iconRef": null,
-          "resourceTags": [],
-          "quality": "known"
+          "resourceTags": []
         },
         "Entry": {
           "entryId": "dashboard",
           "transport": "legacy",
-          "quality": "known",
           "availability": "available",
           "reasonCode": null,
           "requiresServiceReady": true,
@@ -1615,28 +1458,24 @@
       "sources": [
         {
           "source": "catalog",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "installations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "observations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "operations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
@@ -1646,7 +1485,6 @@
         {
           "cardKey": "catalog:sample",
           "appId": "sample",
-          "origin": "catalog",
           "catalog": {
             "app_id": "sample",
             "display_name": "Sample",
@@ -1674,9 +1512,7 @@
             }
           },
           "installation": null,
-          "installationQuality": "known",
           "service": {
-            "quality": "known",
             "state": "absent",
             "observedAt": "2026-10-12T00:00:00Z",
             "reasonCode": null,
@@ -1684,12 +1520,9 @@
             "workloadUID": null
           },
           "operation": {
-            "quality": "known",
-            "blocking": false,
             "operationId": null,
             "protocol": null,
             "status": null,
-            "phase": null,
             "canRead": false,
             "updatedAt": null
           },
@@ -1717,8 +1550,7 @@
           "groupId": "other",
           "publisherId": null,
           "iconRef": null,
-          "resourceTags": [],
-          "quality": "known"
+          "resourceTags": []
         },
         "Entry": null,
         "EntryRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -1751,28 +1583,24 @@
       "sources": [
         {
           "source": "catalog",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "installations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "observations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
         },
         {
           "source": "operations",
-          "quality": "known",
           "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "observedAt": "2026-10-12T00:00:00Z",
           "reasonCode": null
@@ -1782,7 +1610,6 @@
         {
           "cardKey": "installation:00000000-0000-7000-8000-000000000004",
           "appId": "sample",
-          "origin": "installation",
           "catalog": null,
           "installation": {
             "installationId": "00000000-0000-7000-8000-000000000004",
@@ -1791,9 +1618,7 @@
             "state": "pending",
             "lastOperationId": null
           },
-          "installationQuality": "known",
           "service": {
-            "quality": "unknown",
             "state": "unknown",
             "observedAt": null,
             "reasonCode": "WORKLOAD_BINDING_MISSING",
@@ -1801,12 +1626,9 @@
             "workloadUID": null
           },
           "operation": {
-            "quality": "known",
-            "blocking": true,
             "operationId": "00000000-0000-7000-8000-000000000006",
             "protocol": "lifecycle",
             "status": "accepted",
-            "phase": "checking",
             "canRead": true,
             "updatedAt": "2026-10-12T00:00:00Z"
           },
@@ -1825,13 +1647,11 @@
           "groupId": "other",
           "publisherId": null,
           "iconRef": null,
-          "resourceTags": [],
-          "quality": "known"
+          "resourceTags": []
         },
         "Entry": {
           "entryId": "dashboard",
           "transport": "dashboard",
-          "quality": "known",
           "availability": "available",
           "reasonCode": null,
           "requiresServiceReady": true,

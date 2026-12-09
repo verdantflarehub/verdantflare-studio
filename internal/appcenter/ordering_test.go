@@ -13,7 +13,7 @@ import (
 )
 
 func TestPresentationOrderingValidation(t *testing.T) {
-	record := PresentationRecord{AppID: "sample", Display: Display{Name: "Sample", GroupID: "other", Quality: "known", ResourceTags: []ResourceTag{}}, SourceRef: "docs/design/sample.md", SourceDigest: Digest("source")}
+	record := PresentationRecord{AppID: "sample", Display: Display{Name: "Sample", GroupID: "other", ResourceTags: []ResourceTag{}}, SourceRef: "docs/design/sample.md", SourceDigest: Digest("source")}
 	reg := PresentationRegistry{SchemaVersion: 1, Revision: Digest("registry"), Groups: []Group{{ID: "other", Label: "Other", Order: 0}}, Records: []PresentationRecord{record}}
 	base, err := json.Marshal(reg)
 	if err != nil {

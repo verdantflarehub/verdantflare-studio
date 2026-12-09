@@ -20,6 +20,9 @@ type InstalledAppFact struct {
 	State          string
 	MCPService     string
 	MCPTools       []string
+	MediaDomain    string
+	Capabilities   []string
+	DesiredState   string
 }
 
 type resolvedToolRoute struct {
@@ -78,6 +81,7 @@ func (g *Gateway) UpdateInstalledFacts(facts []InstalledAppFact) {
 		}
 		cp := f
 		cp.MCPTools = slices.Clone(f.MCPTools)
+		cp.Capabilities = slices.Clone(f.Capabilities)
 		next[cp.AppID] = cp
 	}
 	g.mu.Lock()
@@ -122,6 +126,18 @@ func endpointMatchesDeclaredService(rawEndpoint, declaredService string) bool {
 	u, err := url.Parse(rawEndpoint)
 	if err != nil {
 		return false
+	}
+	// Release manifests may declare a complete MCP URL. Bind all URL
+	// components, not just the hostname, so a different port/path cannot
+	// claim the installed release's tools.
+	if strings.Contains(declaredService, "://") {
+		declared, err := url.Parse(declaredService)
+		return err == nil && (declared.Scheme == "http" || declared.Scheme == "https") &&
+			declared.Host != "" && declared.User == nil && u.User == nil &&
+			declared.RawQuery == "" && u.RawQuery == "" && !declared.ForceQuery && !u.ForceQuery &&
+			declared.Fragment == "" && u.Fragment == "" &&
+			u.Scheme == declared.Scheme && strings.EqualFold(u.Host, declared.Host) &&
+			u.EscapedPath() == declared.EscapedPath()
 	}
 	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
 	svc := strings.ToLower(strings.TrimSpace(declaredService))

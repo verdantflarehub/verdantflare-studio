@@ -38,8 +38,8 @@ watch(() => [props.target?.alias, identity.value, retry.value], async () => {
       if (store.state.error) throw new Error(store.state.error)
       const view = store.state.value
       if (!view) throw new Error('APPCENTER_DEPENDENCY_UNAVAILABLE')
-      const card = comfyuiManagementCard(view), action = card.actions.find(item => item.kind === 'open')!
-      if (!store.canExecute(card.cardKey, action.id, card.bindingRevision)) throw new Error('APPCENTER_OPEN_UNAVAILABLE')
+      const card = comfyuiManagementCard(view)
+      if (!card.openBinding || !store.canExecute(card.cardKey, 'open', card.openBinding.bindingRevision)) throw new Error('APPCENTER_OPEN_UNAVAILABLE')
       if (await router.replace(comfyuiManagementLocation(card))) throw new Error('APPCENTER_OPEN_UNAVAILABLE')
     } else {
       const resolved = await readComfyUIBookmark(target.alias, signal)

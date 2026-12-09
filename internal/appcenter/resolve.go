@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -58,7 +59,7 @@ func catalogDisplay(f Fact) (Display, *string) {
 }
 
 func catalogDetails(f Fact) (Display, *string, *Helm, *int, bool) {
-	d := Display{Name: f.AppID, GroupID: "other", ResourceTags: []ResourceTag{}, Quality: "unknown"}
+	d := Display{Name: f.AppID, GroupID: "other", ResourceTags: []ResourceTag{}}
 	var data struct {
 		Name           string   `json:"display_name"`
 		Group          string   `json:"group_id"`
@@ -89,7 +90,6 @@ func catalogDetails(f Fact) (Display, *string, *Helm, *int, bool) {
 	hasMarketMeta := data.IconRef != "" || data.Description != "" || data.DisabledReason != "" || data.Helm != nil
 	var helm *Helm
 	if hasMarketMeta {
-		d.Quality = "known"
 		d.Description = data.Description
 		d.IconRef = Text(data.IconRef)
 		d.DisabledReason = Text(data.DisabledReason)
@@ -117,7 +117,7 @@ func catalogDetails(f Fact) (Display, *string, *Helm, *int, bool) {
 	}
 	// An observation's labels are never an install candidate. The Core reader
 	// emits registered catalog metadata only; it may still accompany an orphan.
-	if f.Origin == "observation" {
+	if f.Installation == nil && strings.HasPrefix(f.CardKey, "obs:") {
 		return d, nil, helm, data.SortOrder, hasMarketMeta
 	}
 	return d, Text(data.Version), helm, data.SortOrder, hasMarketMeta
@@ -137,7 +137,25 @@ func action(kind string, enabled bool, reason string) Action {
 	}
 	return a
 }
-func known(value string) bool { return value == "known" }
+func IsConflictReason(code *string) bool {
+	return code != nil && slices.Contains([]string{
+		"WORKLOAD_BINDING_CONFLICT",
+		"MULTIPLE_WORKLOAD_BINDINGS",
+		"MULTIPLE_INSTALLATIONS",
+		"FOREIGN_WORKLOAD",
+		"OPERATION_CONFLICT",
+		"BINDING_CONFLICT",
+	}, *code)
+}
+
+func IsOperationActive(f Fact) bool {
+	if f.Operation.CanRead && f.Operation.Status != nil && *f.Operation.Status != "succeeded" && *f.Operation.Status != "failed" {
+		return true
+	}
+	return len(f.Lifecycle.Candidates) > 0 && slices.ContainsFunc(f.Lifecycle.Candidates, func(c Candidate) bool {
+		return !c.Enabled && c.ReasonCode != nil && *c.ReasonCode == "OPERATION_IN_PROGRESS"
+	})
+}
 
 // forceUpgrade projects the Core force_upgrade candidate (force-upgrade design
 // 4.1 and 10.3). Every viewer sees why the upgrade is blocked; only a viewer
@@ -168,23 +186,17 @@ func forceUpgrade(f Fact, candidateVersion *string, denied string, manage bool) 
 	return nil, nil
 }
 func state(f Fact) string {
-	if f.InstallationQuality == "conflict" || f.Service.Quality == "conflict" || f.Operation.Quality == "conflict" {
+	if IsConflictReason(f.Service.ReasonCode) {
 		return "BINDING_CONFLICT"
 	}
-	if !known(f.InstallationQuality) || !known(f.Operation.Quality) {
-		return "STATE_UNKNOWN"
-	}
-	if f.Operation.Blocking {
-		if f.Operation.Status != nil && *f.Operation.Status == "recovery_required" {
-			return "RECOVERY_REQUIRED"
-		}
+	if IsOperationActive(f) {
 		return "OPERATION_IN_PROGRESS"
 	}
 	if f.Installation == nil {
-		if !known(f.Service.Quality) {
+		if f.Service.State == "unknown" {
 			return "STATE_UNKNOWN"
 		}
-		if f.Origin == "observation" {
+		if strings.HasPrefix(f.CardKey, "obs:") {
 			return "OBSERVED_DEPLOYMENT"
 		}
 		return "NOT_INSTALLED"
@@ -196,9 +208,6 @@ func state(f Fact) string {
 		return "INSTALLATION_FAILED"
 	case "removed":
 		return "INSTALLATION_REMOVED"
-	}
-	if !known(f.Service.Quality) {
-		return "STATE_UNKNOWN"
 	}
 	switch f.Service.State {
 	case "ready":
@@ -218,13 +227,13 @@ func state(f Fact) string {
 	}
 }
 func unsafeReason(f Fact) string {
-	if f.InstallationQuality == "conflict" || f.Service.Quality == "conflict" || f.Operation.Quality == "conflict" {
+	if IsConflictReason(f.Service.ReasonCode) {
 		return "BINDING_CONFLICT"
 	}
-	if !known(f.InstallationQuality) || !known(f.Service.Quality) || !known(f.Operation.Quality) {
+	if f.Service.State == "unknown" {
 		return "FACTS_UNAVAILABLE"
 	}
-	if f.Operation.Blocking {
+	if IsOperationActive(f) {
 		return "OPERATION_IN_PROGRESS"
 	}
 	return ""
@@ -232,11 +241,8 @@ func unsafeReason(f Fact) string {
 
 // staticOpenReason ignores service observations and operations on purpose.
 func staticOpenReason(f Fact) string {
-	if f.InstallationQuality == "conflict" {
+	if IsConflictReason(f.Service.ReasonCode) {
 		return "BINDING_CONFLICT"
-	}
-	if !known(f.InstallationQuality) {
-		return "FACTS_UNAVAILABLE"
 	}
 	return ""
 }
@@ -258,25 +264,25 @@ func project(f Fact, meta Metadata, scope Scope, manage bool) Card {
 			display = *meta.Display
 		}
 	}
-	c := Card{CardKey: f.CardKey, AppID: f.AppID, Origin: f.Origin, Display: display, CandidateVersion: candidateVersion, Installation: f.Installation, InstallationQuality: f.InstallationQuality, Service: f.Service.Service, Operation: f.Operation, Entry: meta.Entry, StatusCode: state(f), PrimaryActionID: "detail", Preinstalled: meta.Preinstalled, Helm: helm, Actions: []Action{action("detail", true, ""), action("refresh", true, "")}}
+	c := Card{CardKey: f.CardKey, AppID: f.AppID, Display: display, CandidateVersion: candidateVersion, Installation: f.Installation, Service: f.Service.Service, Operation: f.Operation, Entry: meta.Entry, StatusCode: state(f), PrimaryActionID: "detail", Preinstalled: meta.Preinstalled, Helm: helm, Actions: []Action{action("detail", true, ""), action("refresh", true, "")}}
 	if f.Installation != nil {
 		c.InstalledVersion = Text(f.Installation.AppVersion)
 	}
 	c.BindingRevision = Digest(struct {
 		Scope                 Scope
-		Key, App, Origin      string
+		Key, App              string
 		Installation          *Installation
 		WorkloadUID           *string
 		Policy, EntryRevision string
 		Entry                 *Entry
-	}{scope, f.CardKey, f.AppID, f.Origin, f.Installation, f.Service.WorkloadUID, f.Lifecycle.PolicyRevision, meta.EntryRevision, meta.Entry})
+	}{scope, f.CardKey, f.AppID, f.Installation, f.Service.WorkloadUID, f.Lifecycle.PolicyRevision, meta.EntryRevision, meta.Entry})
 	denied := unsafeReason(f)
 	if c.StatusCode == "BINDING_CONFLICT" || c.StatusCode == "STATE_UNKNOWN" {
 		c.PrimaryActionID = "refresh"
 	}
 	if f.Operation.CanRead && f.Operation.OperationID != nil {
 		c.Actions = append(c.Actions, action("progress", true, ""))
-		if denied != "BINDING_CONFLICT" && known(f.InstallationQuality) && known(f.Operation.Quality) && (f.Operation.Blocking || (f.Installation != nil && f.Installation.State == "failed")) {
+		if denied != "BINDING_CONFLICT" && (IsOperationActive(f) || (f.Installation != nil && f.Installation.State == "failed")) {
 			c.PrimaryActionID = "progress"
 		}
 	}
@@ -293,7 +299,7 @@ func project(f Fact, meta Metadata, scope Scope, manage bool) Card {
 		}
 		if reason == "" {
 			if candidate.Kind == "install" {
-				if f.Installation != nil || f.Origin != "catalog" || f.Service.State != "absent" || candidateVersion == nil || *candidateVersion != candidate.AppVersion {
+				if f.Installation != nil || !strings.HasPrefix(f.CardKey, "catalog:") || f.Service.State != "absent" || candidateVersion == nil || *candidateVersion != candidate.AppVersion {
 					reason = "INSTALLATION_STATE_CONFLICT"
 				}
 			} else if candidate.Kind == "upgrade" {
@@ -323,13 +329,13 @@ func project(f Fact, meta Metadata, scope Scope, manage bool) Card {
 		// installation and a verified entry. Runtime state and pending
 		// operations are shown in the App page, never used to refuse entry.
 		reason := staticOpenReason(f)
-		if reason == "" && (e.Quality != "known" || e.Availability != "available" || meta.EntryRevision == "") {
+		if reason == "" && (e.Availability != "available" || meta.EntryRevision == "") {
 			reason = "ENTRY_UNAVAILABLE"
 			if e.ReasonCode != nil {
 				reason = *e.ReasonCode
 			}
 		}
-		if reason == "" && (f.Installation == nil || f.Installation.State != "installed") && !(f.Origin == "observation" && e.Transport == "legacy") {
+		if reason == "" && (f.Installation == nil || f.Installation.State != "installed") && !(f.Installation == nil && strings.HasPrefix(f.CardKey, "obs:") && e.Transport == "legacy") {
 			reason = "INSTALLATION_NOT_CONFIRMED"
 		}
 		a := action("open", reason == "", reason)
@@ -362,7 +368,7 @@ func Resolve(in Input) (View, error) {
 			return empty, ErrInvalid
 		}
 		sources[s.Source] = true
-		if s.Source != "observations" && s.Quality != "known" {
+		if s.Source != "observations" && s.ReasonCode != nil {
 			return empty, ErrUnavailable
 		}
 	}
@@ -377,17 +383,20 @@ func Resolve(in Input) (View, error) {
 	}
 	seen := map[string]bool{}
 	for _, item := range f.Items {
-		if seen[item.CardKey] || (item.Origin == "installation") != (item.Installation != nil) {
+		isInst := strings.HasPrefix(item.CardKey, "installation:")
+		isCat := strings.HasPrefix(item.CardKey, "catalog:")
+		isObs := strings.HasPrefix(item.CardKey, "obs:")
+		if seen[item.CardKey] || (!isInst && !isCat && !isObs) || isInst != (item.Installation != nil) {
 			return empty, ErrInvalid
 		}
 		seen[item.CardKey] = true
-		if item.Installation != nil && item.CardKey != "installation:"+item.Installation.InstallationID {
+		if isInst && item.CardKey != "installation:"+item.Installation.InstallationID {
 			return empty, ErrInvalid
 		}
-		if item.Origin == "catalog" && item.CardKey != "catalog:"+item.AppID {
+		if isCat && item.CardKey != "catalog:"+item.AppID {
 			return empty, ErrInvalid
 		}
-		if item.Origin == "observation" && (item.Service.ObservationKey == nil || item.CardKey != *item.Service.ObservationKey || item.Service.WorkloadUID == nil) {
+		if isObs && (item.Service.ObservationKey == nil || item.CardKey != *item.Service.ObservationKey || item.Service.WorkloadUID == nil) {
 			return empty, ErrInvalid
 		}
 		if string(item.Catalog) != "null" {
@@ -405,22 +414,24 @@ func Resolve(in Input) (View, error) {
 			}
 			kinds[c.Kind] = true
 		}
-		if item.Service.Quality == "known" {
+		if item.Service.State != "unknown" && !IsConflictReason(item.Service.ReasonCode) {
 			at := item.Service.ObservedAt
 			if at == nil || at.After(in.Now.Add(2*time.Second)) || !in.Now.Before(at.Add(15*time.Second)) {
-				item.Service.Quality, item.Service.State, item.Service.ReasonCode = "unknown", "unknown", Text("OBSERVATION_EXPIRED")
+				item.Service.State, item.Service.ReasonCode = "unknown", Text("OBSERVATION_EXPIRED")
 			} else if at.Add(15 * time.Second).Before(out.ValidUntil) {
 				out.ValidUntil = at.Add(15 * time.Second)
 			}
 		}
+		_, hasMeta := in.Metadata[item.CardKey]
+		_, _, _, _, hasMarketMeta := catalogDetails(item)
 		card := project(item, in.Metadata[item.CardKey], f.Scope, in.Manage)
-		if card.InstallationQuality != "known" || card.Service.Quality != "known" || card.Operation.Quality != "known" || card.Display.Quality != "known" || (card.Entry != nil && card.Entry.Quality != "known") {
+		if card.Service.State == "unknown" || IsConflictReason(card.Service.ReasonCode) || (!hasMeta && !hasMarketMeta) || (card.Entry != nil && card.Entry.Availability != "available") {
 			out.Partial = true
 		}
 		out.Items = append(out.Items, card)
 	}
 	for _, source := range out.Sources {
-		if source.Quality != "known" {
+		if source.ReasonCode != nil {
 			out.Partial = true
 		}
 	}

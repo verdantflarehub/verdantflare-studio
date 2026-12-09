@@ -33,7 +33,7 @@ func TestAppCenterPresentationPrecedenceAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := metadata[v.Facts.Items[0].CardKey]
-	if m.Display.Name != "Exact release" || len(m.Display.ResourceTags) != 1 || m.Entry != nil || source.Quality != "known" {
+	if m.Display.Name != "Exact release" || len(m.Display.ResourceTags) != 1 || m.Entry != nil || source.ReasonCode != nil {
 		t.Fatal("exact metadata or trust isolation lost")
 	}
 	if m.Ordering == nil || m.Ordering.PriorityClass != "normal" {
@@ -54,13 +54,13 @@ func TestAppCenterPresentationPrecedenceAndIsolation(t *testing.T) {
 		t.Fatal("version change discarded app-level ordering")
 	}
 	_, metadata, source, err = LoadPresentation(context.Background(), "", v.Facts)
-	if err != nil || len(metadata) != 0 || source.Quality != "unknown" {
+	if err != nil || len(metadata) != 0 || source.ReasonCode == nil {
 		t.Fatal("unregistered metadata fabricated")
 	}
 }
 
 func TestAppCenterPresentationRejectsAmbiguousOrExecutableData(t *testing.T) {
-	display := Display{Name: "Sample", GroupID: "other", Quality: "known", ResourceTags: []ResourceTag{}}
+	display := Display{Name: "Sample", GroupID: "other", ResourceTags: []ResourceTag{}}
 	base := PresentationRecord{AppID: "sample", Display: display, SourceRef: "docs/design/sample.md", SourceDigest: Digest("source")}
 	for _, kind := range []string{"duplicate", "wrong-group", "app-level-resources", "traversal", "url", "unknown-field"} {
 		t.Run(kind, func(t *testing.T) {

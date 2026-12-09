@@ -40,6 +40,11 @@ var schemas = sync.OnceValues(func() (map[string]*jsonschema.Schema, error) {
 		}
 		result[name] = s
 	}
+	openV2, err := c.Compile("station://contracts/appcenter-v2/open")
+	if err != nil {
+		return nil, err
+	}
+	result["open-v2"] = openV2
 	return result, nil
 })
 

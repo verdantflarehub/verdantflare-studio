@@ -136,7 +136,6 @@ func TestAppCenterPrepareSnapshotAndPermissions(t *testing.T) {
 func TestAppCenterPrepareInstalledVersionAndUID(t *testing.T) {
 	a, facts, _, _, _ := commandTestApp(t)
 	fact := &facts.Items[0]
-	fact.Origin = "installation"
 	fact.Installation = &appcenter.Installation{InstallationID: "00000000-0000-7000-8000-000000000099", Revision: 7, AppVersion: "1.0.0", State: "installed"}
 	fact.CardKey = "installation:" + fact.Installation.InstallationID
 	fact.Service.State = "stopped"
@@ -212,7 +211,6 @@ func forceUpgradeTestApp(t *testing.T) (*AppCenter, *appcenter.Fact, *identityCo
 	t.Helper()
 	a, facts, identity, calls, mode := commandTestApp(t)
 	fact := &facts.Items[0]
-	fact.Origin = "installation"
 	fact.Installation = &appcenter.Installation{InstallationID: "00000000-0000-7000-8000-000000000099", Revision: 7, AppVersion: "1.0.0", State: "installed"}
 	fact.CardKey = "installation:" + fact.Installation.InstallationID
 	var catalog map[string]any

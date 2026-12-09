@@ -5,17 +5,44 @@ import { AppCenterError } from '../src/app-center/controller.ts'
 import type { AppCenterCard, CommandOperation } from '../src/app-center/schema.generated'
 
 const identity = { userId: '00000000-0000-7000-8000-000000000001', organizationId: '00000000-0000-7000-8000-000000000002', stationId: '00000000-0000-7000-8000-000000000003' }
-const operation: CommandOperation = { request_id: 'original-trace', operation_id: '00000000-0000-7000-8000-000000000010', organization_id: identity.organizationId,
-  station_id: identity.stationId, app_id: 'sample', app_version: '1.0.0', action: 'install', status: 'running', phase: 'downloading',
-  download: { downloaded_bytes: 20, total_bytes: 100, percent: 20 }, error: null, updated_at: '2026-10-12T00:00:00Z' }
-const card = { appId: 'sample', installedVersion: '2.0.0', operation: { quality: 'known', canRead: true, protocol: 'lifecycle', operationId: operation.operation_id, updatedAt: operation.updated_at } } as AppCenterCard
+const operation: CommandOperation = {
+  request_id: 'original-trace',
+  operation_id: '00000000-0000-7000-8000-000000000010',
+  organization_id: identity.organizationId,
+  station_id: identity.stationId,
+  app_id: 'sample',
+  app_version: '1.0.0',
+  action: 'install',
+  status: 'running',
+  phase: 'downloading',
+  download: { downloaded_bytes: 20, total_bytes: 100, percent: 20 },
+  error: null,
+  updated_at: '2026-10-12T00:00:00Z',
+}
+const card = {
+  cardKey: 'sample',
+  appId: 'sample',
+  installedVersion: '2.0.0',
+  state: 'processing',
+  progress: {
+    operationId: operation.operation_id,
+    verb: 'installing',
+    stepIndex: 1,
+    step: 'downloading',
+    downloadedBytes: 20,
+    totalBytes: 100,
+    startedAt: operation.updated_at,
+    deadlineAt: '2026-10-12T00:05:00Z',
+  },
+  lastOperation: null,
+} as unknown as AppCenterCard
 const signal = () => new AbortController().signal
 
 test('operation detail uses historical operation version and clears on target or scope change', async () => {
   const progress = createOperationProgress(async () => structuredClone(operation))
   progress.clear(identity); progress.select(card); await progress.refresh(false, signal())
   assert.equal(progress.state.value?.app_version, '1.0.0')
-  progress.select({ ...card, operation: { ...card.operation, protocol: 'transition' } })
+  progress.select({ ...card, progress: null, lastOperation: null })
   assert.equal(progress.state.value, null)
   await progress.refresh(false, signal()); assert.equal(progress.state.value, null)
   progress.select(card); await progress.refresh(false, signal()); progress.clear(null)
@@ -41,7 +68,7 @@ test('foreign operation identity and late responses cannot replace current scope
 })
 test('hidden reads abort; terminal result stops periodic reads but manual refresh works', async () => {
   let count = 0, runningSignal: AbortSignal | undefined
-  const progress = createOperationProgress(async (_id, signal) => { count++; runningSignal = signal; return { ...operation, status: 'succeeded', phase: 'completed' } })
+  const progress = createOperationProgress(async (_id, sig) => { count++; runningSignal = sig; return { ...operation, status: 'succeeded', phase: 'completed' } })
   progress.clear(identity); progress.select(card)
   await progress.refresh(false, signal()); await progress.refresh(false, signal()); assert.equal(count, 1)
   await progress.refresh(true, signal()); assert.equal(count, 2)

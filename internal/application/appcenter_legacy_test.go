@@ -36,7 +36,6 @@ func TestAppCenterLegacyOpenRechecksIdentityWorkloadAndBackend(t *testing.T) {
 			fact := &facts.Items[0]
 			originalInstallation, originalKey := *fact.Installation, fact.CardKey
 			fact.Installation = nil
-			fact.Origin = "observation"
 			fact.CardKey = *fact.Service.ObservationKey
 			fact.Service.ObservedAt = &now
 			if scenario == "renamed" {
@@ -54,7 +53,7 @@ func TestAppCenterLegacyOpenRechecksIdentityWorkloadAndBackend(t *testing.T) {
 			}
 			adopt := func() {
 				fact.Installation = &originalInstallation
-				fact.Origin, fact.CardKey = "installation", originalKey
+				fact.CardKey = originalKey
 			}
 			if installed {
 				adopt()
@@ -106,7 +105,7 @@ func TestAppCenterLegacyOpenRechecksIdentityWorkloadAndBackend(t *testing.T) {
 			case "adopted-after-click":
 				adopt()
 			case "blocked":
-				facts.Items[0].Operation.Blocking = true
+				facts.Items[0].Operation = appcenter.Operation{CanRead: true, OperationID: appcenter.Text("00000000-0000-7000-8000-000000000006"), Protocol: appcenter.Text("lifecycle"), Status: appcenter.Text("running"), UpdatedAt: &now}
 			case "wrong-uid":
 				facts.Items[0].Service.WorkloadUID = appcenter.Text("00000000-0000-7000-8000-000000000099")
 			case "missing-backend":

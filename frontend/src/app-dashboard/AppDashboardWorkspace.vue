@@ -78,6 +78,7 @@ const messages: Record<string, string> = {
   INVALID_PATH: '控制台地址无效，请从应用中心重新打开。',
   APPCENTER_BINDING_CHANGED: '应用状态或入口已变化，请返回应用中心刷新后重新打开。',
   APPCENTER_OPEN_UNAVAILABLE: '此应用当前不可打开，请返回应用中心查看状态。',
+  APP_STOPPED: '该应用当前处于已停止状态，请先启动后再访问。',
 }
 function showError(value: unknown) {
   const code = value instanceof Error ? value.message : String(value)

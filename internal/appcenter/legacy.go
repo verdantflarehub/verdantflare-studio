@@ -155,8 +155,8 @@ func LoadLegacy(ctx context.Context, path string, facts Facts, backends map[stri
 			}
 			_, _, helm, _, _ := catalogDetails(fact)
 			helmBacked := helm != nil && helm.OCIRef != ""
-			observed := fact.Origin == "observation" && fact.Installation == nil && fact.CardKey == binding.ObservationKey
-			installed := fact.Origin == "installation" && fact.InstallationQuality == "known" &&
+			observed := strings.HasPrefix(fact.CardKey, "obs:") && fact.Installation == nil && fact.CardKey == binding.ObservationKey
+			installed := strings.HasPrefix(fact.CardKey, "installation:") && !IsConflictReason(fact.Service.ReasonCode) &&
 				fact.Installation != nil && fact.Installation.State == "installed" &&
 				fact.Service.ObservationKey != nil && (*fact.Service.ObservationKey == binding.ObservationKey || (helmBacked && *fact.Service.ObservationKey != "")) &&
 				fact.Service.WorkloadUID != nil && (*fact.Service.WorkloadUID == binding.WorkloadUID || (helmBacked && *fact.Service.WorkloadUID != ""))

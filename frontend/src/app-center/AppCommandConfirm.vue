@@ -1,9 +1,19 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { CommonHelm } from './schema.generated'
-defineProps<{ title: string; name: string; version: string; installationId: string | null; helm?: CommonHelm | null; impact: string; busy: boolean }>()
-const emit = defineEmits<{ confirm: []; cancel: [] }>()
+defineProps<{
+  title: string
+  name: string
+  version: string
+  installationId: string | null
+  helm?: CommonHelm | null
+  impact: string
+  purgeDataAvailable?: boolean
+  busy: boolean
+}>()
+const emit = defineEmits<{ confirm: [options?: { purgeData?: boolean }]; cancel: [] }>()
 const dialog = ref<HTMLDialogElement>()
+const purgeData = ref(false)
 onMounted(() => dialog.value?.showModal())
 onBeforeUnmount(() => dialog.value?.close())
 </script>
@@ -22,7 +32,11 @@ onBeforeUnmount(() => dialog.value?.close())
         <dt>Values 来源</dt><dd><code>{{ helm.valuesSource }}</code></dd>
       </dl>
       <p id="app-command-impact">{{ impact }}</p>
-      <div class="confirm-actions"><button class="btn ghost" autofocus :disabled="busy" @click="emit('cancel')">取消</button><button class="btn" :disabled="busy" @click="emit('confirm')">{{ busy ? '提交中…' : `确认${title}` }}</button></div>
+      <label v-if="purgeDataAvailable" class="purge-ack">
+        <input type="checkbox" :checked="purgeData" :disabled="busy" @change="purgeData = ($event.target as HTMLInputElement).checked" />
+        <span>同时清除该应用的数据库 Schema 与持久化配置（不可恢复）</span>
+      </label>
+      <div class="confirm-actions"><button class="btn ghost" autofocus :disabled="busy" @click="emit('cancel')">取消</button><button class="btn" :class="{ danger: purgeData }" :disabled="busy" @click="emit('confirm', purgeDataAvailable ? { purgeData } : undefined)">{{ busy ? '提交中…' : `确认${title}` }}</button></div>
     </dialog>
   </Teleport>
 </template>
@@ -36,5 +50,7 @@ p { line-height: 1.6; }
 .helm-inputs { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 12px 0; padding: 12px; border: 0.5px solid var(--vf-hairline-outer); border-radius: 10px; font-size: 12px; }
 .helm-inputs dt { color: var(--muted); }
 .helm-inputs dd { margin: 0; overflow-wrap: anywhere; }
+.purge-ack { display: flex; gap: 8px; align-items: flex-start; margin-top: 14px; font-size: 12px; line-height: 1.6; cursor: pointer; }
+.purge-ack input { margin-top: 3px; accent-color: var(--danger); }
 .confirm-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 24px; }
 </style>

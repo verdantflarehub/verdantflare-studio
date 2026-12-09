@@ -176,7 +176,7 @@ func (a *AppCenter) loadSnapshot(ctx context.Context, token, id string, scope ap
 		}
 		return fail(503, "APPCENTER_DEPENDENCY_UNAVAILABLE")
 	}
-	entries := appcenter.Source{Source: "entries", Quality: "unavailable", ReasonCode: appcenter.Text("ENTRY_UNREGISTERED")}
+	entries := appcenter.Source{Source: "entries", ReasonCode: appcenter.Text("ENTRY_UNREGISTERED")}
 	if a.preinstalledPath != "" {
 		config, err := preinstalled.LoadConfig(a.preinstalledPath)
 		if err != nil {
@@ -205,7 +205,7 @@ func (a *AppCenter) loadSnapshot(ctx context.Context, token, id string, scope ap
 			}
 			return fail(503, "APPCENTER_DEPENDENCY_UNAVAILABLE")
 		}
-		entries = appcenter.Source{Source: "entries", Quality: "known", Revision: appcenter.Text(appcenter.Digest(registered))}
+		entries = appcenter.Source{Source: "entries", Revision: appcenter.Text(appcenter.Digest(registered))}
 		for _, fact := range facts.Items {
 			if fact.Installation == nil {
 				continue
@@ -229,7 +229,6 @@ func (a *AppCenter) loadSnapshot(ctx context.Context, token, id string, scope ap
 					meta.Entry = &appcenter.Entry{
 						EntryID:              "dashboard",
 						Transport:            "dashboard",
-						Quality:              "known",
 						Availability:         "unavailable",
 						ReasonCode:           appcenter.Text(*fact.StudioReasonCode),
 						RequiresServiceReady: true,
@@ -241,8 +240,16 @@ func (a *AppCenter) loadSnapshot(ctx context.Context, token, id string, scope ap
 			meta := metadata[fact.CardKey]
 			meta.EntryRevision = e.Revision
 			meta.ArtifactDigest = e.ArtifactDigest
-			meta.Entry = &appcenter.Entry{EntryID: "dashboard", Transport: "dashboard", Quality: e.Quality,
-				Availability: e.Availability, ReasonCode: appcenter.Text(e.ReasonCode), RequiresServiceReady: true}
+			availability := e.Availability
+			reasonCode := e.ReasonCode
+			if e.Quality != "known" {
+				availability = "unavailable"
+				if reasonCode == "" {
+					reasonCode = "ENTRY_UNVERIFIED"
+				}
+			}
+			meta.Entry = &appcenter.Entry{EntryID: "dashboard", Transport: "dashboard",
+				Availability: availability, ReasonCode: appcenter.Text(reasonCode), RequiresServiceReady: true}
 			metadata[fact.CardKey] = meta
 		}
 	}
@@ -258,7 +265,7 @@ func (a *AppCenter) loadSnapshot(ctx context.Context, token, id string, scope ap
 			}
 			return fail(503, "APPCENTER_DEPENDENCY_UNAVAILABLE")
 		}
-		entries = appcenter.Source{Source: "entries", Quality: "known", Revision: appcenter.Text(appcenter.Digest([]any{entries, revision}))}
+		entries = appcenter.Source{Source: "entries", Revision: appcenter.Text(appcenter.Digest([]any{entries, revision}))}
 		for _, fact := range facts.Items {
 			binding, ok := bindings[fact.CardKey]
 			if !ok {
@@ -268,14 +275,14 @@ func (a *AppCenter) loadSnapshot(ctx context.Context, token, id string, scope ap
 			if meta.Entry != nil {
 				// A registered Dashboard owns installed entry behavior, including
 				// its denial/unavailability. Never fall back around that result.
-				if fact.Origin == "installation" && fact.Installation != nil && meta.Entry.Transport == "dashboard" {
+				if strings.HasPrefix(fact.CardKey, "installation:") && fact.Installation != nil && meta.Entry.Transport == "dashboard" {
 					continue
 				}
 				return fail(502, "APPCENTER_INVALID_ENTRIES")
 			}
 			meta.Legacy = &binding
 			meta.EntryRevision = appcenter.Digest([]any{binding, backends[binding.AdapterID]})
-			meta.Entry = &appcenter.Entry{EntryID: binding.AdapterID, Transport: "legacy", Quality: "known", Availability: "available", RequiresServiceReady: binding.AppID != "image-sr"}
+			meta.Entry = &appcenter.Entry{EntryID: binding.AdapterID, Transport: "legacy", Availability: "available", RequiresServiceReady: binding.AppID != "image-sr"}
 			if fact.Service.WorkloadUID == nil || *fact.Service.WorkloadUID != binding.WorkloadUID {
 				meta.Entry.Availability, meta.Entry.ReasonCode = "unavailable", appcenter.Text("BINDING_CONFLICT")
 			} else if backends[binding.AdapterID] == "" || backends[binding.AdapterID] != binding.BackendRevision {

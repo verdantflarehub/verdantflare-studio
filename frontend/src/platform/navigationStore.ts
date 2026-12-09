@@ -51,8 +51,8 @@ export const useNavigationStore = defineStore('navigation', () => {
     const items = appcenter?.state.value?.items
     if (!items) return ''
     return items
-      .filter(card => card.installation?.state === 'installed')
-      .map(card => `${card.appId}@${card.installedVersion}:${card.installation?.installationId}`)
+      .filter(card => card.state !== 'not_installed' && card.installedVersion !== null)
+      .map(card => `${card.appId}@${card.installedVersion}:${card.openBinding?.installationId ?? card.cardKey}`)
       .sort()
       .join('|')
   }, sig => {

@@ -124,22 +124,20 @@ func TestDynamicRegistryColdCacheRecoveryAndPerItemNavigationFaultS4(t *testing.
 		policyRev := appcenter.Digest("policy-v1")
 		items := []appcenter.Fact{
 			{
-				CardKey: "installation:" + instGood, AppID: "project", Origin: "installation",
+				CardKey: "installation:" + instGood, AppID: "project",
 				Installation: &appcenter.Installation{InstallationID: instGood, Revision: 1, AppVersion: "1.0.0", State: "installed"},
-				InstallationQuality: "known",
-				Service: appcenter.CoreService{Service: appcenter.Service{Quality: "known", State: "ready", ObservedAt: &now}},
-				Operation: appcenter.Operation{Quality: "known"},
-				Lifecycle: appcenter.Lifecycle{PolicyRevision: policyRev, Candidates: []appcenter.Candidate{}},
+				Service:      appcenter.CoreService{Service: appcenter.Service{State: "ready", ObservedAt: &now}},
+				Operation:    appcenter.Operation{},
+				Lifecycle:    appcenter.Lifecycle{PolicyRevision: policyRev, Candidates: []appcenter.Candidate{}},
 				StudioSource: "static",
 			},
 		}
 		worldFact := appcenter.Fact{
-			CardKey: "installation:" + instDyn, AppID: "world", Origin: "installation",
+			CardKey: "installation:" + instDyn, AppID: "world",
 			Installation: &appcenter.Installation{InstallationID: instDyn, Revision: 1, AppVersion: "0.1.78", State: "installed"},
-			InstallationQuality: "known",
-			Service: appcenter.CoreService{Service: appcenter.Service{Quality: "known", State: "ready", ObservedAt: &now}},
-			Operation: appcenter.Operation{Quality: "known"},
-			Lifecycle: appcenter.Lifecycle{PolicyRevision: policyRev, Candidates: []appcenter.Candidate{}},
+			Service:      appcenter.CoreService{Service: appcenter.Service{State: "ready", ObservedAt: &now}},
+			Operation:    appcenter.Operation{},
+			Lifecycle:    appcenter.Lifecycle{PolicyRevision: policyRev, Candidates: []appcenter.Candidate{}},
 			StudioSource: "market",
 		}
 		if worldUnavailable {
@@ -156,13 +154,12 @@ func TestDynamicRegistryColdCacheRecoveryAndPerItemNavigationFaultS4(t *testing.
 		items = append(items, worldFact)
 		if badNavInFacts {
 			items = append(items, appcenter.Fact{
-				CardKey: "installation:" + instBad, AppID: "badnav", Origin: "installation",
-				Installation: &appcenter.Installation{InstallationID: instBad, Revision: 1, AppVersion: "1.0.0", State: "installed"},
-				InstallationQuality: "known",
-				Service: appcenter.CoreService{Service: appcenter.Service{Quality: "known", State: "ready", ObservedAt: &now}},
-				Operation: appcenter.Operation{Quality: "known"},
-				Lifecycle: appcenter.Lifecycle{PolicyRevision: policyRev, Candidates: []appcenter.Candidate{}},
-				StudioSource: "market",
+				CardKey: "installation:" + instBad, AppID: "badnav",
+				Installation:     &appcenter.Installation{InstallationID: instBad, Revision: 1, AppVersion: "1.0.0", State: "installed"},
+				Service:          appcenter.CoreService{Service: appcenter.Service{State: "ready", ObservedAt: &now}},
+				Operation:        appcenter.Operation{},
+				Lifecycle:        appcenter.Lifecycle{PolicyRevision: policyRev, Candidates: []appcenter.Candidate{}},
+				StudioSource:     "market",
 				StudioReasonCode: appcenter.Text("STUDIO_DIGEST_MISMATCH"),
 			})
 		}
@@ -174,10 +171,10 @@ func TestDynamicRegistryColdCacheRecoveryAndPerItemNavigationFaultS4(t *testing.
 		return appcenter.Facts{
 			SchemaVersion: 1, RequestID: reqID, Scope: scope, Revision: rev, GeneratedAt: now,
 			Sources: []appcenter.Source{
-				{Source: "catalog", Quality: "known", Revision: appcenter.Text(rev), ObservedAt: &now},
-				{Source: "installations", Quality: "known", Revision: appcenter.Text(rev), ObservedAt: &now},
-				{Source: "observations", Quality: "known", Revision: appcenter.Text(rev), ObservedAt: &now},
-				{Source: "operations", Quality: "known", Revision: appcenter.Text(rev), ObservedAt: &now},
+				{Source: "catalog", Revision: appcenter.Text(rev), ObservedAt: &now},
+				{Source: "installations", Revision: appcenter.Text(rev), ObservedAt: &now},
+				{Source: "observations", Revision: appcenter.Text(rev), ObservedAt: &now},
+				{Source: "operations", Revision: appcenter.Text(rev), ObservedAt: &now},
 			},
 			Items: items,
 		}
@@ -371,28 +368,26 @@ func TestDynamicNavigationFetchesRawAppBytesIgnoringControlKeyOrderAndRejectsTam
 		facts := appcenter.Facts{
 			SchemaVersion: 1, Scope: scope, Revision: rev, GeneratedAt: now,
 			Sources: []appcenter.Source{
-				{Source: "catalog", Quality: "known", Revision: appcenter.Text(rev), ObservedAt: &now},
-				{Source: "installations", Quality: "known", Revision: appcenter.Text(rev), ObservedAt: &now},
-				{Source: "observations", Quality: "known", Revision: appcenter.Text(rev), ObservedAt: &now},
-				{Source: "operations", Quality: "known", Revision: appcenter.Text(rev), ObservedAt: &now},
+				{Source: "catalog", Revision: appcenter.Text(rev), ObservedAt: &now},
+				{Source: "installations", Revision: appcenter.Text(rev), ObservedAt: &now},
+				{Source: "observations", Revision: appcenter.Text(rev), ObservedAt: &now},
+				{Source: "operations", Revision: appcenter.Text(rev), ObservedAt: &now},
 			},
 			Items: []appcenter.Fact{
 				{
-					CardKey: "installation:" + instProj, AppID: "project", Origin: "installation",
+					CardKey: "installation:" + instProj, AppID: "project",
 					Installation: &appcenter.Installation{InstallationID: instProj, Revision: 1, AppVersion: "1.0.0", State: "installed"},
-					InstallationQuality: "known",
-					Service: appcenter.CoreService{Service: appcenter.Service{Quality: "known", State: "ready", ObservedAt: &now}},
-					Operation: appcenter.Operation{Quality: "known"},
-					Lifecycle: appcenter.Lifecycle{PolicyRevision: policyRev, Candidates: []appcenter.Candidate{}},
+					Service:      appcenter.CoreService{Service: appcenter.Service{State: "ready", ObservedAt: &now}},
+					Operation:    appcenter.Operation{},
+					Lifecycle:    appcenter.Lifecycle{PolicyRevision: policyRev, Candidates: []appcenter.Candidate{}},
 					StudioSource: "static",
 				},
 				{
-					CardKey: "installation:" + instWorld, AppID: "world", Origin: "installation",
+					CardKey: "installation:" + instWorld, AppID: "world",
 					Installation: &appcenter.Installation{InstallationID: instWorld, Revision: 2, AppVersion: "0.1.82", State: "installed"},
-					InstallationQuality: "known",
-					Service: appcenter.CoreService{Service: appcenter.Service{Quality: "known", State: "ready", ObservedAt: &now}},
-					Operation: appcenter.Operation{Quality: "known"},
-					Lifecycle: appcenter.Lifecycle{PolicyRevision: policyRev, Candidates: []appcenter.Candidate{}},
+					Service:      appcenter.CoreService{Service: appcenter.Service{State: "ready", ObservedAt: &now}},
+					Operation:    appcenter.Operation{},
+					Lifecycle:    appcenter.Lifecycle{PolicyRevision: policyRev, Candidates: []appcenter.Candidate{}},
 					StudioSource: "market",
 					Studio: &appcenter.FactStudio{
 						SchemaVersion:        1,

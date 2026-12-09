@@ -96,10 +96,10 @@ export function createCommands(storage: CommandStorage, transport: CommandTransp
       try {
         const pending = parsePending(item.record, active.scope)
         const card = byApp.get(pending.command.app_id)
-        if (!card || card.operation.blocking) continue
+        if (!card || card.state === 'processing') continue
         if ('expected' in pending) {
-          const curId = card.installation?.installationId ?? null
-          const curRev = card.installation?.revision ?? null
+          const curId = card.openBinding?.installationId ?? null
+          const curRev = card.openBinding?.installationRevision ?? null
           if (pending.expected.installationId !== curId || pending.expected.installationRevision !== curRev
             || (['install', 'upgrade'].includes(pending.command.action ?? '') && card.installedVersion === pending.command.app_version)) {
             staleKeys.push(item.record.key)
@@ -129,25 +129,28 @@ export function createCommands(storage: CommandStorage, transport: CommandTransp
       if (existing.busy || existing.record.operationId) continue
       try {
         const pending = parsePending(existing.record, scope)
-        if (pending.command.app_id === card.appId && (existing.error || ('expected' in pending && (pending.expected.installationId !== (card.installation?.installationId ?? null) || pending.expected.installationRevision !== (card.installation?.revision ?? null))))) {
+        if (pending.command.app_id === card.appId && (existing.error || ('expected' in pending && (pending.expected.installationId !== (card.openBinding?.installationId ?? null) || pending.expected.installationRevision !== (card.openBinding?.installationRevision ?? null))))) {
           await storage.remove(active, existing.record.key); current(generation)
           publish({ items: state.items.filter(item => item.record.key !== existing.record.key) })
         }
       } catch { /* ignore */ }
     }
     if (state.items.some(item => parsePending(item.record, scope).command.app_id === card.appId && (!item.operation || !['succeeded', 'failed'].includes(item.operation.status) || item.error))) throw new Error('APPCENTER_RECOVERY_PENDING')
-    const action = card.actions.find(item => item.id === actionId)
-    if (!action || !['install', 'upgrade', 'start', 'stop', 'restart', 'delete', 'force_upgrade'].includes(action.kind)) throw new Error('ACTION_UNSUPPORTED')
+    const legacyCard = card as AppCenterCard & { bindingRevision?: string; upgradeBlocked?: { forceBasisOperationId: string } | null }
+    const action = card.actions.find(item => ((item as { id?: string }).id ?? item.kind) === actionId)
+    const rawKind = (action as { kind?: string } | undefined)?.kind
+    const legacyKind: string | undefined = actionId === 'force_upgrade' ? 'force_upgrade' : rawKind === 'remove' ? 'delete' : rawKind
+    if (!action || !legacyKind || !['install', 'upgrade', 'start', 'stop', 'restart', 'delete', 'force_upgrade'].includes(legacyKind)) throw new Error('ACTION_UNSUPPORTED')
     const abort = new AbortController()
     const timer = setTimeout(() => abort.abort(), 15000)
     pending.add(abort); publish({ preparing: true })
     try {
       const input: CommandPrepare = { schemaVersion: 1, requestId: uuid(), idempotencyKey: uuid(), cardKey: card.cardKey,
-        actionId: action.kind as CommandPrepare['actionId'], expectedBindingRevision: card.bindingRevision }
+        actionId: legacyKind as CommandPrepare['actionId'], expectedBindingRevision: legacyCard.bindingRevision ?? card.revision }
       const prepared = await transport.prepare(input, abort.signal); current(generation)
-      if (!canExecute() || prepared.command.app_id !== card.appId || prepared.command.app_version !== (['install', 'upgrade', 'force_upgrade'].includes(action.kind) ? card.candidateVersion : card.installedVersion)
-        || (action.kind === 'force_upgrade') !== Boolean(prepared.expected.forceBasisOperationId)
-        || (action.kind === 'force_upgrade' && prepared.expected.forceBasisOperationId !== card.upgradeBlocked?.forceBasisOperationId)) throw new Error('APPCENTER_BINDING_CHANGED')
+      if (!canExecute() || prepared.command.app_id !== card.appId || prepared.command.app_version !== (['install', 'upgrade', 'force_upgrade'].includes(legacyKind) ? card.candidateVersion : card.installedVersion)
+        || (legacyKind === 'force_upgrade') !== Boolean(prepared.expected.forceBasisOperationId)
+        || (legacyKind === 'force_upgrade' && prepared.expected.forceBasisOperationId !== legacyCard.upgradeBlocked?.forceBasisOperationId)) throw new Error('APPCENTER_BINDING_CHANGED')
       const record: PendingCommand = { key: input.idempotencyKey, body: JSON.stringify({ schemaVersion: 1, prepared }), operationId: null }
       parsePending(record, active.scope)
       await storage.put(active, record); current(generation)

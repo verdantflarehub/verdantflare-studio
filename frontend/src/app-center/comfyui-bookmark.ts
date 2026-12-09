@@ -1,6 +1,7 @@
 import { AppCenterError } from './controller.ts'
 import { dashboardLocation } from '../app-dashboard/routes.ts'
 import type { AppCenterCard, AppCenterView } from './schema.generated'
+import { openIntentV2 } from './v2-client.ts'
 
 export interface ComfyUIBookmark { alias: string }
 const fail = (code: string): never => { throw new AppCenterError(409, code) }
@@ -20,20 +21,20 @@ export function comfyuiBookmark(route: string): ComfyUIBookmark | null {
 }
 
 export function comfyuiManagementCard(view: AppCenterView): AppCenterCard {
-  const matches = view.items.filter(card => card.appId === 'comfyui' && card.installation?.state === 'installed')
+  const matches = view.items.filter(card => card.appId === 'comfyui' && card.state !== 'not_installed' && card.installedVersion !== null)
   if (matches.length > 1) return fail('LEGACY_ENTRY_AMBIGUOUS')
   const card = matches[0]
   if (!card) return fail('APPCENTER_OPEN_UNAVAILABLE')
   const open = card.actions.find(action => action.kind === 'open')
   if (!open?.enabled) return fail(open?.reasonCode ?? 'APPCENTER_OPEN_UNAVAILABLE')
-  if (card.installationQuality !== 'known' || card.entry?.transport !== 'dashboard' || open.entryId !== card.entry.entryId) {
+  if (card.openBinding?.transport !== 'dashboard' || openIntentV2(card, view.stale) === 'unavailable') {
     return fail('APPCENTER_OPEN_UNAVAILABLE')
   }
   return card
 }
 
 export function comfyuiManagementLocation(card: AppCenterCard) {
-  if (!card.installation) return fail('APPCENTER_OPEN_UNAVAILABLE')
+  if (!card.openBinding || card.state === 'not_installed') return fail('APPCENTER_OPEN_UNAVAILABLE')
   return dashboardLocation(card.appId)
 }
 

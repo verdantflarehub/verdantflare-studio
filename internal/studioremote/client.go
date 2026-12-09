@@ -77,9 +77,10 @@ func Allowed(method, path string) bool {
 		}
 	}
 	switch path {
-	case "/studio/appcenter/v1/view":
+	case "/studio/appcenter/v1/view", "/studio/appcenter/v2/view":
 		return method == "GET"
-	case "/studio/appcenter/v1/open", "/studio/appcenter/v1/commands/prepare", "/studio/appcenter/v1/commands":
+	case "/studio/appcenter/v1/open", "/studio/appcenter/v1/commands/prepare", "/studio/appcenter/v1/commands",
+		"/studio/appcenter/v2/open", "/studio/appcenter/v2/refresh", "/studio/appcenter/v2/commands":
 		return method == "POST"
 	}
 	if appSnapshotPath.MatchString(path) {

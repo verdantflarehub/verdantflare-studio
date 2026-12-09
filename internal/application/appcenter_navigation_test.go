@@ -94,9 +94,9 @@ func TestNavigationConsumesAppCenterAndKeepsPreferences(t *testing.T) {
 			case "stopped":
 				facts.Items[0].Service.State = "stopped"
 			case "blocking":
-				facts.Items[0].Operation.Blocking = true
+				facts.Items[0].Operation = appcenter.Operation{CanRead: true, OperationID: appcenter.Text("00000000-0000-7000-8000-000000000006"), Protocol: appcenter.Text("lifecycle"), Status: appcenter.Text("running"), UpdatedAt: &now}
 			case "unknown":
-				facts.Items[0].Service.Quality = "unknown"
+				facts.Items[0].Service.State = "unknown"
 			case "removed":
 				facts.Items[0].Installation.State = "removed"
 			}

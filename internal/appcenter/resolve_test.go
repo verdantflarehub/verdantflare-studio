@@ -41,7 +41,7 @@ func TestAppCenterSharedRules(t *testing.T) {
 				in := input(v)
 				in.Facts.Items = slices.Clone(in.Facts.Items)
 				in.Facts.Items[0].AppID = app
-				if in.Facts.Items[0].Origin == "catalog" {
+				if strings.HasPrefix(in.Facts.Items[0].CardKey, "catalog:") {
 					in.Facts.Items[0].CardKey = "catalog:" + app
 				}
 				if string(in.Facts.Items[0].Catalog) != "null" {
@@ -142,7 +142,7 @@ func TestUninstalledPrimaryPreservesAdmissionDenial(t *testing.T) {
 					t.Fatalf("admission denial changed: %+v", a)
 				}
 			}
-			f.Service.Quality = "unknown"
+			f.Service.State = "unknown"
 			out, err = Resolve(in)
 			if err != nil || out.Items[0].PrimaryActionID != "refresh" {
 				t.Fatal("unknown facts must still require refresh", err)
@@ -196,5 +196,10 @@ func TestAppCenterDecoderRejectsAmbiguityAndLeaks(t *testing.T) {
 	raw, _ = json.Marshal(view)
 	if bytes.Contains(raw, []byte(`"workloadUID":`)) || bytes.Contains(raw, []byte(`"catalog":`)) {
 		t.Fatal("internal facts leaked into view")
+	}
+	for _, retired := range []string{`"origin":`, `"installationQuality":`, `"quality":`, `"blocking":`, `"phase":`, `"RECOVERY_REQUIRED"`} {
+		if bytes.Contains(raw, []byte(retired)) {
+			t.Fatalf("retired v1 field leaked into view: %s", retired)
+		}
 	}
 }

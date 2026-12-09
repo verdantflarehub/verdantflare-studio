@@ -6,6 +6,22 @@ import type { AppCenterCard, AppCenterView } from './schema.generated'
 export type LegacyAdapterID = 'image-iframe-v1' | 'video-iframe-v1' | 'blender-host-v1'
 export interface LegacyTarget { adapterId: LegacyAdapterID; route: string; cardKey?: string; appId?: string }
 export interface LegacyOpened { schemaVersion: 1; transport: 'legacy'; adapterId: LegacyAdapterID; bindingId: string; bindingRevision: string; route: string; resourceBase?: string; mcpOrigin?: string }
+type LegacyCompatCard = AppCenterCard & {
+  bindingRevision?: string
+  entry?: { transport: string; entryId: string; availability?: string } | null
+}
+const adapterAppIds: Record<LegacyAdapterID, readonly string[]> = {
+  'image-iframe-v1': ['image-mcp', 'image-mcp-server', 'image-sr'],
+  'video-iframe-v1': ['video-mcp', 'video-mcp-server'],
+  'blender-host-v1': ['blender'],
+}
+function cardMatchesAdapter(card: LegacyCompatCard, adapterId: LegacyAdapterID): boolean {
+  if (card.entry) return card.entry.transport === 'legacy' && card.entry.entryId === adapterId
+  return adapterAppIds[adapterId].includes(card.appId)
+}
+export function legacyCardRevision(card: LegacyCompatCard): string {
+  return card.bindingRevision ?? card.revision
+}
 const id = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/
 const mediaPath = /^\/dashboard(?:\/tasks\/[a-zA-Z0-9_-]+)?(?:#(?:tasks|models|mcp))?$/
 export const srPath = /^\/sr(?:\/new|\/tasks\/[a-zA-Z0-9_-]+)?$/
@@ -109,7 +125,7 @@ export function legacyAppLocation(opened: Pick<LegacyOpened, 'adapterId' | 'rout
 }
 
 export function selectLegacyCard(view: AppCenterView, target: LegacyTarget): AppCenterCard {
-  let matches = view.items.filter(card => card.entry?.transport === 'legacy' && card.entry.entryId === target.adapterId
+  let matches = (view.items as LegacyCompatCard[]).filter(card => cardMatchesAdapter(card, target.adapterId)
     && (!target.cardKey || target.cardKey === card.cardKey))
   if (matches.length > 1 && target.appId) {
     const byApp = matches.filter(card => card.appId === target.appId || (target.appId === 'image-mcp' && card.appId === 'image-mcp-server'))
@@ -121,7 +137,7 @@ export function selectLegacyCard(view: AppCenterView, target: LegacyTarget): App
 }
 
 export function legacyAdapterCardCount(items: readonly AppCenterCard[], adapterId: LegacyAdapterID, appId?: string): number {
-  return items.filter(c => c.entry?.transport === 'legacy' && c.entry.entryId === adapterId
+  return (items as readonly LegacyCompatCard[]).filter(c => cardMatchesAdapter(c, adapterId)
     && (adapterId !== 'image-iframe-v1' || !appId || c.appId === appId)).length
 }
 
@@ -132,13 +148,15 @@ export function createLegacyClient(fetcher: typeof fetch = fetch, desktop = type
     await fetcher(opened.resourceBase, { method: 'DELETE', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000) }).catch(() => undefined)
   }
   return { close, async open(view: AppCenterView, card: AppCenterCard, signal?: AbortSignal): Promise<LegacyOpened> {
-    const entry = card.entry
+    const compat = card as LegacyCompatCard
+    const entry = compat.entry
+    const rev = legacyCardRevision(compat)
     if (!entry || entry.transport !== 'legacy') throw new AppCenterError(409, 'APPCENTER_OPEN_UNAVAILABLE')
     if (desktop && !['image-iframe-v1', 'video-iframe-v1', 'blender-host-v1'].includes(entry.entryId)) throw new AppCenterError(409, 'HOST_UNSUPPORTED')
     const localPrefix = entry.entryId === 'blender-host-v1' ? '/studio/legacy-blender' : '/studio/legacy-media'
     const response = await fetcher(desktop ? localPrefix : '/studio/appcenter/v1/open', { method: 'POST', credentials: desktop ? 'omit' : 'same-origin', cache: 'no-store', redirect: 'error', signal,
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ schemaVersion: 1, cardKey: card.cardKey, entryId: entry.entryId,
-        expectedViewRevision: view.revision, expectedBindingRevision: card.bindingRevision }) })
+        expectedViewRevision: view.revision, expectedBindingRevision: rev }) })
     const resourceBase = desktop ? localPrefix + '/' + response.headers.get('X-Studio-Legacy-Workspace') : undefined
     const mcpOrigin = desktop && entry.entryId === 'blender-host-v1' ? response.headers.get('X-Studio-Legacy-Origin') : undefined
     if (!response.body || response.headers.get('Content-Type')?.split(';')[0].trim() !== 'application/json') {
@@ -158,7 +176,7 @@ export function createLegacyClient(fetcher: typeof fetch = fetch, desktop = type
       if (mcpOrigin !== undefined && !validStudioOrigin(mcpOrigin)) throw new AppCenterError(502, 'APPCENTER_INVALID_OPEN')
       if (!value || Object.keys(value).sort().join(',') !== 'adapterId,bindingId,bindingRevision,route,schemaVersion,transport'
         || value.schemaVersion !== 1 || value.transport !== 'legacy' || value.adapterId !== entry.entryId
-        || typeof value.bindingId !== 'string' || !id.test(value.bindingId) || value.bindingRevision !== card.bindingRevision
+        || typeof value.bindingId !== 'string' || !id.test(value.bindingId) || value.bindingRevision !== rev
         || typeof value.route !== 'string') throw new AppCenterError(502, 'APPCENTER_INVALID_OPEN')
       const target = legacyTarget(value.route)
       if (!target || target.adapterId !== value.adapterId || target.cardKey || target.route !== value.route) throw new AppCenterError(502, 'APPCENTER_INVALID_OPEN')

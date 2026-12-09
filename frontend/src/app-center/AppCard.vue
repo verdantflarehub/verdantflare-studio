@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import type { AppCenterCard } from './schema.generated'
-import { actionLabels, displayStatusLabel, reasonLabel } from './labels'
+import { actionButtonLabel, displayStatusLabel, factLabel, reasonLabel } from './labels'
 import AppIcon from './AppIcon.vue'
 import { publisherLabel, resourceLabel } from './presentation'
 import { managementActions, versionLabel } from './card-actions'
 import { blockedStatus, upgradeBlocked } from './force-upgrade'
+import { openIntentV2 } from './v2-client'
+
 const props = defineProps<{ card: AppCenterCard; stale: boolean; menuOpen: boolean }>()
-const emit = defineEmits<{ action: [card: AppCenterCard, actionId: string]; menu: [key: string] }>()
+const emit = defineEmits<{ action: [card: AppCenterCard, actionKind: string]; menu: [key: string] }>()
 const menuId = useId(), root = ref<HTMLElement>(), trigger = ref<HTMLButtonElement>(), menu = ref<HTMLElement>()
 const management = computed(() => managementActions(props.card, props.stale))
 const blocked = computed(() => upgradeBlocked(props.card, props.stale))
+
 function close(restore = false) { emit('menu', ''); if (restore) trigger.value?.focus() }
 async function open(last = false) {
   emit('menu', props.card.cardKey)
@@ -32,41 +35,40 @@ document.addEventListener('pointerdown', outside)
 document.addEventListener('focusin', outside)
 onBeforeUnmount(() => { document.removeEventListener('pointerdown', outside); document.removeEventListener('focusin', outside) })
 watch(() => management.value.length, length => { if (!length && props.menuOpen) close() })
+
 function manage(item: ReturnType<typeof managementActions>[number]) {
   if (!item.enabled || !item.id) return
   close(true); emit('action', props.card, item.id)
 }
-const openAction = computed(() => props.card.actions.find(action => action.kind === 'open'))
-const primary = computed(() => {
-  // D1 Option A: installed cards keep "打开" (open) as primary whenever available.
-  if (props.card.installation && props.card.installation.state !== 'removed' && openAction.value) {
-    return openAction.value
-  }
-  const fallback = props.card.actions.find(action => action.id === props.card.primaryActionId)
-  if (fallback && ['detail', 'progress', 'refresh'].includes(fallback.kind)) return undefined
-  return fallback
-})
-const inlineStateAction = computed(() => {
-  if (!props.card.installation || props.card.installation.state === 'removed') return undefined
-  if (props.card.statusCode === 'STOPPED') {
-    const start = props.card.actions.find(action => action.kind === 'start')
-    if (start && start.id !== primary.value?.id) return start
-  }
-  if (['DEGRADED', 'SERVICE_ABSENT', 'INSTALLATION_FAILED', 'RECOVERY_REQUIRED'].includes(props.card.statusCode)) {
-    const restart = props.card.actions.find(action => action.kind === 'restart')
-    if (restart && restart.id !== primary.value?.id) return restart
-  }
-  return undefined
-})
+
+const primary = computed(() => props.card.actions.find(action => action.placement === 'primary'))
+const inlineActions = computed(() => props.card.actions.filter(action => action.placement === 'inline'))
 const upgradeAction = computed(() => props.card.actions.find(action => action.kind === 'upgrade'))
-const lastKnownStatus = ref('')
-watch(() => props.card.statusCode, code => {
-  if (code && code !== 'STATE_UNKNOWN') lastKnownStatus.value = displayStatusLabel(code)
-}, { immediate: true })
-const statusText = computed(() => props.stale ? '待刷新' : displayStatusLabel(props.card.statusCode, lastKnownStatus.value))
-const disabled = computed(() => !primary.value?.enabled || props.stale)
-const hint = computed(() => props.stale ? '当前信息已过期，请刷新' : reasonLabel(primary.value?.reasonCode ?? null))
-const installRestriction = computed(() => props.card.statusCode === 'NOT_INSTALLED' && primary.value?.kind === 'install' && disabled.value ? hint.value : '')
+const primaryOpenIntent = computed(() => primary.value?.kind === 'open' ? openIntentV2(props.card, props.stale) : null)
+
+const statusText = computed(() => {
+  if (props.stale) return '待刷新'
+  if (props.card.state === 'processing' && props.card.progress) {
+    return `${factLabel(props.card.progress.verb)} · ${factLabel(props.card.progress.step)} (${props.card.progress.stepIndex}/3)`
+  }
+  return displayStatusLabel(props.card.state)
+})
+
+const disabled = computed(() => {
+  if (!primary.value || props.stale || !primary.value.enabled) return true
+  if (primary.value.kind === 'open') return primaryOpenIntent.value === 'unavailable'
+  return false
+})
+
+const hint = computed(() => {
+  if (props.stale) return '当前信息已过期，请刷新'
+  if (primary.value?.kind === 'open' && primary.value.enabled && primaryOpenIntent.value === 'unavailable') {
+    return reasonLabel(props.card.stateReason ?? 'APPCENTER_OPEN_UNAVAILABLE')
+  }
+  return reasonLabel(primary.value?.reasonCode ?? null)
+})
+
+const installRestriction = computed(() => props.card.state === 'not_installed' && primary.value?.kind === 'install' && disabled.value ? hint.value : '')
 </script>
 
 <template>
@@ -74,23 +76,23 @@ const installRestriction = computed(() => props.card.statusCode === 'NOT_INSTALL
     <div class="card-top">
       <button class="appcenter-icon-button" :aria-label="`查看 ${card.display.name} 详情`" @click="emit('action', card, 'detail')"><AppIcon :icon-ref="card.display.iconRef" /></button>
       <div><button class="app-title" @click="emit('action', card, 'detail')">{{ card.display.name }}</button>
-        <div class="brand-version"><span>{{ publisherLabel(card.display.publisherId) }}</span><span>{{ versionLabel(card) }}</span><span v-if="upgradeAction && card.candidateVersion" class="upgrade-badge">→ {{ card.candidateVersion }}</span></div>
+        <div class="brand-version"><span>{{ publisherLabel(card.display.publisherId) }}</span><span>{{ versionLabel(card) }}</span><span v-if="(card.updateAvailable || upgradeAction) && card.candidateVersion" class="upgrade-badge">→ {{ card.candidateVersion }}</span></div>
       </div>
     </div>
     <p class="card-desc">{{ card.display.description || '暂无应用说明' }}</p>
-    <p v-if="card.statusCode === 'NOT_INSTALLED' && card.display.disabledReason" class="card-disabled-reason">{{ card.display.disabledReason }}</p>
+    <p v-if="card.state === 'abnormal' && card.stateMessage" class="card-disabled-reason">{{ card.stateMessage }}</p>
+    <p v-if="card.state === 'not_installed' && card.display.disabledReason" class="card-disabled-reason">{{ card.display.disabledReason }}</p>
     <p v-if="installRestriction && installRestriction !== card.display.disabledReason" class="card-disabled-reason" role="status">{{ installRestriction }}</p>
     <div v-if="card.display.resourceTags.length || card.display.models?.length" class="tags appcenter-tags"><span v-for="tag in card.display.resourceTags" :key="tag.kind" class="tag">{{ resourceLabel(tag.kind) }} {{ tag.value }} {{ tag.unit }}</span><span v-if="card.display.models?.length" class="tag">{{ card.display.models.length }} 项声明模型</span></div>
     <div class="card-foot">
       <span v-if="blocked" class="status blocked" :title="`目标版本 ${blocked.appVersion}`"><i class="dot" />{{ blockedStatus(blocked) }}</span>
-      <span v-else class="status" :class="{ running: card.statusCode === 'READY' && !stale }"><i class="dot" :class="{ on: card.statusCode === 'READY' && !stale }" />{{ statusText }}</span>
+      <span v-else class="status" :class="{ running: card.state === 'running' && !stale }"><i class="dot" :class="{ on: card.state === 'running' && !stale }" />{{ statusText }}</span>
       <div ref="root" class="card-actions">
-        <button v-if="inlineStateAction" class="btn upgrade-btn" :disabled="!inlineStateAction.enabled || stale" :title="stale ? '当前信息已过期，请刷新' : reasonLabel(inlineStateAction.reasonCode)" @click="emit('action', card, inlineStateAction.id)">{{ actionLabels[inlineStateAction.kind] }}</button>
-        <button v-if="upgradeAction && primary?.id !== upgradeAction.id" class="btn upgrade-btn" :disabled="!upgradeAction.enabled || stale" :title="stale ? '当前信息已过期，请刷新' : reasonLabel(upgradeAction.reasonCode)" @click="emit('action', card, upgradeAction.id)">{{ card.upgradeBlocked ? '重试升级' : actionLabels.upgrade }}</button>
-        <button v-if="primary" class="btn" :disabled="disabled" :title="hint" @click="emit('action', card, primary.id)">{{ actionLabels[primary.kind] }}</button>
+        <button v-for="inline in inlineActions" :key="inline.kind" class="btn upgrade-btn" :disabled="!inline.enabled || stale" :title="stale ? '当前信息已过期，请刷新' : reasonLabel(inline.reasonCode)" @click="emit('action', card, inline.kind)">{{ actionButtonLabel(inline, Boolean(blocked)) }}</button>
+        <button v-if="primary" class="btn" :disabled="disabled" :title="hint" @click="emit('action', card, primary.kind)">{{ actionButtonLabel(primary, Boolean(blocked)) }}</button>
         <button v-if="management.length" ref="trigger" class="btn menu-trigger" :aria-label="`${card.display.name} 管理操作`" aria-haspopup="menu" :aria-expanded="menuOpen" :aria-controls="menuId" @click="menuOpen ? close(true) : open()" @keydown.down.prevent="open()" @keydown.up.prevent="open(true)" @keydown.esc.prevent="close(true)">▾</button>
         <div v-if="menuOpen && management.length" :id="menuId" ref="menu" class="management-menu" role="menu" :aria-label="`${card.display.name} 管理操作`" @keydown="menuKey">
-          <button v-for="item in management" :key="item.kind" role="menuitem" :class="{ danger: item.kind === 'force_upgrade' }" :aria-disabled="!item.enabled" :title="item.reason" @click="manage(item)"><span>{{ item.label }}</span><small v-if="!item.enabled">{{ item.reason }}</small></button>
+          <button v-for="item in management" :key="item.kind" role="menuitem" :class="{ danger: item.kind === 'force_upgrade' || item.kind === 'remove' }" :aria-disabled="!item.enabled" :title="item.reason" @click="manage(item)"><span>{{ item.label }}</span><small v-if="!item.enabled">{{ item.reason }}</small></button>
         </div>
       </div>
     </div>

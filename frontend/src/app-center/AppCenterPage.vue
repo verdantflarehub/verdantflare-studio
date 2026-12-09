@@ -5,23 +5,24 @@ import { useHostStore } from '../platform/hostStore'
 import { useAppCenterStore } from './store'
 import { selectCards } from './controller'
 import { directoryLocation, directoryView } from './directory-route'
-import { actionLabels, reasonLabel } from './labels'
+import { actionButtonLabel, actionLabels, reasonLabel } from './labels'
 import type { AppCenterCard } from './schema.generated'
 import AppCard from './AppCard.vue'
 import AppCommandConfirm from './AppCommandConfirm.vue'
 import AppForceUpgradeConfirm from './AppForceUpgradeConfirm.vue'
+import StoppedAppInterstitial from './StoppedAppInterstitial.vue'
 import { versionLabel } from './card-actions'
+import { upgradeBlocked } from './force-upgrade'
+import { openIntentV2 } from './v2-client'
 import AppDashboardWorkspace from '../app-dashboard/AppDashboardWorkspace.vue'
 import { createDashboardWebClient } from '../app-dashboard/web-client'
 import { dashboardLocation } from '../app-dashboard/routes'
 import AppInstallDetail from './AppInstallDetail.vue'
-import AppCommandRecovery from './AppCommandRecovery.vue'
 import LegacyWorkspace from './LegacyWorkspace.vue'
 import AppRuntimeNotice from './AppRuntimeNotice.vue'
 import ComfyUIBookmarkWorkspace from './ComfyUIBookmarkWorkspace.vue'
 import { comfyuiBookmark } from './comfyui-bookmark'
-import { createLegacyClient, legacyAdapterCardCount, legacyAppLocation, legacyTarget, selectLegacyCard } from './legacy'
-import type { LegacyOpened } from './legacy'
+import { legacyTarget, selectLegacyCard } from './legacy'
 
 const host = useHostStore(), store = useAppCenterStore(), route = useRoute(), router = useRouter()
 store.setVisible('directory', true)
@@ -33,19 +34,37 @@ watch(() => [route.path, route.query.view, route.query.q] as const, ([path, view
   }
 }, { immediate: true })
 const returnLocation = computed(() => directoryLocation(filter.value))
-const confirmation = ref<{ card: AppCenterCard; actionId: string; kind: string; scope: string; impact: string } | null>(null)
+
+const confirmation = ref<{
+  card: AppCenterCard
+  kind: string
+  title: string
+  scope: string
+  impact: string
+  purgeDataAvailable?: boolean
+} | null>(null)
+const confirmationBlockedBasis = computed(() =>
+  confirmation.value?.kind === 'force_upgrade' ? upgradeBlocked(confirmation.value.card, false) : null,
+)
 const submitting = ref(false)
-async function confirmCommand() {
+async function confirmCommand(options?: { purgeData?: boolean }) {
   const pending = confirmation.value
   if (!pending || submitting.value) return
-  if (pending.scope !== JSON.stringify(store.state.value?.scope) || !store.canExecute(pending.card.cardKey, pending.actionId, pending.card.bindingRevision)) {
-    confirmation.value = null; message.value = reasonLabel('APPCENTER_BINDING_CHANGED'); return
+  if (pending.scope !== JSON.stringify(store.state.value?.scope) || !store.canExecute(pending.card.cardKey, pending.kind, pending.card.revision)) {
+    confirmation.value = null; message.value = reasonLabel('STALE_REVISION'); return
   }
   submitting.value = true
-  try { await store.execute(pending.card, pending.actionId); message.value = '' }
-  catch (error) { message.value = reasonLabel(error instanceof Error ? error.message : 'APPCENTER_SUBMISSION_UNKNOWN') }
-  finally { submitting.value = false; confirmation.value = null }
+  try {
+    await store.execute(pending.card, pending.kind, options)
+    message.value = ''
+  } catch (error) {
+    message.value = reasonLabel(error instanceof Error ? error.message : 'APPCENTER_SUBMISSION_UNKNOWN')
+  } finally {
+    submitting.value = false
+    confirmation.value = null
+  }
 }
+
 const manualRefreshing = ref(false)
 async function refreshPage() {
   if (manualRefreshing.value) return
@@ -57,6 +76,7 @@ async function refreshPage() {
     manualRefreshing.value = false
   }
 }
+
 const selectedKey = computed(() => typeof route.query.card === 'string' ? route.query.card : '')
 const selected = computed(() => store.state.value?.items.find(card => card.cardKey === selectedKey.value))
 const legacy = computed(() => {
@@ -65,36 +85,98 @@ const legacy = computed(() => {
 })
 const businessRoute = computed(() => ['app-dashboard', 'app-dashboard-legacy', 'app-instance'].includes(String(route.name)) && !legacy.value.target && !legacy.value.error)
 const installationId = computed(() => typeof route.params.appId === 'string' ? route.params.appId : typeof route.params.installationId === 'string' ? route.params.installationId : '')
-// The card behind the open App page, used only to explain a stopped service.
+
+function matchesRuntimeTarget(card: AppCenterCard, id: string): boolean {
+  if (!id || card.state === 'not_installed' || card.installedVersion === null) return false
+  return card.openBinding?.installationId === id || card.appId === id
+}
+
 const runtimeCard = computed(() => {
   const view = store.state.value
   if (!view || store.state.status === 'error') return null
   if (legacy.value.target) { try { return selectLegacyCard(view, legacy.value.target) } catch { return null } }
   if (!businessRoute.value) return null
-  const id = installationId.value
-  return view.items.find(card => card.installation?.installationId === id || (card.appId === id && card.installation?.state === 'installed')) ?? null
+  return view.items.find(card => matchesRuntimeTarget(card, installationId.value)) ?? null
 })
+
+// Stopped-app host interstitial: never opens a Dashboard session while stopped;
+// authorized managers can start the app and automatically enter once running.
+const pendingStartOpenAppId = ref('')
+const startingStoppedApp = ref(false)
+const stoppedInterstitialVisible = computed(() => {
+  if (!businessRoute.value) return false
+  const card = runtimeCard.value
+  if (!card) return false
+  if (card.state === 'stopped') return true
+  if (pendingStartOpenAppId.value === card.appId && card.state === 'processing') return true
+  return false
+})
+const dashboardActive = computed(() =>
+  businessRoute.value
+  && (store.state.status === 'error' || (store.state.value !== null && !stoppedInterstitialVisible.value)),
+)
+
+watch([businessRoute, () => host.connected], ([active, connected]) => {
+  if (active && connected && !store.state.value && store.state.status !== 'loading') {
+    void store.ensureView()
+  }
+  if (!active) {
+    pendingStartOpenAppId.value = ''
+    startingStoppedApp.value = false
+  }
+}, { immediate: true })
+
+watch(() => runtimeCard.value?.state, nextState => {
+  if (pendingStartOpenAppId.value && nextState && nextState !== 'stopped' && nextState !== 'processing') {
+    pendingStartOpenAppId.value = ''
+    startingStoppedApp.value = false
+  }
+})
+
+async function startAndOpenStoppedApp() {
+  const card = runtimeCard.value
+  if (!card || startingStoppedApp.value) return
+  pendingStartOpenAppId.value = card.appId
+  startingStoppedApp.value = true
+  message.value = ''
+  try {
+    await store.execute(card, 'start')
+  } catch (error) {
+    pendingStartOpenAppId.value = ''
+    message.value = reasonLabel(error instanceof Error ? error.message : 'APPCENTER_SUBMISSION_UNKNOWN')
+  } finally {
+    startingStoppedApp.value = false
+  }
+}
+
 const titles = computed(() => Object.fromEntries((store.state.value?.items ?? []).map(card => [card.appId, card.display.name])))
 const dashboardClient = createDashboardWebClient(location.origin)
-const legacyClient = createLegacyClient()
+
 async function authorizeDashboard(target: string, signal: AbortSignal): Promise<string> {
   await store.ensureView()
   if (signal.aborted) throw new Error('REQUEST_CANCELLED')
-  const matches = (store.state.value?.items ?? []).filter(item =>
-    item.installation?.installationId === target || (item.appId === target && item.installation?.state === 'installed')
-  )
+  const matches = (store.state.value?.items ?? []).filter(item => matchesRuntimeTarget(item, target))
   if (matches.length !== 1) throw new Error('APPCENTER_OPEN_UNAVAILABLE')
   const card = matches[0]
-  const action = card?.actions.find(item => item.kind === 'open')
-  if (!card?.installation || !action || !store.canExecute(card.cardKey, action.id, card.bindingRevision)) throw new Error('APPCENTER_OPEN_UNAVAILABLE')
-  return card.installation.installationId
+  if (!card.openBinding || openIntentV2(card, store.state.stale) !== 'open'
+    || !store.canExecute(card.cardKey, 'open', card.openBinding.bindingRevision)) {
+    throw new Error('APPCENTER_OPEN_UNAVAILABLE')
+  }
+  return card.openBinding.installationId
 }
+
 async function openDashboard(id: string, signal?: AbortSignal) {
-  const view = store.state.value, card = view?.items.find(item => item.installation?.installationId === id || (item.appId === id && item.installation?.state === 'installed'))
-  const action = card?.actions.find(item => item.kind === 'open')
-  if (!view || !card?.installation || !action?.entryId || !store.canExecute(card.cardKey, action.id, card.bindingRevision)) throw new Error('APPCENTER_OPEN_UNAVAILABLE')
-  const opened = await dashboardClient.openAppCenter({ schemaVersion: 1, cardKey: card.cardKey, entryId: action.entryId,
-    expectedViewRevision: view.revision, expectedBindingRevision: card.bindingRevision }, card.installation.installationId, signal)
+  const view = store.state.value
+  const card = view?.items.find(item => matchesRuntimeTarget(item, id))
+  if (!view || !card?.openBinding || openIntentV2(card, store.state.stale) !== 'open'
+    || !store.canExecute(card.cardKey, 'open', card.openBinding.bindingRevision)) {
+    throw new Error('APPCENTER_OPEN_UNAVAILABLE')
+  }
+  const opened = await dashboardClient.openAppCenterV2({
+    schemaVersion: 2,
+    cardKey: card.cardKey,
+    expectedBindingRevision: card.openBinding.bindingRevision,
+  }, card.openBinding.installationId, signal)
   const current = store.state.value
   if (signal?.aborted || !current || JSON.stringify(current.scope) !== JSON.stringify(view.scope)
     || opened.context.contextRevision !== view.scope.authorizationEpoch || opened.context.userId !== view.scope.userId
@@ -105,6 +187,7 @@ async function openDashboard(id: string, signal?: AbortSignal) {
   }
   return opened
 }
+
 const result = computed(() => selectCards(store.state.value, query.value, group.value, filter.value))
 const groups = computed(() => {
   const names = new Map((store.state.value?.groups ?? []).map(item => [item.id, item.label]))
@@ -143,86 +226,93 @@ const visibleSections = computed(() => {
       title: meta?.title ?? label,
       subtitle: meta?.subtitle ?? gid.toUpperCase(),
       order,
-      items: cardList
+      items: cardList,
     })
   }
   sections.sort((a, b) => a.order - b.order)
   return sections
 })
+
 let listScroll = 0
 function back() { void router.replace(returnLocation.value) }
-async function perform(card: AppCenterCard, actionId: string) {
-  const action = card.actions.find(item => item.id === actionId)
-  if (actionId === 'detail' || action?.kind === 'progress' && action.enabled) {
+
+async function perform(card: AppCenterCard, actionKind: string) {
+  if (actionKind === 'detail') {
     await router.push({ query: { ...route.query, card: card.cardKey } }); return
   }
-  if (action?.kind === 'refresh') { await store.refresh(); return }
+  if (actionKind === 'refresh') { await store.refresh(true); return }
+  const normalizedKind = actionKind === 'force_upgrade' ? 'upgrade' : actionKind === 'delete' ? 'remove' : actionKind
+  const action = card.actions.find(item => item.kind === normalizedKind)
   if (!action) return
-  if (!store.canExecute(card.cardKey, actionId, card.bindingRevision)) {
+
+  if (normalizedKind === 'open') {
+    let targetCard = card
     if (store.state.stale) {
       await store.refresh()
       const freshCard = store.state.value?.items.find(item => item.cardKey === card.cardKey)
-      if (freshCard) {
-        card = freshCard
-        const freshAction = card.actions.find(item => item.id === actionId)
-        if (!freshAction || !store.canExecute(card.cardKey, actionId, card.bindingRevision)) {
-          message.value = reasonLabel(freshAction?.reasonCode ?? (action.kind === 'open' ? 'APPCENTER_OPEN_UNAVAILABLE' : '')) || '应用状态已更新，请重新操作。'
-          return
-        }
-      } else {
-        message.value = reasonLabel('APPCENTER_OPEN_UNAVAILABLE')
+      if (!freshCard) { message.value = reasonLabel('APPCENTER_OPEN_UNAVAILABLE'); return }
+      targetCard = freshCard
+    }
+    const intent = openIntentV2(targetCard, store.state.stale)
+    if (intent === 'unavailable' || !targetCard.openBinding) {
+      const openAction = targetCard.actions.find(item => item.kind === 'open')
+      message.value = reasonLabel(openAction?.reasonCode ?? targetCard.stateReason ?? 'APPCENTER_OPEN_UNAVAILABLE')
+      return
+    }
+    store.pinOpen(targetCard.openBinding.installationId, targetCard.openBinding.bindingRevision)
+    const failed = await router.push(dashboardLocation(targetCard.appId))
+    if (failed) store.takeOpenBinding(targetCard.openBinding.installationId)
+    return
+  }
+
+  if (!store.canExecute(card.cardKey, normalizedKind, card.revision)) {
+    if (store.state.stale) {
+      await store.refresh()
+      const freshCard = store.state.value?.items.find(item => item.cardKey === card.cardKey)
+      if (!freshCard) { message.value = reasonLabel('APPCENTER_OPEN_UNAVAILABLE'); return }
+      card = freshCard
+      const freshAction = card.actions.find(item => item.kind === normalizedKind)
+      if (!freshAction || !store.canExecute(card.cardKey, normalizedKind, card.revision)) {
+        message.value = reasonLabel(freshAction?.reasonCode ?? 'STALE_REVISION')
         return
       }
     } else {
-      const code = action.reasonCode ?? (action.kind === 'open' ? 'APPCENTER_OPEN_UNAVAILABLE' : '')
-      if (code) message.value = reasonLabel(code)
+      if (action.reasonCode) message.value = reasonLabel(action.reasonCode)
       return
     }
   }
-  if (['install', 'upgrade', 'start', 'stop', 'restart', 'delete', 'force_upgrade'].includes(action.kind)) {
+
+  if (['install', 'upgrade', 'start', 'stop', 'restart', 'remove'].includes(normalizedKind)) {
     const impacts: Record<string, string> = {
-      install: '将安装此版本的应用管理服务。',
+      install: action.variant === 'adopt'
+        ? '将接管现有部署并登记为受管安装。'
+        : action.variant === 'retry'
+          ? '将重试安装此版本的应用管理服务。'
+          : '将安装此版本的应用管理服务。',
       upgrade: '将使用 Market 发布的候选版本更新此应用管理服务，保留已有安装标识与持久化数据。',
       start: '将启动应用管理服务。',
-      stop: '将停止应用管理服务，相关业务可能暂时无法访问。此操作与关闭页面独立，不会批量停止工作实例；活动任务和依赖保护由服务端检查。', restart: '将重启应用管理服务，相关业务可能暂时中断。',
-      delete: '将移除此应用安装。项目资料、历史任务和产物保留，模型清理独立进行。请先保存当前工作；活动任务和依赖保护由服务端检查。',
+      stop: '将停止应用管理服务，相关业务可能暂时无法访问。此操作与关闭页面独立，不会批量停止工作实例；活动任务和依赖保护由服务端检查。',
+      restart: '将重启应用管理服务，相关业务可能暂时中断。',
+      remove: '将移除此应用安装。项目资料、历史任务和产物保留，模型清理独立进行。请先保存当前工作；活动任务和依赖保护由服务端检查。',
       force_upgrade: '',
     }
-    if (action.kind === 'force_upgrade' && !card.upgradeBlocked) return
+    const kind = actionKind === 'force_upgrade' ? 'force_upgrade' : normalizedKind
+    if (kind === 'force_upgrade' && !upgradeBlocked(card, store.state.stale)) return
     if (confirmation.value || submitting.value) return
-    confirmation.value = { card: structuredClone(card), actionId, kind: action.kind, scope: JSON.stringify(store.state.value?.scope), impact: impacts[action.kind] }
-    return
-  }
-  if (action.kind === 'open' && card.entry?.transport === 'dashboard' && card.installation) {
-    store.pinOpen(card.installation.installationId, card.bindingRevision)
-    const failed = await router.push(dashboardLocation(card.appId))
-    if (failed) store.takeOpenBinding(card.installation.installationId)
-    return
-  }
-  if (action.kind === 'open' && card.entry?.transport === 'legacy') {
-    const view = store.state.value
-    if (!view) return
-    let opened: LegacyOpened | undefined = undefined, adopted = false
-    try {
-      const result = await legacyClient.open(view, card, AbortSignal.timeout(30000))
-      opened = result
-      if (!store.state.value || JSON.stringify(store.state.value.scope) !== JSON.stringify(view.scope) || !store.canExecute(card.cardKey, action.id, card.bindingRevision)) throw new Error('APPCENTER_BINDING_CHANGED')
-      store.pinOpen(card.cardKey, card.bindingRevision, result)
-      const sameAdapterCount = legacyAdapterCardCount(view.items, result.adapterId, card.appId)
-      const failed = await router.push(legacyAppLocation(result, sameAdapterCount > 1 ? card.cardKey : undefined))
-      if (failed) store.takeOpenBinding(card.cardKey)
-      else adopted = true
-    } catch (error) {
-      message.value = reasonLabel(error instanceof Error ? error.message : 'APPCENTER_OPEN_UNAVAILABLE')
-    } finally {
-      if (opened && !adopted) void legacyClient.close(opened)
+    confirmation.value = {
+      card: structuredClone(card),
+      kind,
+      title: kind === 'force_upgrade' ? actionLabels.force_upgrade : actionButtonLabel(action, Boolean(upgradeBlocked(card, store.state.stale))),
+      scope: JSON.stringify(store.state.value?.scope),
+      impact: impacts[kind] ?? '',
+      purgeDataAvailable: normalizedKind === 'remove' ? Boolean(action.options?.purgeDataAvailable) : false,
     }
     return
   }
-  // The current directory delivery does not promise an unconnected mutation or
-  // entry adapter. This dispatcher will gain only the finite contracted kinds.
+
   message.value = '此操作暂不可用，请稍后重试。'
 }
+
 const directoryVisible = computed(() => !selectedKey.value && !businessRoute.value && !legacy.value.target && !legacy.value.comfyui && !legacy.value.error)
 watch(directoryVisible, async (visible, previous) => {
   if (!visible && previous) listScroll = window.scrollY
@@ -231,6 +321,7 @@ watch(directoryVisible, async (visible, previous) => {
 })
 watch(() => JSON.stringify([host.identity.user_id, host.identity.organization_id, host.identity.station_id]), () => {
   query.value = ''; group.value = 'all'; message.value = ''; menuKey.value = ''; confirmation.value = null; listScroll = 0
+  pendingStartOpenAppId.value = ''; startingStoppedApp.value = false
 })
 watch(() => JSON.stringify(store.state.value?.scope), () => { confirmation.value = null; menuKey.value = '' })
 watch([filter, group, query, selectedKey, businessRoute], () => { menuKey.value = '' })
@@ -241,7 +332,7 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
 
 <template>
   <main v-show="!businessRoute && !legacy.target && !legacy.comfyui && !legacy.error" class="main appcenter-page"><div class="workspace">
-    <header class="heading"><div class="heading-left"><h1>{{ filter === 'installed' ? '我的应用' : '所有应用' }}</h1><p>管理 Station 应用、安装与运行状态。</p></div><div class="heading-actions"><button class="btn" :disabled="manualRefreshing || host.sessionStatus === 'loading'" @click="refreshPage">{{ manualRefreshing || host.sessionStatus === 'loading' ? '刷新中…' : '刷新' }}</button></div></header>
+    <header class="heading"><div class="heading-left"><h1>{{ filter === 'installed' ? '我的应用' : '所有应用' }}</h1><p>管理 Station 应用、安装与运行状态。</p></div><div class="heading-actions"><button class="btn" :disabled="manualRefreshing || host.sessionStatus === 'loading'" @click="refreshPage">{{ manualRefreshing ? '刷新中…' : '刷新' }}</button></div></header>
     <div v-if="!host.connected" class="panel appcenter-message" role="status">
       <p v-if="host.sessionStatus === 'loading'">正在恢复登录状态…</p>
       <template v-else-if="host.sessionStatus === 'error'"><p>暂时无法连接 Station，请重试。</p><button class="btn" @click="host.init()">重试连接</button></template>
@@ -250,12 +341,8 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
     <template v-else>
       <p v-if="store.state.error" class="panel appcenter-message" role="alert">{{ reasonLabel(store.state.error) }}<span v-if="store.state.value"> 当前保留上次读取的信息，操作已暂停。</span></p>
       <p v-if="message" class="appcenter-message" role="status">{{ message }}</p>
-      <p v-if="store.commandState.error" class="panel appcenter-message" role="alert">{{ reasonLabel(store.commandState.error) }}</p>
-      <AppCommandRecovery v-if="!selectedKey" :state="store.commandState" :titles="titles" @resume="store.resumeCommand" @dismiss="store.dismissCommand" />
       <template v-if="selectedKey">
-        <AppInstallDetail v-if="selected" :card="selected" :stale="store.state.stale" :operation-progress="store.operationState" @refresh-operation="store.refresh(true)" :group-label="groups.find(item => item.id === selected?.display.groupId)?.label ?? '未分类'" @back="back" @action="perform">
-          <AppCommandRecovery :state="store.commandState" :titles="titles" :app-id="selected.appId" :except-operation-id="store.operationState.value?.operation_id" @resume="store.resumeCommand" @dismiss="store.dismissCommand" />
-        </AppInstallDetail>
+        <AppInstallDetail v-if="selected" :card="selected" :stale="store.state.stale" @refresh-operation="store.refresh(true)" :group-label="groups.find(item => item.id === selected?.display.groupId)?.label ?? '未分类'" @back="back" @action="perform" />
         <div v-else class="panel appcenter-message"><p>此应用已不在当前列表中，请返回后刷新。</p><button class="btn" @click="back">返回应用中心</button></div>
       </template>
       <section v-else class="catalog-section">
@@ -289,16 +376,26 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
       </section>
     </template>
   </div></main>
-  <AppDashboardWorkspace :active="businessRoute" :installation-id="installationId" :titles="titles"
+  <main v-if="stoppedInterstitialVisible && runtimeCard" class="main appcenter-page"><div class="workspace">
+    <p v-if="message" class="panel appcenter-message" role="alert">{{ message }}</p>
+    <StoppedAppInterstitial
+      :app-name="runtimeCard.display.name"
+      :can-manage="Boolean(runtimeCard.actions.find(item => item.kind === 'start' && item.enabled))"
+      :starting="startingStoppedApp || runtimeCard.state === 'processing'"
+      @start="startAndOpenStoppedApp"
+      @back="back"
+    />
+  </div></main>
+  <AppDashboardWorkspace :active="dashboardActive" :installation-id="installationId" :titles="titles"
     :open-dashboard="openDashboard" :authorize-dashboard="authorizeDashboard" :return-location="returnLocation">
-    <template #notice><AppRuntimeNotice :card="runtimeCard" @start="id => runtimeCard && perform(runtimeCard, id)" /></template>
+    <template #notice><AppRuntimeNotice :card="runtimeCard" @start="kind => runtimeCard && perform(runtimeCard, kind)" /></template>
   </AppDashboardWorkspace>
   <LegacyWorkspace :target="legacy.target" :route-error="legacy.error" :return-location="returnLocation">
-    <template #notice><AppRuntimeNotice :card="runtimeCard" @start="id => runtimeCard && perform(runtimeCard, id)" /></template>
+    <template #notice><AppRuntimeNotice :card="runtimeCard" @start="kind => runtimeCard && perform(runtimeCard, kind)" /></template>
   </LegacyWorkspace>
   <ComfyUIBookmarkWorkspace :target="legacy.comfyui" :return-location="returnLocation" />
-  <AppForceUpgradeConfirm v-if="confirmation?.kind === 'force_upgrade' && confirmation.card.upgradeBlocked" :name="confirmation.card.display.name" :current-version="confirmation.card.installedVersion ?? '版本待确认'" :target-version="confirmation.card.upgradeBlocked.appVersion" :basis="confirmation.card.upgradeBlocked" :busy="submitting" @confirm="confirmCommand" @cancel="confirmation = null" />
-  <AppCommandConfirm v-else-if="confirmation" :title="actionLabels[confirmation.kind]" :name="confirmation.card.display.name" :version="confirmation.kind === 'install' ? confirmation.card.candidateVersion ?? '版本待确认' : confirmation.kind === 'upgrade' ? `${confirmation.card.installedVersion ?? '版本待确认'} → ${confirmation.card.candidateVersion ?? '版本待确认'}` : versionLabel(confirmation.card)" :installation-id="confirmation.card.installation?.installationId ?? null" :helm="confirmation.card.helm ?? null" :impact="confirmation.impact" :busy="submitting" @confirm="confirmCommand" @cancel="confirmation = null" />
+  <AppForceUpgradeConfirm v-if="confirmation?.kind === 'force_upgrade' && confirmationBlockedBasis" :name="confirmation.card.display.name" :current-version="confirmation.card.installedVersion ?? '版本待确认'" :target-version="confirmationBlockedBasis.appVersion" :basis="confirmationBlockedBasis" :busy="submitting" @confirm="confirmCommand()" @cancel="confirmation = null" />
+  <AppCommandConfirm v-else-if="confirmation" :title="confirmation.title" :name="confirmation.card.display.name" :version="confirmation.kind === 'install' ? confirmation.card.candidateVersion ?? '版本待确认' : confirmation.kind === 'upgrade' ? `${confirmation.card.installedVersion ?? '版本待确认'} → ${confirmation.card.candidateVersion ?? '版本待确认'}` : versionLabel(confirmation.card)" :installation-id="confirmation.card.openBinding?.installationId ?? null" :helm="null" :impact="confirmation.impact" :purge-data-available="confirmation.purgeDataAvailable" :busy="submitting" @confirm="confirmCommand" @cancel="confirmation = null" />
 </template>
 
 <style scoped>

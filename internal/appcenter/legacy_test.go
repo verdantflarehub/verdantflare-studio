@@ -34,7 +34,7 @@ func TestLegacyRegistryNeverCreatesInstallationsOrCrossScopeEntries(t *testing.T
 			scope := Scope{OrganizationID: "00000000-0000-7000-8000-000000000002", StationID: "00000000-0000-7000-8000-000000000003"}
 			key := "obs:" + strings.Repeat("b", 64)
 			binding := LegacyBinding{BindingID: "sample-old", AppID: "sample", OrganizationID: scope.OrganizationID, StationID: scope.StationID, ObservationKey: key, WorkloadUID: "00000000-0000-4000-8000-000000000005", AdapterID: "image-iframe-v1", BackendRevision: LegacyBackendRevision("image-iframe-v1", "http://sample.invalid:8000"), Route: "/market?image=%2Fdashboard%23tasks"}
-			facts := Facts{Scope: scope, Items: []Fact{{AppID: "sample", Origin: "observation", CardKey: key}}}
+			facts := Facts{Scope: scope, Items: []Fact{{AppID: "sample", CardKey: key}}}
 			registry := LegacyRegistry{SchemaVersion: 1, Revision: "sha256:" + strings.Repeat("a", 64), Records: []LegacyBinding{binding}}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -42,7 +42,7 @@ func TestLegacyRegistryNeverCreatesInstallationsOrCrossScopeEntries(t *testing.T
 			case "empty":
 				facts.Items = nil
 			case "installed":
-				facts.Items[0].Origin = "installation"
+				facts.Items[0].CardKey = "installation:original"
 				facts.Items[0].Installation = &Installation{State: "installed"}
 			case "other-scope":
 				registry.Records[0].OrganizationID = "00000000-0000-7000-8000-000000000099"
@@ -100,7 +100,7 @@ func TestLegacyRegistryRequiresExactInstalledResource(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			scope := Scope{OrganizationID: "00000000-0000-7000-8000-000000000002", StationID: "00000000-0000-7000-8000-000000000003"}
 			binding := LegacyBinding{BindingID: "original", AppID: "sample", OrganizationID: scope.OrganizationID, StationID: scope.StationID, ObservationKey: "obs:" + strings.Repeat("b", 64), WorkloadUID: "00000000-0000-4000-8000-000000000005", AdapterID: "image-iframe-v1", BackendRevision: LegacyBackendRevision("image-iframe-v1", "http://sample.invalid:8000"), Route: "/market?image=%2Fdashboard%23tasks"}
-			fact := Fact{AppID: "sample", Origin: "installation", CardKey: "installation:original", InstallationQuality: "known", Installation: &Installation{State: "installed"}, Service: CoreService{Service: Service{ObservationKey: Text(binding.ObservationKey)}, WorkloadUID: Text(binding.WorkloadUID)}}
+			fact := Fact{AppID: "sample", CardKey: "installation:original", Installation: &Installation{State: "installed"}, Service: CoreService{Service: Service{ObservationKey: Text(binding.ObservationKey)}, WorkloadUID: Text(binding.WorkloadUID)}}
 			switch scenario {
 			case "missing-uid":
 				fact.Service.WorkloadUID = nil
@@ -111,7 +111,7 @@ func TestLegacyRegistryRequiresExactInstalledResource(t *testing.T) {
 			case "other-key":
 				fact.Service.ObservationKey = Text("obs:" + strings.Repeat("c", 64))
 			case "unknown", "conflict":
-				fact.InstallationQuality = scenario
+				fact.Service.ReasonCode = Text("MULTIPLE_INSTALLATIONS")
 			case "pending", "failed", "removed":
 				fact.Installation.State = scenario
 			case "other-app":

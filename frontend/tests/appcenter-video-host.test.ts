@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { openMediaPreview, closeMediaPreview, validateMediaPreview, subscribeMediaPreview } from '../src/platform/media-preview.ts'
 import { mediaAdapter, legacyMediaHeaders, validMediaRequest, isImmutableMediaRequest, isVideoChannelFailure } from '../src/app-center/legacy-media.ts'
-import { videoPath } from '../src/app-center/legacy.ts'
+import { srPath, videoPath } from '../src/app-center/legacy.ts'
 import { videoPage, videoTaskLabel, videoTaskName } from '../src/app-center/legacy-video-navigation.ts'
 
 const source = readFileSync(new URL('../src/app-center/LegacyMediaHost.vue', import.meta.url), 'utf8').split('<script setup lang="ts">')[1].split('</script>')[0].replace(/^import .*$/gm, '')
@@ -60,7 +60,7 @@ function host(fetcher: typeof fetch = async () => Response.json({}), options: { 
   const deps = { defineProps: () => props, defineEmits: () => (name: string, data: any) => events.push([name, data]),
     ref: (value: any) => ({ value }), computed: (get: () => any) => ({ get value() { return get() } }), watch: () => {}, onMounted: (fn: () => void) => { mount = fn }, onBeforeUnmount: (fn: () => void) => { dispose = fn },
     mediaAdapter, legacyMediaHeaders, validMediaRequest, isImmutableMediaRequest, isVideoChannelFailure, hostContentPreferences,
-    videoPath, videoPage, videoTaskLabel, videoTaskName, openMediaPreview, closeMediaPreview, validateMediaPreview, fetchLegacyMedia: () => { throw Error('unexpected desktop fetch') },
+    srPath, videoPath, videoPage, videoTaskLabel, videoTaskName, openMediaPreview, closeMediaPreview, validateMediaPreview, fetchLegacyMedia: () => { throw Error('unexpected desktop fetch') },
     window: win, document: doc, location: { origin: 'https://studio.invalid' }, innerHeight: 1000, fetch: fetcher,
     MutationObserver: class { observe() {} disconnect() {} },
     requestAnimationFrame: (fn: FrameRequestCallback) => { callbacks.set(++next, fn); return next }, cancelAnimationFrame: (id: number) => callbacks.delete(id) }

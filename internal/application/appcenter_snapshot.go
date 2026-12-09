@@ -53,7 +53,7 @@ func (in snapshotInput) at(now time.Time, requestID string) appcenter.Facts {
 
 func (in snapshotInput) maxAge() time.Duration {
 	for _, item := range in.facts.Items {
-		if item.Origin != "installation" || item.Installation == nil || item.Installation.State != "installed" || item.Service.Quality == "known" {
+		if item.Installation == nil || item.Installation.State != "installed" || (item.Service.State != "unknown" && !appcenter.IsConflictReason(item.Service.ReasonCode)) {
 			continue
 		}
 		if len(in.metadata) > 0 {

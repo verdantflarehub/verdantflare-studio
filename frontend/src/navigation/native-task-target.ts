@@ -1,3 +1,4 @@
+import { snapshotExpired } from '../app-center/controller.ts'
 import { legacyAppLocation, legacyTarget, selectLegacyCard } from '../app-center/legacy.ts'
 import type { AppCenterView } from '../app-center/schema.generated'
 import type { AppTarget } from './app-target'
@@ -18,10 +19,15 @@ export function nativeTaskTarget(target: AppTarget) {
 export function nativeTaskLocation(target: AppTarget, view: AppCenterView, now: number, authorizationEpoch: string) {
   const legacy = nativeTaskTarget(target)
   if (!legacy) throw new Error('INVALID_NAVIGATION')
-  if (!Number.isFinite(now) || Date.parse(view.validUntil) <= now) throw new Error('APPCENTER_VIEW_EXPIRED')
+  if (snapshotExpired(view, now)) throw new Error('APPCENTER_VIEW_EXPIRED')
   if (view.scope.authorizationEpoch !== authorizationEpoch) throw new Error('CONTEXT_CHANGED')
   const card = selectLegacyCard(view, legacy)
-  if (card.appId !== target.appId || card.entry?.quality !== 'known' || card.entry.availability !== 'available'
-    || !card.actions.some(action => action.kind === 'open' && action.enabled && action.entryId === legacy.adapterId)) throw new Error('APPCENTER_OPEN_UNAVAILABLE')
+  const compatEntry = (card as { entry?: { availability?: string } | null }).entry
+  if (card.appId !== target.appId
+    || (compatEntry && compatEntry.availability !== undefined && compatEntry.availability !== 'available')
+    || (card.state !== undefined && card.state === 'not_installed')
+    || !card.actions.some(action => action.kind === 'open' && action.enabled && (!('entryId' in action) || (action as { entryId?: string }).entryId === legacy.adapterId))) {
+    throw new Error('APPCENTER_OPEN_UNAVAILABLE')
+  }
   return legacyAppLocation(legacy, card.cardKey)
 }

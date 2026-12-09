@@ -158,4 +158,5 @@ func (s *Server) EnableAppCenter(r *gin.Engine, service AppCenterService) {
 	r.GET("/studio/appcenter/v2/events", handler)
 	r.POST("/studio/appcenter/v2/refresh", handler)
 	r.POST("/studio/appcenter/v2/commands", handler)
+	r.POST("/studio/appcenter/v2/open", handler)
 }

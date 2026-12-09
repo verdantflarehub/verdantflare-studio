@@ -6,9 +6,34 @@ import { reasonLabels, statusLabels } from '../src/app-center/labels.ts'
 import type { AppCenterCard, AppCenterView } from '../src/app-center/schema.generated.ts'
 
 const installationId = '01980000-0000-7000-8000-000000000001'
-const card = { appId: 'comfyui', installationQuality: 'known', installation: { installationId, state: 'installed' },
-  entry: { transport: 'dashboard', entryId: 'dashboard' }, actions: [{ id: 'open', kind: 'open', entryId: 'dashboard', enabled: true, reasonCode: null }] } as AppCenterCard
-const view = { items: [card] } as AppCenterView
+const digest = `sha256:${'a'.repeat(64)}`
+const card = {
+  cardKey: 'comfyui',
+  appId: 'comfyui',
+  revision: digest,
+  installedVersion: '1.0.0',
+  candidateVersion: '1.0.0',
+  updateAvailable: false,
+  state: 'running',
+  stateReason: null,
+  stateMessage: null,
+  desiredState: 'running',
+  progress: null,
+  lastOperation: null,
+  display: { name: 'ComfyUI', description: '', groupId: 'image', publisherId: 'comfyui', iconRef: null, resourceTags: [] },
+  openBinding: {
+    installationId,
+    appVersion: '1.0.0',
+    entryId: 'dashboard',
+    transport: 'dashboard',
+    bindingRevision: digest,
+    installationRevision: 1,
+    releaseRevision: digest,
+    artifactDigest: digest,
+  },
+  actions: [{ kind: 'open', enabled: true, reasonCode: null, placement: 'primary', variant: 'default' }],
+} as AppCenterCard
+const view = { stale: false, items: [card] } as AppCenterView
 const instance = { alias: 'comfyuiA', name: '原实例', status: 'running', observed_at: '2026-10-14T00:00:00Z', editor_state: 'ready', allowed_actions: ['open'] }
 const directory = { schema_version: 1, instances: [instance] }
 
@@ -28,18 +53,23 @@ test('historical management and exact instance bookmarks remain separate from le
   }
 })
 
-test('management bookmark uses current authorized installation and its existing Dashboard', () => {
+test('management bookmark uses current authorized v2 installation and its openBinding Dashboard', () => {
   assert.equal(comfyuiManagementCard(view), card)
   assert.deepEqual(comfyuiManagementLocation(card), { path: '/apps/comfyui/', query: {} })
   const newId = '01980000-0000-7000-8000-000000000002'
-  const current = { ...card, installation: { ...card.installation!, installationId: newId } }
+  const current = { ...card, openBinding: { ...card.openBinding!, installationId: newId } }
   assert.equal(comfyuiManagementLocation(comfyuiManagementCard({ ...view, items: [current] })).path, '/apps/comfyui/')
   assert.throws(() => comfyuiManagementCard({ ...view, items: [card, current] }), /LEGACY_ENTRY_AMBIGUOUS/)
   assert.throws(() => comfyuiManagementCard({ ...view, items: [] }), /APPCENTER_OPEN_UNAVAILABLE/)
-  for (const change of [{ installation: null }, { installation: { ...card.installation!, state: 'removed' } },
-    { installationQuality: 'conflict' }, { entry: null }, { entry: { ...card.entry!, transport: 'legacy' } }]) {
+  for (const change of [
+    { state: 'not_installed', installedVersion: null },
+    { state: 'abnormal', stateReason: 'BINDING_CONFLICT' },
+    { openBinding: null },
+    { openBinding: { ...card.openBinding!, appVersion: '2.0.0' } },
+  ]) {
     assert.throws(() => comfyuiManagementCard({ ...view, items: [{ ...card, ...change } as AppCenterCard] }), /APPCENTER_OPEN_UNAVAILABLE/)
   }
+  assert.throws(() => comfyuiManagementCard({ ...view, stale: true }), /APPCENTER_OPEN_UNAVAILABLE/)
   assert.throws(() => comfyuiManagementCard({ ...view, items: [{ ...card, actions: [{ ...card.actions[0], enabled: false, reasonCode: 'PERMISSION_DENIED' }] }] }), /PERMISSION_DENIED/)
 })
 
@@ -75,6 +105,7 @@ test('instance recovery uses only the existing authenticated read route and resp
   await assert.rejects(read(async () => { controller.abort(); return Response.json(directory) }), /REQUEST_CANCELLED/)
 })
 
-test('user-facing status and errors contain no internal reconciliation requirement', () => {
+test('user-facing status and errors contain no internal reconciliation requirement or retired RECOVERY_REQUIRED code', () => {
+  assert.equal(Object.hasOwn(statusLabels, 'RECOVERY_REQUIRED'), false)
   for (const label of [...Object.values(statusLabels), ...Object.values(reasonLabels)]) assert.doesNotMatch(label, /对账/)
 })

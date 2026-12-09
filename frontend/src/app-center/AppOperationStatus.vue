@@ -16,12 +16,11 @@ const bytes = (value: number) => value < 1024 ? `${value} B` : value < 1024 ** 2
       <dt>操作</dt><dd>{{ actionLabels[operation.action] ?? '应用管理' }}</dd>
       <dt>操作版本</dt><dd>{{ operation.app_version }}</dd>
       <dt>状态</dt><dd>{{ factLabel(operation.status) }}</dd>
-      <dt>阶段</dt><dd>{{ factLabel(operation.phase) }}</dd>
       <dt>下载</dt><dd>{{ bytes(operation.download.downloaded_bytes) }} / {{ operation.download.total_bytes === null ? '总大小待确认' : bytes(operation.download.total_bytes) }}<span v-if="operation.download.percent !== null"> · {{ operation.download.percent }}%</span></dd>
       <dt>更新时间</dt><dd>{{ observedTime(operation.updated_at) }}</dd>
       <dt>操作标识</dt><dd>{{ operation.operation_id }}</dd>
     </dl>
-    <progress v-if="operation.status === 'running' && operation.phase === 'downloading'" :value="operation.download.percent ?? undefined" max="100" aria-label="下载进度" />
+    <progress v-if="operation.status === 'running' && operation.download.total_bytes !== null" :value="operation.download.percent ?? undefined" max="100" aria-label="下载进度" />
     <p v-if="failure?.reason?.startsWith('FORCE_')" class="operation-error" role="alert">强制升级未执行：<code>{{ failure.reason }}</code> {{ failure.text }}</p>
     <p v-else-if="failure?.reason" class="operation-warn" role="alert">{{ failure.text }}</p>
     <p v-else-if="failure" class="operation-error" role="alert">{{ failure.text }}</p>
