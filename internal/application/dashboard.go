@@ -97,6 +97,7 @@ type dashboardInstallation struct {
 	StationID       string    `json:"station_id"`
 	OrganizationID  string    `json:"organization_id"`
 	State           string    `json:"state"`
+	DesiredState    string    `json:"desired_state,omitempty"`
 	Revision        int64     `json:"revision"`
 	LastOperationID string    `json:"last_operation_id"`
 	CreatedAt       time.Time `json:"created_at"`
@@ -260,7 +261,9 @@ func (d *Dashboards) Installations(ctx context.Context, token string) Result {
 
 func validDashboardInstallation(i dashboardInstallation) bool {
 	return project.ValidID(i.LastOperationID) && dashboardAppID.MatchString(i.AppID) && dashboardAppVersion.MatchString(i.AppVersion) && i.Revision >= 1 &&
-		slices.Contains([]string{"pending", "installed", "failed", "removed"}, i.State) && !i.CreatedAt.IsZero() && !i.UpdatedAt.Before(i.CreatedAt)
+		slices.Contains([]string{"pending", "installed", "failed", "removed"}, i.State) &&
+		(i.DesiredState == "" || slices.Contains([]string{"running", "stopped"}, i.DesiredState)) &&
+		!i.CreatedAt.IsZero() && !i.UpdatedAt.Before(i.CreatedAt)
 }
 
 func (d *Dashboards) Asset(ctx context.Context, token, sessionID, path string) ([]byte, string, Result) {

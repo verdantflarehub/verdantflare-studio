@@ -351,3 +351,31 @@ func TestDashboardInstanceResourceViewJoinsWorkloadMetricsAndStripsBindings(t *t
 	}
 }
 
+func TestDashboardInstallationReaderAcceptsDesiredState(t *testing.T) {
+	for _, desired := range []string{"", "running", "stopped"} {
+		f := newDashboardServiceFixture(t)
+		f.installation.DesiredState = desired
+		ctx, actor, result := f.service.begin(context.Background(), "test-session")
+		if result.Status != 200 {
+			t.Fatalf("desired=%q: begin status %d", desired, result.Status)
+		}
+		got, err := f.service.readInstallation(ctx, actor, f.installation.InstallationID)
+		if err != nil {
+			t.Fatalf("desired=%q: unexpected error: %v", desired, err)
+		}
+		if got.InstallationID != f.installation.InstallationID || got.AppVersion != f.installation.AppVersion {
+			t.Fatalf("desired=%q: unexpected release: %+v", desired, got)
+		}
+	}
+	f := newDashboardServiceFixture(t)
+	f.installation.DesiredState = "unexpected"
+	ctx, actor, result := f.service.begin(context.Background(), "test-session")
+	if result.Status != 200 {
+		t.Fatalf("begin status %d", result.Status)
+	}
+	if _, err := f.service.readInstallation(ctx, actor, f.installation.InstallationID); !errors.Is(err, dashboard.ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for unknown desired_state, got %v", err)
+	}
+}
+
+
