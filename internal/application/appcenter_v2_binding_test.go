@@ -173,6 +173,8 @@ func TestAppCenterV2PresentationMerge(t *testing.T) {
 		fact("installation:i1", "image-mcp", `{"app_id":"image-mcp","display_name":"Image MCP","group_id":"image","brand":"vf","sort_order":0,"icon_ref":"brand:vf","description":"生成图像、编辑画面与局部重绘。"}`, true),
 		fact("catalog:higgsfield", "higgsfield", `{"app_id":"higgsfield","display_name":"Higgsfield","group_id":"channel","brand":"vf","sort_order":10,"description":"会员视频渠道。"}`, false),
 		fact("catalog:apimart", "apimart", `{"app_id":"apimart","display_name":"APIMart","group_id":"channel","brand":"vf","sort_order":16}`, false),
+		fact("catalog:midjourney", "midjourney", `{"app_id":"midjourney","display_name":"Midjourney","group_id":"channel","brand":"vf","sort_order":17,"icon_ref":"brand:vf","description":"会员账号。"}`, false),
+		fact("catalog:lipsync", "video-lipsync", `{"app_id":"video-lipsync","display_name":"Lipsync","group_id":"video","brand":"vf","icon_ref":"brand:bytedance","description":"口型同步。"}`, false),
 		fact("catalog:face", "image-face-fusion", `{"app_id":"image-face-fusion","display_name":"Face Fusion","group_id":"image","brand":"github","sort_order":5,"description":"本地换脸。"}`, false),
 	}}
 	byKey, byApp := map[string][]appcenter.Fact{}, map[string][]appcenter.Fact{}
@@ -193,6 +195,7 @@ func TestAppCenterV2PresentationMerge(t *testing.T) {
 		card("image-mcp", "Image MCP", "image", "vf"),
 		card("image-face-fusion", "Face Fusion", "image", "github"),
 		card("blender", "Blender", "desktop", "blender"),
+		card("video-lipsync", "Lipsync", "video", "vf"),
 		card("orphan", "Orphan", "apps", "verdantflare"),
 	}
 	revisions := map[string]string{}
@@ -210,7 +213,7 @@ func TestAppCenterV2PresentationMerge(t *testing.T) {
 	for _, g := range groups {
 		labels = append(labels, g.ID+"="+g.Label)
 	}
-	if got := strings.Join(labels, ","); got != "image=图像,channel=渠道管理,desktop=创作工具,apps=apps" {
+	if got := strings.Join(labels, ","); got != "image=图像,video=视频,channel=渠道管理,desktop=创作工具,apps=apps" {
 		t.Fatalf("groups: %s", got)
 	}
 	var order, icons []string
@@ -233,13 +236,13 @@ func TestAppCenterV2PresentationMerge(t *testing.T) {
 		icons = append(icons, key+"="+*display.IconRef)
 		descriptions[key] = display.Description
 	}
-	if got := strings.Join(order, ","); got != "image-mcp,image-face-fusion,higgsfield,apimart,midjourney,blender,orphan" {
+	if got := strings.Join(order, ","); got != "image-mcp,image-face-fusion,video-lipsync,higgsfield,apimart,midjourney,blender,orphan" {
 		t.Fatalf("order: %s", got)
 	}
-	if got := strings.Join(icons, ","); got != "image-mcp=brand:vf,image-face-fusion=brand:github,higgsfield=brand:higgsfield,apimart=brand:apimart,midjourney=brand:midjourney,blender=brand:blender,orphan=brand:vf" {
+	if got := strings.Join(icons, ","); got != "image-mcp=brand:vf,image-face-fusion=brand:github,video-lipsync=brand:vf,higgsfield=brand:higgsfield,apimart=brand:apimart,midjourney=brand:midjourney,blender=brand:blender,orphan=brand:vf" {
 		t.Fatalf("icons: %s", got)
 	}
-	if descriptions["image-mcp"] != "生成图像、编辑画面与局部重绘。" || descriptions["higgsfield"] != "会员视频渠道。" || descriptions["midjourney"] != "Midjourney" {
+	if descriptions["image-mcp"] != "生成图像、编辑画面与局部重绘。" || descriptions["higgsfield"] != "会员视频渠道。" || descriptions["midjourney"] != "会员账号。" {
 		t.Fatalf("descriptions: %v", descriptions)
 	}
 

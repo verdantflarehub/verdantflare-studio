@@ -62,6 +62,30 @@ var publisherBrandIcons = map[string]string{
 	"comfyui":      "brand:comfyui",
 }
 
+// renderableIconRefs is the brand set the Studio AppIcon can draw. Any other
+// value would render as the generic placeholder, so it is treated as absent.
+var renderableIconRefs = map[string]bool{
+	"brand:vf": true, "brand:minimax": true, "brand:github": true, "brand:blender": true,
+	"brand:comfyui": true, "brand:higgsfield": true, "brand:fal": true, "brand:google": true,
+	"brand:chatgpt": true, "brand:grok": true, "brand:midjourney": true, "brand:apimart": true,
+}
+
+// ResolveIconRef picks the first renderable candidate. A generic brand:vf mark
+// yields to the dedicated brand of a well-known channel App; with no usable
+// candidate the App/publisher fallback applies.
+func ResolveIconRef(appID string, publisherID *string, candidates ...string) *string {
+	for _, icon := range candidates {
+		if !renderableIconRefs[icon] {
+			continue
+		}
+		if specific, ok := appBrandIcons[strings.ToLower(appID)]; ok && icon == "brand:vf" {
+			return Text(specific)
+		}
+		return Text(icon)
+	}
+	return FallbackIconRef(appID, publisherID)
+}
+
 // FallbackIconRef derives a brand icon for a listed App without registered
 // icon metadata: well-known channel Apps first, then the publisher brand.
 func FallbackIconRef(appID string, publisherID *string) *string {

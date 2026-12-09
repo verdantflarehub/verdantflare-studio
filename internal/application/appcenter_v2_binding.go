@@ -210,7 +210,8 @@ func (a *AppCenter) presentV2(ctx context.Context, all appcenter.Facts, byKey, b
 				publishers = append(publishers, deref(meta.Display.PublisherID))
 			}
 			if !ordered {
-				if market && sortOrder != nil {
+				// Hub sort_order is explicit catalog data even without market copy.
+				if sortOrder != nil {
 					order, ordered = *sortOrder, true
 				} else if meta.Ordering != nil && meta.Ordering.Order != nil {
 					order, ordered = *meta.Ordering.Order, true
@@ -225,14 +226,7 @@ func (a *AppCenter) presentV2(ctx context.Context, all appcenter.Facts, byKey, b
 				publisherID = &p
 			}
 		}
-		if iconRef == nil || !appcenter.ValidV2IconRef(*iconRef) {
-			iconRef = nil
-			if icon := firstValid(icons, appcenter.ValidV2IconRef); icon != "" {
-				iconRef = &icon
-			} else {
-				iconRef = appcenter.FallbackIconRef(appID, publisherID)
-			}
-		}
+		iconRef = appcenter.ResolveIconRef(appID, publisherID, append([]string{deref(iconRef)}, icons...)...)
 		display["description"], _ = json.Marshal(description)
 		display["iconRef"], _ = json.Marshal(iconRef)
 		display["publisherId"], _ = json.Marshal(publisherID)
