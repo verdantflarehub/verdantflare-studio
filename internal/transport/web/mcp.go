@@ -105,7 +105,7 @@ func (s *Server) mcpHandler(c *gin.Context) {
 			responseWindow = mcp.MusicGenerateTimeout + time.Minute
 		case "image.faceswap":
 			responseWindow = mcp.ImageFaceSwapTimeout + 30*time.Second
-		case "image.upscale":
+		case "image.upscale", "imagesr.upscale":
 			responseWindow = mcp.ImageWaitTimeout + 30*time.Second
 		}
 		if responseWindow > 0 {

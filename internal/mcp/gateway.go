@@ -49,18 +49,64 @@ type ServiceRegistration struct {
 	UpdatedAt           string           `json:"updated_at"`
 	Tools               []ToolDefinition `json:"tools"`
 }
+// ErrAppStopped is returned when the owning application has desired_state=stopped.
+var ErrAppStopped = errors.New("APP_STOPPED")
+
 type Gateway struct {
-	client           *clientv3.Client
-	httpClient       *http.Client
-	mu               sync.RWMutex
+	client              *clientv3.Client
+	httpClient          *http.Client
+	mu                  sync.RWMutex
 	services            map[string]ServiceRegistration
 	installedFacts      map[string]InstalledAppFact
 	knownReleaseApps    map[string]bool
 	knownDeclaredOwners map[string]string
+	stoppedApps         map[string]bool
+	toolTombstones      map[string]string
 	watchLostAt         time.Time
-	staleTTL         time.Duration
-	now              func() time.Time
-	diagnosticLogger *slog.Logger
+	staleTTL            time.Duration
+	now                 func() time.Time
+	diagnosticLogger    *slog.Logger
+}
+
+// SetAppDesiredState updates the gateway's stop gate for appID.
+func (g *Gateway) SetAppDesiredState(appID, desiredState string) {
+	if g == nil || appID == "" {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.stoppedApps == nil {
+		g.stoppedApps = map[string]bool{}
+	}
+	if desiredState == "stopped" {
+		g.stoppedApps[appID] = true
+	} else {
+		delete(g.stoppedApps, appID)
+	}
+}
+
+// IsAppStopped reports whether appID is excluded from active routing due to desired_state=stopped.
+func (g *Gateway) IsAppStopped(appID string) bool {
+	if g == nil || appID == "" {
+		return false
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return g.stoppedApps[appID]
+}
+
+// RecordToolOwnership records a tombstone mapping toolName -> appID so stopped apps
+// still return APP_STOPPED even after their Pod/etcd registration disappears.
+func (g *Gateway) RecordToolOwnership(toolName, appID string) {
+	if g == nil || toolName == "" || appID == "" {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.toolTombstones == nil {
+		g.toolTombstones = map[string]string{}
+	}
+	g.toolTombstones[toolName] = appID
 }
 
 func NewGateway(endpoints []string) (*Gateway, error) {
@@ -318,7 +364,23 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	g.mu.RLock()
 	routes := g.resolveToolTableLocked()
 	route, ok := routes[name]
+	ownerAppID := ""
+	if ok {
+		ownerAppID = route.service.AppID
+		if ownerAppID == "" {
+			ownerAppID = route.service.AppIDCamel
+		}
+		if ownerAppID == "" {
+			ownerAppID = route.ownerKey
+		}
+	} else if g.toolTombstones != nil {
+		ownerAppID = g.toolTombstones[name]
+	}
+	stopped := ownerAppID != "" && g.stoppedApps[ownerAppID]
 	g.mu.RUnlock()
+	if stopped {
+		return nil, 409, ErrAppStopped
+	}
 	if !ok {
 		return nil, 404, errors.New("tool not registered")
 	}
@@ -381,7 +443,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		copy := *client
 		copy.Timeout = ImageFaceSwapTimeout
 		client = &copy
-	} else if name == "image.wait" || name == "image.create" || name == "image.generate" || name == "image.edit" || name == "image.inpaint" || name == "image.upscale" {
+	} else if name == "image.wait" || name == "image.create" || name == "image.generate" || name == "image.edit" || name == "image.inpaint" || name == "image.upscale" || name == "imagesr.upscale" {
 		copy := *client
 		copy.Timeout = ImageWaitTimeout
 		client = &copy

@@ -25,52 +25,34 @@ export function parsePending(record: PendingCommand, scope: string): CommandCore
   return input
 }
 
-/** Scope epochs make logout invalidate writes from other tabs and late replies. */
-export function createCommandStorage(factory: IDBFactory = globalThis.indexedDB): CommandStorage {
-  let opened: Promise<IDBDatabase> | undefined
-  function open(): Promise<IDBDatabase> {
-    if (!factory) return Promise.reject(storageError())
-    if (!opened) opened = new Promise((resolve, reject) => {
-      const request = factory.open('studio.appcenter.commands.v1', 1)
-      request.onupgradeneeded = () => request.result.createObjectStore('scopes')
-      request.onerror = () => { opened = undefined; reject(storageError()) }
-      request.onblocked = () => { opened = undefined; reject(storageError()) }
-      request.onsuccess = () => {
-        const db = request.result
-        db.onversionchange = () => { db.close(); opened = undefined }
-        resolve(db)
-      }
-    })
-    return opened
-  }
+/**
+ * In-memory command storage (AppCenter v2 §7.2: IndexedDB recovery queue removed).
+ * Preserves the CommandStorage interface for scope isolation and retry within the
+ * current tab session without persisting pending queues to IndexedDB.
+ */
+export function createCommandStorage(_factory?: IDBFactory): CommandStorage {
   interface Bucket { epoch: number; records: PendingCommand[] }
-  async function transaction<T>(scope: string, mode: IDBTransactionMode, apply: (bucket: Bucket) => T, validateRecords = true): Promise<T> {
-    const db = await open()
-    return new Promise((resolve, reject) => {
-      let result: T, failure: unknown
-      // Resolve only after transaction completion, never after request success.
-      const tx = db.transaction('scopes', mode, mode === 'readwrite' ? { durability: 'strict' } : undefined)
-      const store = tx.objectStore('scopes'), get = store.get(scope)
-      get.onsuccess = () => {
-        try {
-          const bucket: Bucket = get.result ?? { epoch: 0, records: [] }
-          if (!Number.isSafeInteger(bucket.epoch) || bucket.epoch < 0 || bucket.epoch >= Number.MAX_SAFE_INTEGER) throw storageError()
-          if (validateRecords && (!Array.isArray(bucket.records) || bucket.records.length > 100)) throw storageError()
-          const keys = new Set<string>()
-          if (validateRecords) for (const record of bucket.records) { parsePending(record, scope); if (keys.has(record.key)) throw storageError(); keys.add(record.key) }
-          result = apply(bucket)
-          if (mode === 'readwrite') store.put(bucket, scope)
-        } catch (error) { failure = error; tx.abort() }
-      }
-      tx.oncomplete = () => resolve(result)
-      tx.onerror = tx.onabort = () => reject(failure ?? storageError())
-    })
+  const buckets = new Map<string, Bucket>()
+  const getBucket = (scope: string): Bucket => {
+    let bucket = buckets.get(scope)
+    if (!bucket) {
+      bucket = { epoch: 0, records: [] }
+      buckets.set(scope, bucket)
+    }
+    return bucket
   }
-  const check = (bucket: Bucket, lease: CommandLease) => { if (bucket.epoch !== lease.epoch) throw new Error('APPCENTER_RECOVERY_SCOPE_CHANGED') }
+  const check = (bucket: Bucket, lease: CommandLease) => {
+    if (bucket.epoch !== lease.epoch) throw new Error('APPCENTER_RECOVERY_SCOPE_CHANGED')
+  }
   return {
-    load: scope => transaction(scope, 'readonly', bucket => ({ lease: { scope, epoch: bucket.epoch }, records: bucket.records })),
-    put: (lease, record) => transaction(lease.scope, 'readwrite', bucket => {
-      check(bucket, lease); const prepared = parsePending(record, lease.scope)
+    load: async scope => {
+      const bucket = getBucket(scope)
+      return { lease: { scope, epoch: bucket.epoch }, records: [...bucket.records] }
+    },
+    put: async (lease, record) => {
+      const bucket = getBucket(lease.scope)
+      check(bucket, lease)
+      const prepared = parsePending(record, lease.scope)
       const index = bucket.records.findIndex(item => item.key === record.key)
       if (index >= 0) {
         const old = bucket.records[index]
@@ -81,10 +63,19 @@ export function createCommandStorage(factory: IDBFactory = globalThis.indexedDB)
         if (bucket.records.some(item => parsePending(item, lease.scope).command.app_id === prepared.command.app_id)) throw new Error('APPCENTER_RECOVERY_PENDING')
         bucket.records.push(record)
       }
-    }),
-    remove: (lease, key) => transaction(lease.scope, 'readwrite', bucket => { check(bucket, lease); bucket.records = bucket.records.filter(item => item.key !== key) }),
-    clear: scope => transaction(scope, 'readwrite', bucket => { bucket.records = []; bucket.epoch++ }, false),
-    importLegacy: (lease, records) => transaction(lease.scope, 'readwrite', bucket => {
+    },
+    remove: async (lease, key) => {
+      const bucket = getBucket(lease.scope)
+      check(bucket, lease)
+      bucket.records = bucket.records.filter(item => item.key !== key)
+    },
+    clear: async scope => {
+      const bucket = getBucket(scope)
+      bucket.records = []
+      bucket.epoch++
+    },
+    importLegacy: async (lease, records) => {
+      const bucket = getBucket(lease.scope)
       check(bucket, lease)
       for (const record of records) {
         if (record.protocol !== 'legacy') throw storageError()
@@ -96,6 +87,6 @@ export function createCommandStorage(factory: IDBFactory = globalThis.indexedDB)
         if (!old.operationId && record.operationId) bucket.records[index] = record
       }
       if (bucket.records.length > 100) throw new Error('APPCENTER_RECOVERY_LIMIT')
-    }),
+    },
   }
 }

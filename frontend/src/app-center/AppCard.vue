@@ -36,16 +36,36 @@ function manage(item: ReturnType<typeof managementActions>[number]) {
   if (!item.enabled || !item.id) return
   close(true); emit('action', props.card, item.id)
 }
-const primary = computed(() => props.card.actions.find(action => action.id === props.card.primaryActionId))
+const openAction = computed(() => props.card.actions.find(action => action.kind === 'open'))
+const primary = computed(() => {
+  // D1 Option A: installed cards keep "打开" (open) as primary whenever available.
+  if (props.card.installation && props.card.installation.state !== 'removed' && openAction.value) {
+    return openAction.value
+  }
+  const fallback = props.card.actions.find(action => action.id === props.card.primaryActionId)
+  if (fallback && ['detail', 'progress', 'refresh'].includes(fallback.kind)) return undefined
+  return fallback
+})
+const inlineStateAction = computed(() => {
+  if (!props.card.installation || props.card.installation.state === 'removed') return undefined
+  if (props.card.statusCode === 'STOPPED') {
+    const start = props.card.actions.find(action => action.kind === 'start')
+    if (start && start.id !== primary.value?.id) return start
+  }
+  if (['DEGRADED', 'SERVICE_ABSENT', 'INSTALLATION_FAILED', 'RECOVERY_REQUIRED'].includes(props.card.statusCode)) {
+    const restart = props.card.actions.find(action => action.kind === 'restart')
+    if (restart && restart.id !== primary.value?.id) return restart
+  }
+  return undefined
+})
 const upgradeAction = computed(() => props.card.actions.find(action => action.kind === 'upgrade'))
 const lastKnownStatus = ref('')
 watch(() => props.card.statusCode, code => {
   if (code && code !== 'STATE_UNKNOWN') lastKnownStatus.value = displayStatusLabel(code)
 }, { immediate: true })
 const statusText = computed(() => props.stale ? '待刷新' : displayStatusLabel(props.card.statusCode, lastKnownStatus.value))
-const local = computed(() => ['detail', 'progress', 'refresh'].includes(primary.value?.kind ?? ''))
-const disabled = computed(() => !primary.value?.enabled || props.stale && !local.value)
-const hint = computed(() => props.stale && !local.value ? '当前信息已过期，请刷新' : reasonLabel(primary.value?.reasonCode ?? null))
+const disabled = computed(() => !primary.value?.enabled || props.stale)
+const hint = computed(() => props.stale ? '当前信息已过期，请刷新' : reasonLabel(primary.value?.reasonCode ?? null))
 const installRestriction = computed(() => props.card.statusCode === 'NOT_INSTALLED' && primary.value?.kind === 'install' && disabled.value ? hint.value : '')
 </script>
 
@@ -65,6 +85,7 @@ const installRestriction = computed(() => props.card.statusCode === 'NOT_INSTALL
       <span v-if="blocked" class="status blocked" :title="`目标版本 ${blocked.appVersion}`"><i class="dot" />{{ blockedStatus(blocked) }}</span>
       <span v-else class="status" :class="{ running: card.statusCode === 'READY' && !stale }"><i class="dot" :class="{ on: card.statusCode === 'READY' && !stale }" />{{ statusText }}</span>
       <div ref="root" class="card-actions">
+        <button v-if="inlineStateAction" class="btn upgrade-btn" :disabled="!inlineStateAction.enabled || stale" :title="stale ? '当前信息已过期，请刷新' : reasonLabel(inlineStateAction.reasonCode)" @click="emit('action', card, inlineStateAction.id)">{{ actionLabels[inlineStateAction.kind] }}</button>
         <button v-if="upgradeAction && primary?.id !== upgradeAction.id" class="btn upgrade-btn" :disabled="!upgradeAction.enabled || stale" :title="stale ? '当前信息已过期，请刷新' : reasonLabel(upgradeAction.reasonCode)" @click="emit('action', card, upgradeAction.id)">{{ card.upgradeBlocked ? '重试升级' : actionLabels.upgrade }}</button>
         <button v-if="primary" class="btn" :disabled="disabled" :title="hint" @click="emit('action', card, primary.id)">{{ actionLabels[primary.kind] }}</button>
         <button v-if="management.length" ref="trigger" class="btn menu-trigger" :aria-label="`${card.display.name} 管理操作`" aria-haspopup="menu" :aria-expanded="menuOpen" :aria-controls="menuId" @click="menuOpen ? close(true) : open()" @keydown.down.prevent="open()" @keydown.up.prevent="open(true)" @keydown.esc.prevent="close(true)">▾</button>

@@ -51,6 +51,24 @@ func (s *Server) EnableAppCenter(r *gin.Engine, service AppCenterService) {
 			fail(403, "PERMISSION_DENIED")
 			return
 		}
+		if strings.HasPrefix(req.URL.Path, "/studio/appcenter/v2/") {
+			cookies := req.CookiesNamed(cookieName)
+			if len(cookies) != 1 {
+				fail(401, "UNAUTHENTICATED")
+				return
+			}
+			token, ok := s.getSession(req.Context(), cookies[0].Value)
+			if !ok {
+				fail(401, "UNAUTHENTICATED")
+				return
+			}
+			if service == nil {
+				fail(503, "APPCENTER_DEPENDENCY_UNAVAILABLE")
+				return
+			}
+			s.serveAppCenterV2(c, token, service)
+			return
+		}
 		var open appcenter.OpenRequest
 		var prepare appcenter.CommandPrepare
 		var submit appcenter.CommandSubmit
@@ -136,4 +154,8 @@ func (s *Server) EnableAppCenter(r *gin.Engine, service AppCenterService) {
 	r.POST("/studio/appcenter/v1/open", handler)
 	r.POST("/studio/appcenter/v1/commands/prepare", handler)
 	r.POST("/studio/appcenter/v1/commands", handler)
+	r.GET("/studio/appcenter/v2/view", handler)
+	r.GET("/studio/appcenter/v2/events", handler)
+	r.POST("/studio/appcenter/v2/refresh", handler)
+	r.POST("/studio/appcenter/v2/commands", handler)
 }
