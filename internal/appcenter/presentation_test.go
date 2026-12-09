@@ -88,3 +88,34 @@ func TestAppCenterPresentationRejectsAmbiguousOrExecutableData(t *testing.T) {
 		})
 	}
 }
+
+// Mounted registries published before T3.14 still carry display.quality; they
+// must load while every other unknown key stays rejected.
+func TestAppCenterPresentationAcceptsRetiredKeys(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "presentation-retired-keys.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(raw, []byte(`"quality"`)) {
+		t.Fatal("fixture lost its retired key")
+	}
+	reg, err := ReadPresentation(bytes.NewReader(raw))
+	if err != nil || len(reg.Records) == 0 {
+		t.Fatalf("retired keys rejected: %v", err)
+	}
+	out, _ := json.Marshal(reg)
+	if bytes.Contains(out, []byte(`"quality"`)) || bytes.Contains(out, []byte(`"origin"`)) {
+		t.Fatal("retired key re-emitted")
+	}
+	unknown := bytes.Replace(raw, []byte(`"quality"`), []byte(`"qualityX"`), 1)
+	if _, err := ReadPresentation(bytes.NewReader(unknown)); err == nil {
+		t.Fatal("unknown key accepted")
+	}
+	dup := bytes.Replace(raw, []byte(`"schemaVersion":1`), []byte(`"schemaVersion":1,"schemaVersion":1`), 1)
+	if bytes.Equal(dup, raw) {
+		t.Fatal("fixture shape changed")
+	}
+	if _, err := ReadPresentation(bytes.NewReader(dup)); err == nil {
+		t.Fatal("duplicate key accepted")
+	}
+}

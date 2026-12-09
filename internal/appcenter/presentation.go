@@ -3,11 +3,14 @@ package appcenter
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"io/fs"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/verdantflarehub/verdantflare-studio/internal/strictjson"
 )
 
 type AppOrdering struct {
@@ -30,9 +33,71 @@ type PresentationRegistry struct {
 	Records       []PresentationRecord `json:"records"`
 }
 
+// retiredPresentationKeys lists v1 fields that historical mounted registries
+// still carry. They are stripped before strict validation and never re-emitted.
+var retiredPresentationKeys = []string{"quality", "origin"}
+
+// stripRetiredPresentationKeys keeps previously published ConfigMaps readable
+// after the schema dropped retired fields. Any other unknown key still fails.
+func stripRetiredPresentationKeys(r io.Reader) (io.Reader, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, (1<<20)+1))
+	if err != nil || len(raw) > 1<<20 {
+		return nil, ErrInvalid
+	}
+	// Strict parsing first, so stripping never masks duplicate keys.
+	if _, err := strictjson.ReadValue(bytes.NewReader(raw), 1<<20); err != nil {
+		return nil, ErrInvalid
+	}
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(raw, &doc) != nil {
+		return bytes.NewReader(raw), nil
+	}
+	var records []map[string]json.RawMessage
+	if doc["records"] == nil || json.Unmarshal(doc["records"], &records) != nil {
+		return bytes.NewReader(raw), nil
+	}
+	changed := false
+	for _, record := range records {
+		for _, key := range retiredPresentationKeys {
+			if _, ok := record[key]; ok {
+				delete(record, key)
+				changed = true
+			}
+		}
+		var display map[string]json.RawMessage
+		if record["display"] == nil || json.Unmarshal(record["display"], &display) != nil || display == nil {
+			continue
+		}
+		touched := false
+		for _, key := range retiredPresentationKeys {
+			if _, ok := display[key]; ok {
+				delete(display, key)
+				touched = true
+			}
+		}
+		if touched {
+			record["display"], _ = json.Marshal(display)
+			changed = true
+		}
+	}
+	if !changed {
+		return bytes.NewReader(raw), nil
+	}
+	doc["records"], _ = json.Marshal(records)
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	return bytes.NewReader(out), nil
+}
+
 func ReadPresentation(r io.Reader) (PresentationRegistry, error) {
 	var reg PresentationRegistry
-	if Decode(r, "presentation", 1<<20, &reg) != nil {
+	cleaned, err := stripRetiredPresentationKeys(r)
+	if err != nil {
+		return reg, ErrInvalid
+	}
+	if Decode(cleaned, "presentation", 1<<20, &reg) != nil {
 		return reg, ErrInvalid
 	}
 	groups := map[string]bool{}

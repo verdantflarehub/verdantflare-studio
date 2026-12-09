@@ -8,6 +8,7 @@ import comfyuiLogo from '../assets/comfyui.svg'
 import ChannelBrandIcon from './ChannelBrandIcon.vue'
 const props = defineProps<{ iconRef: string | null }>()
 const gradId = useId()
+const channelBrands = ['brand:google', 'brand:chatgpt', 'brand:grok', 'brand:midjourney', 'brand:apimart']
 const paths: Record<string, string> = { 'brand:minimax': brandPaths.minimax, 'brand:github': brandPaths.github }
 const path = computed(() => props.iconRef && Object.hasOwn(paths, props.iconRef) ? paths[props.iconRef] : null)
 </script>
@@ -17,7 +18,7 @@ const path = computed(() => props.iconRef && Object.hasOwn(paths, props.iconRef)
     class="app-icon appcenter-icon"
     :class="{
       'is-github': iconRef === 'brand:github',
-      'is-mono': ['brand:github', 'brand:chatgpt', 'brand:grok'].includes(iconRef || '')
+      'is-mono': ['brand:github', 'brand:chatgpt', 'brand:grok', 'brand:midjourney'].includes(iconRef || '')
     }"
     aria-hidden="true"
   >
@@ -26,7 +27,7 @@ const path = computed(() => props.iconRef && Object.hasOwn(paths, props.iconRef)
     <img v-else-if="iconRef === 'brand:fal'" :src="falLogo" alt="" />
     <img v-else-if="iconRef === 'brand:blender'" :src="blenderLogo" alt="" />
     <img v-else-if="iconRef === 'brand:comfyui'" :src="comfyuiLogo" alt="" />
-    <ChannelBrandIcon v-else-if="['brand:google', 'brand:chatgpt', 'brand:grok'].includes(iconRef || '')" :brand="iconRef || ''" />
+    <ChannelBrandIcon v-else-if="channelBrands.includes(iconRef || '')" :brand="iconRef || ''" />
     <svg v-else-if="iconRef === 'brand:minimax' && path" viewBox="0 0 24 24">
       <defs>
         <linearGradient :id="gradId" x1="0%" y1="0%" x2="100%" y2="100%">

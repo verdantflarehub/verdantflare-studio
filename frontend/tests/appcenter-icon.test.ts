@@ -21,3 +21,11 @@ test('AppIcon handles brand:blender and brand:comfyui correctly', async () => {
   assert.ok(iconSfc.includes("'brand:chatgpt'") && iconSfc.includes("'brand:grok'") && iconSfc.includes('is-mono'), 'AppIcon must apply monochrome ink class to ChatGPT and Grok')
   assert.ok(iconSfc.includes('#E2167E') && iconSfc.includes('#FE603C'), 'AppIcon must use MiniMax official gradient')
 })
+
+test('AppIcon renders dedicated Midjourney and APIMart brand marks', async () => {
+  const iconSfc = await readFile(new URL('../src/app-center/AppIcon.vue', import.meta.url), 'utf8')
+  assert.ok(iconSfc.includes("'brand:midjourney'") && iconSfc.includes("'brand:apimart'"), 'AppIcon must route Midjourney and APIMart to ChannelBrandIcon')
+  const channelIconSfc = await readFile(new URL('../src/app-center/ChannelBrandIcon.vue', import.meta.url), 'utf8')
+  assert.ok(channelIconSfc.includes("brand === 'brand:midjourney'"), 'ChannelBrandIcon must draw brand:midjourney')
+  assert.ok(channelIconSfc.includes("brand === 'brand:apimart'"), 'ChannelBrandIcon must draw brand:apimart')
+})

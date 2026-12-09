@@ -158,3 +158,106 @@ func TestAppCenterV2OpenRejectsMalformedRequests(t *testing.T) {
 		}
 	}
 }
+
+// presentV2 restores canonical Chinese groups, catalog/presentation icons and
+// copy, and directory order, while leaving every Core card revision intact.
+func TestAppCenterV2PresentationMerge(t *testing.T) {
+	fact := func(key, app, catalog string, installed bool) appcenter.Fact {
+		f := appcenter.Fact{CardKey: key, AppID: app, Catalog: json.RawMessage(catalog)}
+		if installed {
+			f.Installation = &appcenter.Installation{InstallationID: strings.TrimPrefix(key, "installation:"), AppVersion: "1.0.0", State: "installed"}
+		}
+		return f
+	}
+	all := appcenter.Facts{Items: []appcenter.Fact{
+		fact("installation:i1", "image-mcp", `{"app_id":"image-mcp","display_name":"Image MCP","group_id":"image","brand":"vf","sort_order":0,"icon_ref":"brand:vf","description":"生成图像、编辑画面与局部重绘。"}`, true),
+		fact("catalog:higgsfield", "higgsfield", `{"app_id":"higgsfield","display_name":"Higgsfield","group_id":"channel","brand":"vf","sort_order":10,"description":"会员视频渠道。"}`, false),
+		fact("catalog:apimart", "apimart", `{"app_id":"apimart","display_name":"APIMart","group_id":"channel","brand":"vf","sort_order":16}`, false),
+		fact("catalog:face", "image-face-fusion", `{"app_id":"image-face-fusion","display_name":"Face Fusion","group_id":"image","brand":"github","sort_order":5,"description":"本地换脸。"}`, false),
+	}}
+	byKey, byApp := map[string][]appcenter.Fact{}, map[string][]appcenter.Fact{}
+	for _, f := range all.Items {
+		byKey[f.CardKey] = append(byKey[f.CardKey], f)
+		byApp[f.AppID] = append(byApp[f.AppID], f)
+	}
+	card := func(key, name, group, publisher string) map[string]json.RawMessage {
+		display, _ := json.Marshal(map[string]any{"name": name, "description": name, "groupId": group, "publisherId": publisher, "iconRef": nil, "resourceTags": []any{}})
+		rev, _ := json.Marshal("sha256:" + strings.Repeat(key[:1], 64))
+		k, _ := json.Marshal(key)
+		return map[string]json.RawMessage{"cardKey": k, "appId": k, "revision": rev, "display": display}
+	}
+	items := []map[string]json.RawMessage{
+		card("midjourney", "Midjourney", "channel", "vf"),
+		card("apimart", "APIMart", "channel", "vf"),
+		card("higgsfield", "Higgsfield", "channel", "vf"),
+		card("image-mcp", "Image MCP", "image", "vf"),
+		card("image-face-fusion", "Face Fusion", "image", "github"),
+		card("blender", "Blender", "desktop", "blender"),
+		card("orphan", "Orphan", "apps", "verdantflare"),
+	}
+	revisions := map[string]string{}
+	for _, item := range items {
+		revisions[string(item["cardKey"])] = string(item["revision"])
+	}
+	upstream, _ := json.Marshal([]appcenter.Group{{ID: "apps", Label: "apps", Order: 1}, {ID: "channel", Label: "channel", Order: 2}, {ID: "desktop", Label: "desktop", Order: 3}, {ID: "image", Label: "image", Order: 4}})
+	// A missing presentation file degrades to catalog metadata.
+	a := NewAppCenter(nil, filepath.Join(t.TempDir(), "missing.json"))
+	groups, ok := a.presentV2(context.Background(), all, byKey, byApp, upstream, items)
+	if !ok {
+		t.Fatal("merge failed")
+	}
+	var labels []string
+	for _, g := range groups {
+		labels = append(labels, g.ID+"="+g.Label)
+	}
+	if got := strings.Join(labels, ","); got != "image=图像,channel=渠道管理,desktop=创作工具,apps=apps" {
+		t.Fatalf("groups: %s", got)
+	}
+	var order, icons []string
+	descriptions := map[string]string{}
+	for _, item := range items {
+		var key string
+		var display struct {
+			Description string  `json:"description"`
+			IconRef     *string `json:"iconRef"`
+		}
+		_ = json.Unmarshal(item["cardKey"], &key)
+		_ = json.Unmarshal(item["display"], &display)
+		if display.IconRef == nil {
+			t.Fatalf("%s lost its icon", key)
+		}
+		if string(item["revision"]) != revisions[string(item["cardKey"])] {
+			t.Fatalf("%s revision changed", key)
+		}
+		order = append(order, key)
+		icons = append(icons, key+"="+*display.IconRef)
+		descriptions[key] = display.Description
+	}
+	if got := strings.Join(order, ","); got != "image-mcp,image-face-fusion,higgsfield,apimart,midjourney,blender,orphan" {
+		t.Fatalf("order: %s", got)
+	}
+	if got := strings.Join(icons, ","); got != "image-mcp=brand:vf,image-face-fusion=brand:github,higgsfield=brand:higgsfield,apimart=brand:apimart,midjourney=brand:midjourney,blender=brand:blender,orphan=brand:vf" {
+		t.Fatalf("icons: %s", got)
+	}
+	if descriptions["image-mcp"] != "生成图像、编辑画面与局部重绘。" || descriptions["higgsfield"] != "会员视频渠道。" || descriptions["midjourney"] != "Midjourney" {
+		t.Fatalf("descriptions: %v", descriptions)
+	}
+
+	// The historical mounted registry (with retired display.quality) loads and
+	// supplies presentation copy for Apps whose catalog lacks market metadata.
+	a = NewAppCenter(nil, "../appcenter/testdata/presentation-retired-keys.json")
+	items = []map[string]json.RawMessage{card("apimart", "APIMart", "channel", "vf")}
+	bare := appcenter.Facts{Items: []appcenter.Fact{fact("catalog:apimart", "apimart", `{"app_id":"apimart","display_name":"APIMart","group_id":"channel","brand":"vf"}`, false)}}
+	byKey = map[string][]appcenter.Fact{"catalog:apimart": bare.Items}
+	byApp = map[string][]appcenter.Fact{"apimart": bare.Items}
+	if _, ok := a.presentV2(context.Background(), bare, byKey, byApp, nil, items); !ok {
+		t.Fatal("merge with presentation failed")
+	}
+	var display struct {
+		Description string `json:"description"`
+	}
+	_ = json.Unmarshal(items[0]["display"], &display)
+	if !strings.Contains(display.Description, "Midjourney") {
+		t.Fatalf("presentation description not merged: %q", display.Description)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"sort"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/appcenter"
 	"github.com/verdantflarehub/verdantflare-studio/internal/dashboard"
@@ -106,12 +107,204 @@ func (a *AppCenter) bindV2(ctx context.Context, token string, out Result) Result
 		binding.BindingRevision = appcenter.Digest([]any{scope, key, appID, binding})
 		card["openBinding"], _ = json.Marshal(binding)
 	}
+	groups, ok := a.presentV2(ctx, installationFacts, facts, factsByApp, envelope["groups"], view.Items)
+	if !ok {
+		return appCenterError(502, "APPCENTER_INVALID_FACTS", out.RequestID)
+	}
+	envelope["groups"], _ = json.Marshal(groups)
 	envelope["items"], _ = json.Marshal(view.Items)
 	out.Data, _ = json.Marshal(envelope)
 	if len(out.Data) > 4<<20 {
 		return appCenterError(503, "APPCENTER_LIMIT_EXCEEDED", out.RequestID)
 	}
 	return out
+}
+
+// presentV2 merges catalog and presentation metadata into the Core v2 view:
+// canonical group labels/order, card icon/description/publisher, and directory
+// ordering. It never touches card revisions, actions, state or openBinding, so
+// expectedRevision for Core commands stays exact. A missing or unreadable
+// presentation registry degrades to catalog metadata instead of failing.
+func (a *AppCenter) presentV2(ctx context.Context, all appcenter.Facts, byKey, byApp map[string][]appcenter.Fact, rawGroups json.RawMessage, items []map[string]json.RawMessage) ([]appcenter.Group, bool) {
+	var upstream []appcenter.Group
+	if len(rawGroups) > 0 && string(rawGroups) != "null" && json.Unmarshal(rawGroups, &upstream) != nil {
+		return nil, false
+	}
+	presentationGroups, metadata, _, err := appcenter.LoadPresentation(ctx, a.presentationPath, all)
+	if err != nil {
+		presentationGroups, metadata = nil, map[string]appcenter.Metadata{}
+	}
+	presentationLabels := map[string]string{}
+	for _, g := range presentationGroups {
+		presentationLabels[g.ID] = g.Label
+	}
+	groups := []appcenter.Group{}
+	groupOrder := map[string]int{}
+	addGroup := func(g appcenter.Group) {
+		if _, exists := groupOrder[g.ID]; exists {
+			return
+		}
+		groupOrder[g.ID] = g.Order
+		groups = append(groups, g)
+	}
+	for _, g := range upstream {
+		if std, ok := appcenter.CanonicalGroups[g.ID]; ok {
+			addGroup(std)
+			continue
+		}
+		if g.Label == "" || g.Label == g.ID {
+			if label := presentationLabels[g.ID]; label != "" {
+				g.Label = label
+			}
+		}
+		g.Order = appcenter.NonCanonicalGroupOrder(g.Order)
+		addGroup(g)
+	}
+	type sortKey struct {
+		group, name, key string
+		order            int
+	}
+	keys := make([]sortKey, len(items))
+	for i, card := range items {
+		var key, appID string
+		_ = json.Unmarshal(card["cardKey"], &key)
+		_ = json.Unmarshal(card["appId"], &appID)
+		var display map[string]json.RawMessage
+		if card["display"] == nil || json.Unmarshal(card["display"], &display) != nil || display == nil {
+			// Shape validation belongs to the contract; never invent a display.
+			keys[i] = sortKey{key: key, order: 1000}
+			continue
+		}
+		var name, groupID, description string
+		var iconRef, publisherID *string
+		_ = json.Unmarshal(display["name"], &name)
+		_ = json.Unmarshal(display["groupId"], &groupID)
+		_ = json.Unmarshal(display["description"], &description)
+		_ = json.Unmarshal(display["iconRef"], &iconRef)
+		_ = json.Unmarshal(display["publisherId"], &publisherID)
+		// Installation facts carry the installed release; catalog facts the
+		// listed one. Either supplies the same registered market copy.
+		candidates := slices.Clone(byKey[key])
+		for _, f := range byApp[appID] {
+			if !slices.ContainsFunc(candidates, func(c appcenter.Fact) bool { return c.CardKey == f.CardKey }) {
+				candidates = append(candidates, f)
+			}
+		}
+		slices.SortStableFunc(candidates, func(x, y appcenter.Fact) int {
+			return boolRank(x.Installation == nil) - boolRank(y.Installation == nil)
+		})
+		var descriptions, icons, publishers []string
+		order := 1000
+		ordered := false
+		for _, f := range candidates {
+			catalog, sortOrder, market := appcenter.CatalogV2Details(f)
+			meta := metadata[f.CardKey]
+			if market {
+				descriptions = append(descriptions, catalog.Description)
+				icons = append(icons, deref(catalog.IconRef))
+			}
+			publishers = append(publishers, deref(catalog.PublisherID))
+			if meta.Display != nil {
+				descriptions = append(descriptions, meta.Display.Description)
+				icons = append(icons, deref(meta.Display.IconRef))
+				publishers = append(publishers, deref(meta.Display.PublisherID))
+			}
+			if !ordered {
+				if market && sortOrder != nil {
+					order, ordered = *sortOrder, true
+				} else if meta.Ordering != nil && meta.Ordering.Order != nil {
+					order, ordered = *meta.Ordering.Order, true
+				}
+			}
+		}
+		if d := firstValid(descriptions, appcenter.ValidV2Description); d != "" {
+			description = d
+		}
+		if publisherID == nil || *publisherID == "" {
+			if p := firstValid(publishers, appcenter.ValidV2IconRef); p != "" {
+				publisherID = &p
+			}
+		}
+		if iconRef == nil || !appcenter.ValidV2IconRef(*iconRef) {
+			iconRef = nil
+			if icon := firstValid(icons, appcenter.ValidV2IconRef); icon != "" {
+				iconRef = &icon
+			} else {
+				iconRef = appcenter.FallbackIconRef(appID, publisherID)
+			}
+		}
+		display["description"], _ = json.Marshal(description)
+		display["iconRef"], _ = json.Marshal(iconRef)
+		display["publisherId"], _ = json.Marshal(publisherID)
+		card["display"], _ = json.Marshal(display)
+		if _, exists := groupOrder[groupID]; !exists && groupID != "" {
+			if std, ok := appcenter.CanonicalGroups[groupID]; ok {
+				addGroup(std)
+			}
+		}
+		keys[i] = sortKey{group: groupID, name: name, key: key, order: order}
+	}
+	sort.SliceStable(groups, func(i, j int) bool {
+		if groups[i].Order != groups[j].Order {
+			return groups[i].Order < groups[j].Order
+		}
+		return groups[i].ID < groups[j].ID
+	})
+	index := make([]int, len(items))
+	for i := range index {
+		index[i] = i
+	}
+	rank := func(id string) int {
+		if n, ok := groupOrder[id]; ok {
+			return n
+		}
+		return 1000001
+	}
+	sort.SliceStable(index, func(i, j int) bool {
+		x, y := keys[index[i]], keys[index[j]]
+		if rank(x.group) != rank(y.group) {
+			return rank(x.group) < rank(y.group)
+		}
+		if x.group != y.group {
+			return x.group < y.group
+		}
+		if x.order != y.order {
+			return x.order < y.order
+		}
+		if x.name != y.name {
+			return x.name < y.name
+		}
+		return x.key < y.key
+	})
+	sorted := make([]map[string]json.RawMessage, len(items))
+	for i, n := range index {
+		sorted[i] = items[n]
+	}
+	copy(items, sorted)
+	return groups, true
+}
+
+func boolRank(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func deref(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func firstValid(values []string, valid func(string) bool) string {
+	for _, v := range values {
+		if valid(v) {
+			return v
+		}
+	}
+	return ""
 }
 
 // Installation/registration facts are read directly, without invoking the old
