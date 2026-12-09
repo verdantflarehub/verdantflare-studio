@@ -18,7 +18,7 @@ import (
 )
 
 func TestAppCenterV2BindingAndOpen(t *testing.T) {
-	for _, scenario := range []string{"valid", "app-key", "stopped", "not-installed", "wrong-version", "stale", "stale-binding", "installation-race", "release-race", "scope-race", "open-denied", "loader-denied"} {
+	for _, scenario := range []string{"valid", "app-key", "stopped", "not-installed", "wrong-version", "stale", "stale-binding", "installation-race", "release-race", "scope-race", "open-denied", "loader-denied", "member-stopped", "member-running"} {
 		t.Run(scenario, func(t *testing.T) {
 			raw, err := os.ReadFile("../appcenter/testdata/rules.generated.json")
 			if err != nil {
@@ -35,6 +35,10 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 			facts.GeneratedAt = now
 			facts.Items[0].Service.ObservedAt = &now
 			identity := identityContext{UserID: facts.Scope.UserID, OrganizationID: facts.Scope.OrganizationID, StationID: facts.Scope.StationID, SessionID: "00000000-0000-7000-8000-000000000009", Username: "test-user", OrganizationName: "test-org", Roles: []string{"admin"}, Scopes: []string{"identity:read", "app:read"}, IssuedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Hour), PolicyVersion: 1}
+			member := strings.HasPrefix(scenario, "member-")
+			if member {
+				identity.Roles, identity.Scopes = []string{"member"}, []string{"identity:read"}
+			}
 			facts.Scope.AuthorizationEpoch = dashboardActorFromIdentity(identity).AuthorizationEpoch
 			identityCalls := 0
 			station := &Station{base: "https://core.invalid", client: &http.Client{Transport: appCenterTransport(func(r *http.Request) (*http.Response, error) {
@@ -43,7 +47,13 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 				}
 				var data []byte
 				switch r.URL.Path {
-				case "/identity/me":
+				case "/identity/me", "/identity/business-me":
+					if member && r.URL.Path == "/identity/me" {
+						return &http.Response{StatusCode: 403, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"code":"PERMISSION_DENIED"}`))}, nil
+					}
+					if !member && r.URL.Path == "/identity/business-me" {
+						t.Fatal("administrator must resolve through /identity/me")
+					}
 					identityCalls++
 					if scenario == "scope-race" && identityCalls == 3 {
 						identity.PolicyVersion++
@@ -52,7 +62,7 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 					data, _ = json.Marshal(identity)
 				case "/appcenter/v2/view":
 					state := "running"
-					if scenario == "stopped" {
+					if scenario == "stopped" || scenario == "member-stopped" {
 						state = "stopped"
 					}
 					if scenario == "not-installed" {
@@ -139,6 +149,18 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 			}
 			raw, _ = json.Marshal(appCenterV2OpenRequest{SchemaVersion: 2, CardKey: view.Items[0].CardKey, ExpectedBindingRevision: expected})
 			opened := a.OpenV2(context.Background(), "test-session", raw)
+			if member {
+				// B5: members resolve the view and binding read-only; a stopped
+				// app stays on the host interstitial and never opens or starts,
+				// and Dashboard sessions keep their administrator gate.
+				if opened.Status == 200 || lookupCalls != 0 {
+					t.Fatalf("member open must stay read-only: %d %s lookups=%d", opened.Status, opened.Data, lookupCalls)
+				}
+				if scenario == "member-stopped" && opened.Status != 409 {
+					t.Fatalf("member stopped open must be 409 unavailable, got %d %s", opened.Status, opened.Data)
+				}
+				return
+			}
 			if scenario == "valid" || scenario == "app-key" {
 				if opened.Status != 200 || lookupCalls == 0 {
 					t.Fatalf("open: %d %s", opened.Status, opened.Data)

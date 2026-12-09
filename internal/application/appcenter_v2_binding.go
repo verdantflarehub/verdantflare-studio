@@ -62,7 +62,7 @@ func (a *AppCenter) bindV2(ctx context.Context, token string, out Result) Result
 	}
 	actor := dashboardActorFromIdentity(identity)
 	scope := appcenter.Scope{UserID: actor.UserID, OrganizationID: actor.OrganizationID, StationID: actor.StationID, AuthorizationEpoch: actor.AuthorizationEpoch}
-	if scope != view.Scope || !slices.Contains(identity.Roles, "admin") || !slices.Contains(identity.Scopes, "app:read") {
+	if scope != view.Scope || !canReadAppCenterV2(identity) {
 		return appCenterError(403, "PERMISSION_DENIED", out.RequestID)
 	}
 	installationFacts, result := a.loadV2BindingFacts(ctx, token, out.RequestID, scope)
@@ -276,6 +276,17 @@ func (a *AppCenter) presentV2(ctx context.Context, all appcenter.Facts, byKey, b
 	}
 	copy(items, sorted)
 	return groups, true
+}
+
+// canReadAppCenterV2 admits administrators with app:read and same-organization
+// native members to the read-only v2 view, events and open resolution. Members
+// never gain lifecycle authority: Core projects canManage=false and rejects
+// their commands, and Dashboard sessions keep their own administrator gate.
+func canReadAppCenterV2(identity identityContext) bool {
+	if slices.Contains(identity.Roles, "admin") {
+		return slices.Contains(identity.Scopes, "app:read")
+	}
+	return len(identity.Roles) == 1 && identity.Roles[0] == "member"
 }
 
 func boolRank(b bool) int {
