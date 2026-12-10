@@ -59,6 +59,10 @@ func (d *Dashboards) Shutdown() { d.source.Close() }
 // Request credentials live only in an unexported, service-bound context value.
 // Actor is deliberately insufficient to impersonate an authenticated request.
 type dashboardCredentialsKey struct{}
+type dashboardAPIRequestKey struct{}
+
+var errDashboardAppStopped = errors.New("APP_STOPPED")
+
 type dashboardCredentials struct {
 	service          *Dashboards
 	token, requestID string
@@ -144,6 +148,9 @@ func (d *Dashboards) readInstallation(ctx context.Context, actor dashboard.Actor
 	if !validDashboardInstallation(i) {
 		return dashboard.InstalledRelease{}, dashboard.ErrInvalid
 	}
+	if i.DesiredState == "stopped" && ctx.Value(dashboardAPIRequestKey{}) == true {
+		return dashboard.InstalledRelease{}, errDashboardAppStopped
+	}
 	return dashboard.InstalledRelease{InstallationID: id, AppID: i.AppID, AppVersion: i.AppVersion, StationID: i.StationID,
 		OrganizationID: i.OrganizationID, State: i.State, Revision: i.Revision, CanManage: credentials.canManage}, nil
 }
@@ -151,6 +158,8 @@ func (d *Dashboards) readInstallation(ctx context.Context, actor dashboard.Actor
 func dashboardError(err error, requestID string) Result {
 	status, code := 503, "DASHBOARD_UNAVAILABLE"
 	switch {
+	case errors.Is(err, errDashboardAppStopped):
+		status, code = 409, "APP_STOPPED"
 	case errors.Is(err, dashboard.ErrDenied):
 		status, code = 403, "DASHBOARD_DENIED"
 	case errors.Is(err, dashboard.ErrExpired):
@@ -193,6 +202,7 @@ func (d *Dashboards) Inspect(ctx context.Context, token, sessionID string) Resul
 	if result.Status != 200 {
 		return result
 	}
+	ctx = context.WithValue(ctx, dashboardAPIRequestKey{}, true)
 	launch, err := d.resolver.Inspect(ctx, actor, sessionID)
 	if err != nil {
 		return dashboardError(err, result.RequestID)
@@ -271,6 +281,7 @@ func (d *Dashboards) Asset(ctx context.Context, token, sessionID, path string) (
 	if result.Status != 200 {
 		return nil, "", result
 	}
+	ctx = context.WithValue(ctx, dashboardAPIRequestKey{}, true)
 	binding, err := d.resolver.Check(ctx, actor, sessionID)
 	if err != nil {
 		return nil, "", dashboardError(err, result.RequestID)
@@ -310,6 +321,7 @@ func (d *Dashboards) Request(ctx context.Context, token, sessionID string, in da
 	if !dashboard.ValidRequest(in) {
 		return Error(400, "INVALID_DASHBOARD_REQUEST")
 	}
+	ctx = context.WithValue(ctx, dashboardAPIRequestKey{}, true)
 	binding, err := d.resolver.AuthorizeRequest(ctx, actor, sessionID, in.Method, in.Path, len(in.Body))
 	if err != nil {
 		return dashboardError(err, result.RequestID)

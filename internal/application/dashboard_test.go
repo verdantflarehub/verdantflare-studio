@@ -2,6 +2,8 @@ package application
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -377,5 +379,156 @@ func TestDashboardInstallationReaderAcceptsDesiredState(t *testing.T) {
 		t.Fatalf("expected ErrInvalid for unknown desired_state, got %v", err)
 	}
 }
+
+func TestDashboardOpenSessionReturnsAppStoppedAfterStopAcrossInspectAndRequests(t *testing.T) {
+	f := newDashboardServiceFixture(t)
+	f.installation.DesiredState = "running"
+
+	sumBytes := func(b []byte) string {
+		h := sha256.Sum256(b)
+		return "sha256:" + hex.EncodeToString(h[:])
+	}
+
+	assetBytes := []byte("<!doctype html><title>sample operator</title>")
+	indexBytes, err := json.Marshal(map[string]any{
+		"schemaVersion": 1,
+		"files":         map[string]string{"index.html": strings.TrimPrefix(sumBytes(assetBytes), "sha256:")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifactDigest := sumBytes(indexBytes)
+	declBytes, err := json.Marshal(dashboard.Declaration{
+		SchemaVersion: 1,
+		AppID:         f.installation.AppID,
+		AppVersion:    f.installation.AppVersion,
+		Dashboard: &dashboard.Dashboard{
+			EntryRef:             "dashboard/index.html",
+			ArtifactDigest:       artifactDigest,
+			Adapter:              "wujie",
+			SDKMajor:             1,
+			MinimumSDKVersion:    "1.1.0",
+			RequiredCapabilities: []string{"app.request"},
+			OptionalCapabilities: []string{},
+			AppAPIPolicyRef:      "sample-v1",
+			KeepAlive:            true,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	declDigest := sumBytes(declBytes)
+
+	reg := dashboard.Registry{
+		SchemaVersion: 1,
+		Releases: []dashboard.RegisteredRelease{{
+			AppID:             f.installation.AppID,
+			AppVersion:        f.installation.AppVersion,
+			DeclarationDigest: declDigest,
+			ArtifactDigest:    artifactDigest,
+			AppAPIPolicyRef:   "sample-v1",
+			Grants:            []string{"app.request"},
+			Rules: []dashboard.Rule{
+				{Method: "GET", Path: "/api/v1/tasks", UpstreamPath: "/api/v1/tasks", MaxBody: 0},
+				{Method: "POST", Path: "/api/v1/tasks", UpstreamPath: "/api/v1/tasks", MaxBody: 65536},
+			},
+			Backend: dashboard.Backend{
+				Origin:          "http://sample.verdantflare-app.svc.cluster.local:8080",
+				TokenEnv:        "STUDIO_APP_SAMPLE_TOKEN",
+				DeclarationPath: "/internal/dashboard/declaration",
+				IndexPath:       "/internal/dashboard/index",
+				AssetPath:       "/internal/dashboard/assets/",
+				AssetPrefix:     "dashboard/",
+			},
+		}},
+	}
+	regData, err := json.Marshal(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	regPath := filepath.Join(t.TempDir(), "registry.json")
+	if err := os.WriteFile(regPath, regData, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	f.service = NewDashboards(f.service.station, regPath)
+	t.Cleanup(f.service.Shutdown)
+	f.service.source.SetCredentialReader(func(name string) string {
+		if name != "STUDIO_APP_SAMPLE_TOKEN" {
+			t.Fatalf("unexpected token env: %s", name)
+		}
+		return "unit-only-service-credential-000000000"
+	})
+
+	upstreamStopped := false
+	f.service.source.SetHTTPClient(&http.Client{Transport: dashboardIdentityTransport(func(req *http.Request) (*http.Response, error) {
+		if upstreamStopped {
+			return nil, errors.New("connection refused: pod scaled to 0")
+		}
+		switch req.URL.Path {
+		case "/internal/dashboard/declaration":
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(declBytes))), Header: http.Header{"Content-Type": {"application/json"}}, Request: req}, nil
+		case "/internal/dashboard/index":
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(indexBytes))), Header: http.Header{"Content-Type": {"application/json"}}, Request: req}, nil
+		case "/internal/dashboard/assets/index.html":
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(assetBytes))), Header: http.Header{"Content-Type": {"text/html"}}, Request: req}, nil
+		case "/api/v1/tasks":
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"items":[]}`)), Header: http.Header{"Content-Type": {"application/json"}}, Request: req}, nil
+		default:
+			t.Fatalf("unexpected upstream path: %s", req.URL.Path)
+			return nil, nil
+		}
+	})})
+
+	openedRes := f.service.Open(context.Background(), "test-session", f.installation.InstallationID)
+	if openedRes.Status != 200 {
+		t.Fatalf("Open failed: status=%d data=%s", openedRes.Status, string(openedRes.Data))
+	}
+	var opened DashboardOpened
+	if err := json.Unmarshal(openedRes.Data, &opened); err != nil {
+		t.Fatal(err)
+	}
+	sessionID := opened.Launch.DashboardSessionID
+
+	// Baseline request while running succeeds (200)
+	if r := f.service.Request(context.Background(), "test-session", sessionID, dashboard.AppRequest{Method: "GET", Path: "/api/v1/tasks"}); r.Status != 200 {
+		t.Fatalf("expected 200 while running, got %d %s", r.Status, string(r.Data))
+	}
+
+	// Simulate AppCenter stop: revision increments (3 -> 4), desired_state becomes "stopped", and pod scales to 0
+	f.installation.Revision++
+	f.installation.DesiredState = "stopped"
+	upstreamStopped = true
+
+	assertAppStopped := func(step string, res Result) {
+		t.Helper()
+		if res.Status != 409 || !strings.Contains(string(res.Data), `"APP_STOPPED"`) {
+			t.Fatalf("%s: expected 409 APP_STOPPED, got status=%d body=%s", step, res.Status, string(res.Data))
+		}
+	}
+
+	// Even if Inspect, Asset, or a read-only GET poll arrives BEFORE POST /api/v1/tasks,
+	// none of them may evict the session into 410 DASHBOARD_SESSION_EXPIRED.
+	assertAppStopped("Inspect after stop", f.service.Inspect(context.Background(), "test-session", sessionID))
+	_, _, assetRes := f.service.Asset(context.Background(), "test-session", sessionID, "dashboard/index.html")
+	assertAppStopped("Asset after stop", assetRes)
+	assertAppStopped("GET /api/v1/tasks after stop", f.service.Request(context.Background(), "test-session", sessionID, dashboard.AppRequest{Method: "GET", Path: "/api/v1/tasks"}))
+	assertAppStopped("POST /api/v1/tasks after Inspect+GET", f.service.Request(context.Background(), "test-session", sessionID, dashboard.AppRequest{
+		Method: "POST",
+		Path:   "/api/v1/tasks",
+		Body:   json.RawMessage(`{"prompt":"test"}`),
+	}))
+
+	// Simulate AppCenter start: revision increments again (4 -> 5) and desired_state returns to "running".
+	// The pre-stop session is now properly invalidated (410) because installation revision changed across lifecycle transitions.
+	f.installation.Revision++
+	f.installation.DesiredState = "running"
+	upstreamStopped = false
+	resAfterRestart := f.service.Request(context.Background(), "test-session", sessionID, dashboard.AppRequest{Method: "GET", Path: "/api/v1/tasks"})
+	if resAfterRestart.Status != 410 || !strings.Contains(string(resAfterRestart.Data), `"DASHBOARD_SESSION_EXPIRED"`) {
+		t.Fatalf("expected 410 DASHBOARD_SESSION_EXPIRED on old session after app restart, got %d %s", resAfterRestart.Status, string(resAfterRestart.Data))
+	}
+}
+
 
 

@@ -62,6 +62,7 @@ func (d *Dashboards) contentBeginCapability(ctx context.Context, token, sessionI
 	if result.Status != 200 {
 		return ctx, actor, dashboard.Launch{}, result
 	}
+	ctx = context.WithValue(ctx, dashboardAPIRequestKey{}, true)
 	launch, err := d.resolver.Inspect(ctx, actor, sessionID)
 	if err != nil {
 		return ctx, actor, launch, dashboardError(err, result.RequestID)
