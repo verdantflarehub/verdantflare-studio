@@ -106,3 +106,44 @@ func TestNonManagerCanReachOnlyExactContentBusinessRules(t *testing.T) {
 		}
 	}
 }
+
+func TestWorldStageContentBusinessRulesAreExact(t *testing.T) {
+	stage := []string{"open", "status", "control_light", "sequence_lights", "set_camera", "enhancer/set",
+		"webrtc/session", "webrtc/ice", "webrtc/close", "record_take", "close", "replay_render"}
+	if len(worldStageBusinessPaths) != len(stage) {
+		t.Fatalf("stage whitelist must contain exactly %d paths, got %d", len(stage), len(worldStageBusinessPaths))
+	}
+	for _, action := range stage {
+		path := "/api/v1/world/stage/" + action
+		if !contentBusinessRule("world", Rule{Method: "POST", Path: path, UpstreamPath: path, MaxBody: 65536}) {
+			t.Fatalf("exact stage rule %s rejected", path)
+		}
+		for _, rule := range []Rule{
+			{Method: "GET", Path: path, UpstreamPath: path},
+			{Method: "PUT", Path: path, UpstreamPath: path},
+			{Method: "POST", Path: path, UpstreamPath: path, RequireManage: true},
+			{Method: "POST", Path: path, UpstreamPath: "/internal/v1/world/stage/" + action},
+			{Method: "POST", Path: path, UpstreamPath: "/api/v1/world/stage/open"},
+		} {
+			if rule.UpstreamPath == rule.Path && rule.Method == "POST" && !rule.RequireManage {
+				continue
+			}
+			if contentBusinessRule("world", rule) {
+				t.Fatalf("stage restriction bypassed: %+v", rule)
+			}
+		}
+		if contentBusinessRule("project", Rule{Method: "POST", Path: path, UpstreamPath: path}) {
+			t.Fatalf("stage path %s leaked to another app", path)
+		}
+	}
+	for _, path := range []string{
+		"/api/v1/world/stage", "/api/v1/world/stage/", "/api/v1/world/stage/*", "/api/v1/world/stage/:action",
+		"/api/v1/world/stage/enhancer", "/api/v1/world/stage/enhancer.set", "/api/v1/world/stage/webrtc",
+		"/api/v1/world/stage/webrtc/offer", "/api/v1/world/stage/split_x", "/api/v1/world/stage/open/extra",
+		"/api/v1/world/stage/transfer_director", "/api/v1/world-mcp/stage/open", "/api/v1/world/stage/OPEN",
+	} {
+		if contentBusinessRule("world", Rule{Method: "POST", Path: path, UpstreamPath: path}) {
+			t.Fatalf("unknown or wildcard stage path %s accepted", path)
+		}
+	}
+}

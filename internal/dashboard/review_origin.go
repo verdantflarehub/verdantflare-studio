@@ -55,7 +55,25 @@ func contentBusinessRule(appID string, rule Rule) bool {
 			rule.Path == "/api/v1/project/crew_task_list" || rule.Path == "/api/v1/project/crew_task_opinions" ||
 			rule.Path == "/api/v1/project/character_import"
 	case "world":
-		return rule.Path == "/api/v1/world/list" || rule.Path == "/api/v1/world/get"
+		return rule.Path == "/api/v1/world/list" || rule.Path == "/api/v1/world/get" || worldStageBusinessPaths[rule.Path]
 	}
 	return false
+}
+
+// worldStageBusinessPaths are the exact L1 live-stage facade operations. The
+// world content service re-checks organization, project and role on every call
+// and delegates to world-mcp; no prefix or wildcard is accepted here.
+var worldStageBusinessPaths = map[string]bool{
+	"/api/v1/world/stage/open":            true,
+	"/api/v1/world/stage/status":          true,
+	"/api/v1/world/stage/control_light":   true,
+	"/api/v1/world/stage/sequence_lights": true,
+	"/api/v1/world/stage/set_camera":      true,
+	"/api/v1/world/stage/enhancer/set":    true,
+	"/api/v1/world/stage/webrtc/session":  true,
+	"/api/v1/world/stage/webrtc/ice":      true,
+	"/api/v1/world/stage/webrtc/close":    true,
+	"/api/v1/world/stage/record_take":     true,
+	"/api/v1/world/stage/close":           true,
+	"/api/v1/world/stage/replay_render":   true,
 }
