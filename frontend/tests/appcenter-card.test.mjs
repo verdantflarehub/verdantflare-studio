@@ -124,6 +124,8 @@ test('card menu dispatches v2 actions, supports focus navigation, denies stale a
     assert.equal(menuOpen.value, false)
     assert.equal(document.activeElement, trigger())
     stale.value = true; await nextTick()
+    assert.equal(find(root, node => node.props.class?.includes('status')).textContent, '运行中', 'stale snapshot keeps last known card status instead of 待刷新')
+    assert.equal(find(root, node => node.tag === 'button' && node.text === '打开').props.disabled, false, 'stale snapshot keeps primary open clickable to refresh-then-open')
     await trigger().props.onClick(); await nextTick()
     assert.ok(menu().querySelectorAll().every(node => node.props['aria-disabled'] === true))
     menu().querySelectorAll()[0].props.onClick()

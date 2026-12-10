@@ -12,7 +12,7 @@ export function hasUnknownInstalledService(_state: AppCenterState): boolean {
 
 export function needsRecoveryRefresh(state: AppCenterState): boolean {
   if (state.status === 'error') return !NON_RETRYABLE_ERRORS.has(state.error)
-  if (state.status === 'ready') return hasUnknownInstalledService(state)
+  if (state.status === 'ready') return state.stale || hasUnknownInstalledService(state)
   return false
 }
 

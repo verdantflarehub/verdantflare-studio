@@ -33,6 +33,12 @@ test('v2 open requires a matching binding for running, allows stopped interstiti
   for (const state of ['not_installed', 'processing'] as const) assert.equal(openIntentV2({ ...card, state }), 'unavailable')
   assert.equal(openIntentV2({ ...card, installedVersion: 'different' }), 'unavailable')
   assert.equal(openIntentV2({ ...card, actions: [] }), 'unavailable')
+
+  // Built-in legacy workspace apps (image-mcp, video-mcp, blender) open without dashboard openBinding.
+  for (const legacyId of ['image-mcp', 'video-mcp', 'blender']) {
+    const legacyCard: CardV2 = { ...card, appId: legacyId, cardKey: legacyId, openBinding: null }
+    assert.equal(openIntentV2(legacyCard), 'open')
+  }
 })
 
 test('v2 fixtures parse and patchCardProgress guards monotonicity and terminal cards', () => {

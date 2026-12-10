@@ -124,6 +124,16 @@ test('my apps retains installed services through stop, abnormal and removal proc
   assert.equal(selectCards(data, '', 'all', 'installed').items.length, 0)
   assert.deepEqual(selectCards(data).items, [card])
   assert.equal(managementActions(card, false).length, 0)
+
+  // First-time INSTALL_INCOMPLETE and BINDING_CONFLICT stay in All Apps, never entering My Apps.
+  card.state = 'abnormal'; card.stateReason = 'INSTALL_INCOMPLETE'; card.stateMessage = 'install incomplete'; card.installedVersion = '1.0.0'; card.desiredState = 'running'
+  assert.equal(selectCards(data, '', 'all', 'installed').items.length, 0)
+  assert.equal(selectCards(data).counts.installed, 0)
+  assert.equal(selectCards(data).counts.all, 1)
+
+  card.stateReason = 'BINDING_CONFLICT'; card.stateMessage = 'conflict'
+  assert.equal(selectCards(data, '', 'all', 'installed').items.length, 0)
+  assert.equal(selectCards(data).counts.installed, 0)
 })
 
 test('management menu reflects v2 menu placement, denies stale or unauthorized capabilities, and hides on uninstalled cards', () => {

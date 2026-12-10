@@ -18,7 +18,7 @@ import (
 )
 
 func TestAppCenterV2BindingAndOpen(t *testing.T) {
-	for _, scenario := range []string{"valid", "app-key", "abnormal", "abnormal-install-incomplete", "stopped", "not-installed", "wrong-version", "stale", "stale-binding", "installation-race", "release-race", "scope-race", "open-denied", "loader-denied", "member-stopped", "member-running", "member-abnormal"} {
+	for _, scenario := range []string{"valid", "app-key", "oci-version-fallback", "abnormal", "abnormal-install-incomplete", "stopped", "not-installed", "wrong-version", "stale", "stale-binding", "installation-race", "release-race", "scope-race", "open-denied", "loader-denied", "member-stopped", "member-running", "member-abnormal"} {
 		t.Run(scenario, func(t *testing.T) {
 			raw, err := os.ReadFile("../appcenter/testdata/rules.generated.json")
 			if err != nil {
@@ -34,6 +34,11 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 			now := time.Now().UTC()
 			facts.GeneratedAt = now
 			facts.Items[0].Service.ObservedAt = &now
+			if scenario == "oci-version-fallback" && facts.Items[0].Installation != nil {
+				facts.Items[0].Installation.AppVersion = "2.0.0"
+				obsAt := now.Format(time.RFC3339)
+				facts.Items[0].Catalog = json.RawMessage(`{"app_id":"sample","display_name":"Sample","group_id":"channel","brand":"vf","models":[],"source":"market","namespace":"verdantflare-app","workload_name":"sample","version":"2.0.0","images":[{"component":"app","image":"registry.verdantflare.ai/sample:2.0.0"}],"model_status":"not_required","deployment":{"state":"ready","reason":"replicas_ready","observed_at":"` + obsAt + `","desired_replicas":1,"ready_replicas":1,"images":[{"component":"app","image":"registry.verdantflare.ai/sample:2.0.0"}]},"helm":{"oci_ref":"oci://registry.verdantflare.ai/charts/sample","chart_name":"sample","chart_version":"2.0.0","manifest_digest":"sha256:` + strings.Repeat("e", 64) + `","package_digest":"sha256:` + strings.Repeat("f", 64) + `","package_size_bytes":1024,"target_namespace":"verdantflare-app","release_name":"sample","values_source":"market"}}`)
+			}
 			identity := identityContext{UserID: facts.Scope.UserID, OrganizationID: facts.Scope.OrganizationID, StationID: facts.Scope.StationID, SessionID: "00000000-0000-7000-8000-000000000009", Username: "test-user", OrganizationName: "test-org", Roles: []string{"admin"}, Scopes: []string{"identity:read", "app:read"}, IssuedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Hour), PolicyVersion: 1}
 			member := strings.HasPrefix(scenario, "member-")
 			if member {
@@ -72,11 +77,11 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 						state = "not_installed"
 					}
 					version := "1.0.0"
-					if scenario == "wrong-version" {
+					if scenario == "wrong-version" || scenario == "oci-version-fallback" {
 						version = "2.0.0"
 					}
 					cardKey := facts.Items[0].CardKey
-					if scenario == "app-key" {
+					if scenario == "app-key" || scenario == "oci-version-fallback" {
 						cardKey = "sample"
 					}
 					openEnabled := scenario != "open-denied" && scenario != "abnormal-install-incomplete"
@@ -99,7 +104,11 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, hex.EncodeToString(hash[:])+".json"), data, 0600); err != nil {
 				t.Fatal(err)
 			}
-			release := dashboard.RegisteredRelease{AppID: "sample", AppVersion: "1.0.0", DeclarationDigest: declarationDigest, ArtifactDigest: digest, AppAPIPolicyRef: "sample-v1", Grants: []string{}, Rules: []dashboard.Rule{}, Backend: dashboard.Backend{Origin: "http://sample.apps.svc.cluster.local", TokenEnv: "STUDIO_APP_SAMPLE_TOKEN", DeclarationPath: "/declaration", IndexPath: "/index", AssetPath: "/assets/", AssetPrefix: "dashboard/"}}
+			origin := "http://sample.apps.svc.cluster.local"
+			if scenario == "oci-version-fallback" {
+				origin = "http://sample.verdantflare-app.svc.cluster.local"
+			}
+			release := dashboard.RegisteredRelease{AppID: "sample", AppVersion: "1.0.0", DeclarationDigest: declarationDigest, ArtifactDigest: digest, AppAPIPolicyRef: "sample-v1", Grants: []string{}, Rules: []dashboard.Rule{}, Backend: dashboard.Backend{Origin: origin, TokenEnv: "STUDIO_APP_SAMPLE_TOKEN", DeclarationPath: "/declaration", IndexPath: "/index", AssetPath: "/assets/", AssetPrefix: "dashboard/"}}
 			data, _ = json.Marshal(dashboard.Registry{SchemaVersion: 1, Releases: []dashboard.RegisteredRelease{release}})
 			if err := os.WriteFile(registryPath, data, 0600); err != nil {
 				t.Fatal(err)
@@ -110,7 +119,7 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 			d.resolver = dashboard.New(appCenterDashboardLookup(func(_ context.Context, actor dashboard.Actor, id string) (dashboard.Binding, error) {
 				lookupCalls++
 				i := facts.Items[0].Installation
-				binding := dashboard.Binding{InstallationID: id, AppID: "sample", AppVersion: "1.0.0", StationID: actor.StationID, OrganizationID: actor.OrganizationID, ArtifactDigest: digest, Revision: digest, Declaration: declaration, Trusted: true, Grants: []string{}, Rules: []dashboard.Rule{}, InstallationRevision: i.Revision, ReleaseRevision: appcenter.Digest(release)}
+				binding := dashboard.Binding{InstallationID: id, AppID: "sample", AppVersion: i.AppVersion, StationID: actor.StationID, OrganizationID: actor.OrganizationID, ArtifactDigest: digest, Revision: digest, Declaration: declaration, Trusted: true, Grants: []string{}, Rules: []dashboard.Rule{}, InstallationRevision: i.Revision, ReleaseRevision: appcenter.Digest(release)}
 				if scenario == "installation-race" {
 					binding.InstallationRevision++
 				}

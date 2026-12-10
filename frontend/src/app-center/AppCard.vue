@@ -44,10 +44,9 @@ function manage(item: ReturnType<typeof managementActions>[number]) {
 const primary = computed(() => props.card.actions.find(action => action.placement === 'primary'))
 const inlineActions = computed(() => props.card.actions.filter(action => action.placement === 'inline'))
 const upgradeAction = computed(() => props.card.actions.find(action => action.kind === 'upgrade'))
-const primaryOpenIntent = computed(() => primary.value?.kind === 'open' ? openIntentV2(props.card, props.stale) : null)
+const primaryOpenIntent = computed(() => primary.value?.kind === 'open' ? openIntentV2(props.card, false) : null)
 
 const statusText = computed(() => {
-  if (props.stale) return '待刷新'
   if (props.card.state === 'processing' && props.card.progress) {
     return `${factLabel(props.card.progress.verb)} · ${factLabel(props.card.progress.step)} (${props.card.progress.stepIndex}/3)`
   }
@@ -55,13 +54,12 @@ const statusText = computed(() => {
 })
 
 const disabled = computed(() => {
-  if (!primary.value || props.stale || !primary.value.enabled) return true
+  if (!primary.value || !primary.value.enabled) return true
   if (primary.value.kind === 'open') return primaryOpenIntent.value === 'unavailable'
   return false
 })
 
 const hint = computed(() => {
-  if (props.stale) return '当前信息已过期，请刷新'
   if (primary.value?.kind === 'open' && primary.value.enabled && primaryOpenIntent.value === 'unavailable') {
     return reasonLabel(props.card.stateReason ?? 'APPCENTER_OPEN_UNAVAILABLE')
   }
@@ -86,9 +84,9 @@ const installRestriction = computed(() => props.card.state === 'not_installed' &
     <div v-if="card.display.resourceTags.length || card.display.models?.length" class="tags appcenter-tags"><span v-for="tag in card.display.resourceTags" :key="tag.kind" class="tag">{{ resourceLabel(tag.kind) }} {{ tag.value }} {{ tag.unit }}</span><span v-if="card.display.models?.length" class="tag">{{ card.display.models.length }} 项声明模型</span></div>
     <div class="card-foot">
       <span v-if="blocked" class="status blocked" :title="`目标版本 ${blocked.appVersion}`"><i class="dot" />{{ blockedStatus(blocked) }}</span>
-      <span v-else class="status" :class="{ running: card.state === 'running' && !stale }"><i class="dot" :class="{ on: card.state === 'running' && !stale }" />{{ statusText }}</span>
+      <span v-else class="status" :class="{ running: card.state === 'running' }"><i class="dot" :class="{ on: card.state === 'running' }" />{{ statusText }}</span>
       <div ref="root" class="card-actions">
-        <button v-for="inline in inlineActions" :key="inline.kind" class="btn upgrade-btn" :disabled="!inline.enabled || stale" :title="stale ? '当前信息已过期，请刷新' : reasonLabel(inline.reasonCode)" @click="emit('action', card, inline.kind)">{{ actionButtonLabel(inline, Boolean(blocked)) }}</button>
+        <button v-for="inline in inlineActions" :key="inline.kind" class="btn upgrade-btn" :disabled="!inline.enabled" :title="reasonLabel(inline.reasonCode)" @click="emit('action', card, inline.kind)">{{ actionButtonLabel(inline, Boolean(blocked)) }}</button>
         <button v-if="primary" class="btn" :disabled="disabled" :title="hint" @click="emit('action', card, primary.kind)">{{ actionButtonLabel(primary, Boolean(blocked)) }}</button>
         <button v-if="management.length" ref="trigger" class="btn menu-trigger" :aria-label="`${card.display.name} 管理操作`" aria-haspopup="menu" :aria-expanded="menuOpen" :aria-controls="menuId" @click="menuOpen ? close(true) : open()" @keydown.down.prevent="open()" @keydown.up.prevent="open(true)" @keydown.esc.prevent="close(true)">▾</button>
         <div v-if="menuOpen && management.length" :id="menuId" ref="menu" class="management-menu" role="menu" :aria-label="`${card.display.name} 管理操作`" @keydown="menuKey">

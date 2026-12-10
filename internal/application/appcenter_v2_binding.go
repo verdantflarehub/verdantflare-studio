@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/appcenter"
 	"github.com/verdantflarehub/verdantflare-studio/internal/dashboard"
@@ -99,7 +100,13 @@ func (a *AppCenter) bindV2(ctx context.Context, token string, out Result) Result
 			continue
 		}
 		fact := matches[0]
-		entry, exists := registered[appID+"@"+version]
+		var entry dashboard.RegisteredEntry
+		var exists bool
+		if a.dashboards != nil && a.dashboards.source != nil {
+			entry, exists = a.dashboards.source.ResolveInstalledEntry(ctx, registered, appID, version, hasCatalogOCIRef(fact.Catalog))
+		} else {
+			entry, exists = registered[appID+"@"+version]
+		}
 		if fact.AppID != appID || fact.Installation == nil || fact.Installation.State != "installed" || fact.Installation.AppVersion != version || !exists || entry.Availability != "available" || entry.Revision == "" {
 			continue
 		}
@@ -287,6 +294,18 @@ func canReadAppCenterV2(identity identityContext) bool {
 		return slices.Contains(identity.Scopes, "app:read")
 	}
 	return len(identity.Roles) == 1 && identity.Roles[0] == "member"
+}
+
+func hasCatalogOCIRef(raw json.RawMessage) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return false
+	}
+	var parsed struct {
+		Helm *struct {
+			OCIRef string `json:"oci_ref"`
+		} `json:"helm"`
+	}
+	return json.Unmarshal(raw, &parsed) == nil && parsed.Helm != nil && strings.TrimSpace(parsed.Helm.OCIRef) != ""
 }
 
 func boolRank(b bool) int {

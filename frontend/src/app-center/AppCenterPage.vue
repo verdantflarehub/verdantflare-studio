@@ -66,6 +66,14 @@ async function confirmCommand(options?: { purgeData?: boolean }) {
 }
 
 const manualRefreshing = ref(false)
+const syncSummary = computed(() => {
+  const raw = store.state.value?.syncedAt ?? store.state.value?.generatedAt
+  if (!raw) return ''
+  const d = new Date(raw)
+  if (Number.isNaN(d.getTime())) return ''
+  const hhmmss = d.toLocaleTimeString('zh-CN', { hour12: false })
+  return store.state.stale ? `同步于 ${hhmmss} · 数据已过期` : `同步于 ${hhmmss}`
+})
 async function refreshPage() {
   if (manualRefreshing.value) return
   manualRefreshing.value = true
@@ -258,7 +266,7 @@ async function perform(card: AppCenterCard, actionKind: string) {
   if (normalizedKind === 'open') {
     let targetCard = card
     if (store.state.stale) {
-      await store.refresh()
+      await store.refresh(true)
       const freshCard = store.state.value?.items.find(item => item.cardKey === card.cardKey)
       if (!freshCard) { message.value = reasonLabel('APPCENTER_OPEN_UNAVAILABLE'); return }
       targetCard = freshCard
@@ -279,7 +287,7 @@ async function perform(card: AppCenterCard, actionKind: string) {
 
   if (!store.canExecute(card.cardKey, normalizedKind, card.revision)) {
     if (store.state.stale) {
-      await store.refresh()
+      await store.refresh(true)
       const freshCard = store.state.value?.items.find(item => item.cardKey === card.cardKey)
       if (!freshCard) { message.value = reasonLabel('APPCENTER_OPEN_UNAVAILABLE'); return }
       card = freshCard
@@ -344,7 +352,7 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
 
 <template>
   <main v-show="!businessRoute && !legacy.target && !legacy.comfyui && !legacy.error" class="main appcenter-page"><div class="workspace">
-    <header class="heading"><div class="heading-left"><h1>{{ filter === 'installed' ? '我的应用' : '所有应用' }}</h1><p>管理 Station 应用、安装与运行状态。</p></div><div class="heading-actions"><button class="btn" :disabled="manualRefreshing || host.sessionStatus === 'loading'" @click="refreshPage">{{ manualRefreshing ? '刷新中…' : '刷新' }}</button></div></header>
+    <header class="heading"><div class="heading-left"><h1>{{ filter === 'installed' ? '我的应用' : '所有应用' }}</h1><p>管理 Station 应用、安装与运行状态。</p></div><div class="heading-actions"><span v-if="syncSummary" class="sync-meta" :class="{ stale: store.state.stale }" role="status">{{ syncSummary }}</span><button class="btn" :disabled="manualRefreshing || host.sessionStatus === 'loading'" @click="refreshPage">{{ manualRefreshing ? '刷新中…' : '刷新' }}</button></div></header>
     <div v-if="!host.connected" class="panel appcenter-message" role="status">
       <p v-if="host.sessionStatus === 'loading'">正在恢复登录状态…</p>
       <template v-else-if="host.sessionStatus === 'error'"><p>暂时无法连接 Station，请重试。</p><button class="btn" @click="host.init()">重试连接</button></template>
@@ -422,6 +430,9 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
 .appcenter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 18px; }
 .appcenter-message { padding: 20px; margin: 16px 0; color: var(--muted); }
 .appcenter-toolbar { display: flex; justify-content: flex-end; margin-bottom: 16px; }
+.heading-actions { display: flex; align-items: center; gap: 12px; }
+.sync-meta { font-size: 12px; color: var(--muted); }
+.sync-meta.stale { color: var(--amber); font-weight: 550; }
 .search-box input { min-width: 160px; }
 .appcenter-icon-button { padding: 0; border: 0; background: none; cursor: pointer; }
 @media (max-width: 640px) { .appcenter-grid { grid-template-columns: 1fr; } }

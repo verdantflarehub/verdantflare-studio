@@ -89,6 +89,18 @@ export interface OpenBindingV2 {
   artifactDigest: string
 }
 
+const legacyWorkspaceAppIdsV2 = new Set([
+  'image-mcp',
+  'image-mcp-server',
+  'video-mcp',
+  'video-mcp-server',
+  'blender',
+])
+
+export function isLegacyWorkspaceAppV2(appId: string): boolean {
+  return legacyWorkspaceAppIdsV2.has(appId)
+}
+
 const nonOpenableAbnormalReasons = new Set([
   'BINDING_CONFLICT',
   'WORKLOAD_BINDING_CONFLICT',
@@ -110,7 +122,7 @@ export function openIntentV2(card: CardV2, stale = false): 'open' | 'start' | 'u
     || !card.actions.some(action => action.kind === 'open' && action.enabled)) {
     return 'unavailable'
   }
-  if (card.state === 'running') return card.openBinding ? 'open' : 'unavailable'
+  if (card.state === 'running') return (card.openBinding || isLegacyWorkspaceAppV2(card.appId)) ? 'open' : 'unavailable'
   if (card.state === 'stopped') return 'start'
   if (card.state === 'abnormal' && !nonOpenableAbnormalReasons.has(card.stateReason ?? '')) {
     return 'open'

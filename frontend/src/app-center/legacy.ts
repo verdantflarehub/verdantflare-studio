@@ -142,7 +142,11 @@ export function createLegacyClient(fetcher: typeof fetch = fetch, desktop = type
   }
   return { close, async open(view: AppCenterView, card: AppCenterCard, signal?: AbortSignal): Promise<LegacyOpened> {
     const compat = card as LegacyCompatCard
-    const entry = compat.entry
+    const inferredAdapter = (Object.entries(adapterAppIds) as [LegacyAdapterID, readonly string[]][])
+      .find(([, ids]) => ids.includes(card.appId))?.[0]
+    const entry = compat.entry ?? (card.state !== 'not_installed' && card.installedVersion !== null && inferredAdapter
+      ? { transport: 'legacy', entryId: inferredAdapter }
+      : null)
     const rev = legacyCardRevision(compat)
     if (!entry || entry.transport !== 'legacy') throw new AppCenterError(409, 'APPCENTER_OPEN_UNAVAILABLE')
     if (desktop && !['image-iframe-v1', 'video-iframe-v1', 'blender-host-v1'].includes(entry.entryId)) throw new AppCenterError(409, 'HOST_UNSUPPORTED')
@@ -167,9 +171,12 @@ export function createLegacyClient(fetcher: typeof fetch = fetch, desktop = type
       if (!response.ok) throw new AppCenterError(response.status, typeof value?.code === 'string' && /^[A-Z][A-Z0-9_]{0,127}$/.test(value.code) ? value.code : 'APPCENTER_OPEN_UNAVAILABLE')
       if (desktop && (!resourceBase || !desktopWorkspace.test(resourceBase))) throw new AppCenterError(409, 'HOST_UNSUPPORTED')
       if (mcpOrigin !== undefined && !validStudioOrigin(mcpOrigin)) throw new AppCenterError(502, 'APPCENTER_INVALID_OPEN')
+      const validBindingRev = compat.bindingRevision !== undefined
+        ? value.bindingRevision === rev
+        : typeof value.bindingRevision === 'string' && /^sha256:[a-f0-9]{64}$/.test(value.bindingRevision)
       if (!value || Object.keys(value).sort().join(',') !== 'adapterId,bindingId,bindingRevision,route,schemaVersion,transport'
         || value.schemaVersion !== 1 || value.transport !== 'legacy' || value.adapterId !== entry.entryId
-        || typeof value.bindingId !== 'string' || !id.test(value.bindingId) || value.bindingRevision !== rev
+        || typeof value.bindingId !== 'string' || !id.test(value.bindingId) || !validBindingRev
         || typeof value.route !== 'string') throw new AppCenterError(502, 'APPCENTER_INVALID_OPEN')
       const target = legacyTarget(value.route)
       if (!target || target.adapterId !== value.adapterId || target.cardKey || target.route !== value.route) throw new AppCenterError(502, 'APPCENTER_INVALID_OPEN')

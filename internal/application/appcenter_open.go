@@ -37,6 +37,17 @@ func (a *AppCenter) Open(ctx context.Context, token string, request appcenter.Op
 		}
 	}
 	if target == nil {
+		var matches []*appcenter.Card
+		for i := range view.Items {
+			if view.Items[i].AppID == request.CardKey && view.Items[i].Installation != nil && view.Items[i].Installation.State == "installed" && view.Items[i].Entry != nil && view.Items[i].Entry.Transport == "legacy" {
+				matches = append(matches, &view.Items[i])
+			}
+		}
+		if len(matches) == 1 {
+			target = matches[0]
+		}
+	}
+	if target == nil {
 		return fail(409, "APPCENTER_BINDING_CHANGED")
 	}
 	// The full view revision is diagnostic only: unrelated cards may have changed.

@@ -3,6 +3,7 @@ import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 import { createNavigationController } from '../navigation/controller'
 import { createNavigationTransport, prefetchNavigation } from '../navigation/transport'
 import { useAppCenterStore } from '../app-center/store'
+import { isConfirmedInstalledCard } from '../app-center/controller'
 import { appCenterNavigationEntries } from '../app-center/navigation'
 
 export const useNavigationStore = defineStore('navigation', () => {
@@ -51,7 +52,7 @@ export const useNavigationStore = defineStore('navigation', () => {
     const items = appcenter?.state.value?.items
     if (!items) return ''
     return items
-      .filter(card => card.state !== 'not_installed' && card.installedVersion !== null)
+      .filter(isConfirmedInstalledCard)
       .map(card => `${card.appId}@${card.installedVersion}:${card.openBinding?.installationId ?? card.cardKey}`)
       .sort()
       .join('|')

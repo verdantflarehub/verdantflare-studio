@@ -111,6 +111,34 @@ func (s *RegisteredSource) RegisteredEntries(ctx context.Context, directory stri
 	return entries, nil
 }
 
+// ResolveInstalledEntry selects the exact RegisteredEntry matching RegisteredSource.Lookup,
+// including the in-cluster version fallback and live declaration digest reconciliation for OCI charts.
+func (s *RegisteredSource) ResolveInstalledEntry(ctx context.Context, registered map[string]RegisteredEntry, appID, installedVersion string, allowInClusterFallback bool) (RegisteredEntry, bool) {
+	if e, ok := registered[appID+"@"+installedVersion]; ok {
+		return e, true
+	}
+	if !allowInClusterFallback || s == nil {
+		return RegisteredEntry{}, false
+	}
+	registry, _, err := s.registry()
+	if err != nil {
+		return RegisteredEntry{}, false
+	}
+	var matched *RegisteredRelease
+	for i := len(registry.Releases) - 1; i >= 0; i-- {
+		release := &registry.Releases[i]
+		if release.AppID == appID && strings.Contains(release.Backend.Origin, ".verdantflare-app.svc.cluster.local") {
+			matched = release
+			break
+		}
+	}
+	if matched == nil {
+		return RegisteredEntry{}, false
+	}
+	e, ok := registered[matched.AppID+"@"+matched.AppVersion]
+	return e, ok
+}
+
 // RegisteredArtifacts returns only locally registered immutable artifact
 // identities. Reading these does not contact an App or assert that it is online.
 func (s *RegisteredSource) RegisteredArtifacts() (map[string]string, error) {

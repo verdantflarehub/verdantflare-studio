@@ -146,7 +146,7 @@ export const useAppCenterStore = defineStore('appcenter', () => {
     const isRecovery = !hasActiveOp
     timer = setTimeout(() => {
       if (isRecovery) recoveryAttempts++
-      void refresh()
+      void refresh(false)
     }, delay)
   }
 

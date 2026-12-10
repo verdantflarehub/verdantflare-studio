@@ -71,11 +71,15 @@ test('hasScopedActiveOp does not poll full directory view for unrelated processi
   assert.equal(hasScopedActiveOp(ready, '', true), true)
 })
 
-test('nextRefreshDelay returns null when ready because v2 states are deterministic', () => {
+test('nextRefreshDelay returns null when ready and fresh, but recovers when snapshot is stale', () => {
   const ready = stateOf('ready', [card()])
   assert.equal(hasUnknownInstalledService(ready), false)
   assert.equal(needsRecoveryRefresh(ready), false)
   assert.equal(nextRefreshDelay(ready, false, 0), null)
+
+  const staleReady = { ...ready, stale: true }
+  assert.equal(needsRecoveryRefresh(staleReady), true)
+  assert.equal(nextRefreshDelay(staleReady, false, 0), 2000)
 })
 
 test('nextRefreshDelay uses bounded exponential backoff on transient view errors and stops after max attempts', () => {

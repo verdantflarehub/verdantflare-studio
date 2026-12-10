@@ -57,10 +57,18 @@ export function decodeView(value: unknown, identity: Identity, _now?: number): A
   return structuredClone(value)
 }
 
+/** True only when Core confirms an active installed record (excludes first-time pending/failed and unbound conflicts). */
+export function isConfirmedInstalledCard(card: AppCenterCard): boolean {
+  return card.state !== 'not_installed'
+    && card.installedVersion !== null
+    && card.stateReason !== 'INSTALL_INCOMPLETE'
+    && card.stateReason !== 'BINDING_CONFLICT'
+}
+
 /** Counts, filters and launchers consume the same v2 cards; no App names or deployment guesses. */
 export function selectCards(view: AppCenterView | null, query = '', group = 'all', filter = 'all', _fresh = true) {
   const all = view?.items ?? []
-  const installed = (card: AppCenterCard) => card.state !== 'not_installed' && card.installedVersion !== null
+  const installed = isConfirmedInstalledCard
   const active = (card: AppCenterCard) => card.state === 'processing'
   const isPreinstalled = (card: AppCenterCard) => (card as AppCenterCard & { preinstalled?: boolean }).preinstalled === true
   const needle = query.trim().toLocaleLowerCase()
@@ -167,7 +175,12 @@ export function createAppCenterController(transport: AppCenterTransport, now = D
     return run
   }
   function dispose() { clear(); listeners.clear() }
-  function suspend() { cancel(); suspended = true; publish({ ...state, status: state.value ? state.status : 'idle', refreshing: false, stale: true }) }
+  function suspend() {
+    cancel()
+    suspended = true
+    const nextStale = state.value ? snapshotExpired(state.value, currentTime()) : true
+    publish({ ...state, status: state.value ? state.status : 'idle', refreshing: false, stale: nextStale })
+  }
   return {
     get state() { return state }, clear, refresh, join, expire, patchProgress, canExecute, currentTime, dispose, suspend,
     subscribe(listener: (state: AppCenterState) => void) { listeners.add(listener); listener(state); return () => { listeners.delete(listener) } },
