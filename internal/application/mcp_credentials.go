@@ -19,6 +19,7 @@ const (
 	MCPCredentialCreate = "create"
 	MCPCredentialRevoke = "revoke"
 	MCPCredentialProbe  = "probe"
+	MCPCredentialSecret = "secret"
 	MCPCredentialDelete = "delete"
 )
 
@@ -50,8 +51,8 @@ func (s *Station) MCPCredentials(ctx context.Context, token, action, credentialI
 			return Error(400, "INVALID_ARGUMENT")
 		}
 		method = http.MethodPost
-	case MCPCredentialRevoke, MCPCredentialProbe:
-		if !project.ValidID(credentialID) || key != "" || after != "" || !bytes.Equal(body, []byte("{}")) || (action == MCPCredentialProbe && revision != "") {
+	case MCPCredentialRevoke, MCPCredentialProbe, MCPCredentialSecret:
+		if !project.ValidID(credentialID) || key != "" || after != "" || !bytes.Equal(body, []byte("{}")) || ((action == MCPCredentialProbe || action == MCPCredentialSecret) && revision != "") || (action == MCPCredentialRevoke && revision == "") {
 			return Error(400, "INVALID_ARGUMENT")
 		}
 		method, path = http.MethodPost, path+"/"+credentialID+"/"+action

@@ -1,4 +1,4 @@
-export const STUDIO_FRONTEND_VERSION = '0.5.271'
+export const STUDIO_FRONTEND_VERSION = '0.5.272'
 const reloadGuardKey = 'vf.studio.reloadedBuild.v1'
 
 let remoteBuildVersion: string | null = null

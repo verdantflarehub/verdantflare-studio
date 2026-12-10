@@ -17,6 +17,12 @@ export interface MCPCredential {
   revoked_at: string | null
   deleted_at: string | null
   revision: number
+  can_copy: boolean
+}
+
+export interface MCPCredentialSecret {
+  credential_id: string
+  secret: string
 }
 
 export interface CredentialCreation {
@@ -61,7 +67,7 @@ function validOptionalTimestamp(value: unknown): value is string | null {
   return typeof value === 'string' && Number.isFinite(Date.parse(value))
 }
 
-function credential(v: unknown, allowDeleted = false): MCPCredential {
+function credential(v: unknown, allowDeleted = false, allowRevoked = false): MCPCredential {
   const r = record(v)
   exact(r, [
     'credential_id',
@@ -74,8 +80,10 @@ function credential(v: unknown, allowDeleted = false): MCPCredential {
     'revoked_at',
     'deleted_at',
     'revision',
+    'can_copy',
   ])
   const prefix = r.token_prefix === undefined ? '' : r.token_prefix
+  const canCopy = r.can_copy === undefined ? false : r.can_copy
   if (
     typeof r.credential_id !== 'string' ||
     !id.test(r.credential_id) ||
@@ -96,9 +104,11 @@ function credential(v: unknown, allowDeleted = false): MCPCredential {
     !validOptionalTimestamp(r.last_used_at) ||
     !validOptionalTimestamp(r.revoked_at) ||
     !validOptionalTimestamp(r.deleted_at) ||
+    (!allowRevoked && r.revoked_at !== undefined && r.revoked_at !== null) ||
     (!allowDeleted && r.deleted_at !== undefined && r.deleted_at !== null) ||
     !Number.isSafeInteger(r.revision) ||
-    Number(r.revision) < 1
+    Number(r.revision) < 1 ||
+    typeof canCopy !== 'boolean'
   ) {
     unavailable()
   }
@@ -113,6 +123,7 @@ function credential(v: unknown, allowDeleted = false): MCPCredential {
     revoked_at: (r.revoked_at ?? null) as string | null,
     deleted_at: (r.deleted_at ?? null) as string | null,
     revision: Number(r.revision),
+    can_copy: Boolean(canCopy),
   })
 }
 
@@ -188,7 +199,7 @@ export function createMCPCredentialsClient(fetcher: typeof fetch = fetch) {
       ) {
         unavailable()
       }
-      const items = (r.items as unknown[]).map(v => credential(v, false))
+      const items = (r.items as unknown[]).map(v => credential(v, false, false))
       if (
         items.some((v, i) => (i > 0 && v.credential_id >= items[i - 1].credential_id) || (after && v.credential_id >= after)) ||
         (r.next !== undefined && (!items.length || r.next !== items.at(-1)?.credential_id))
@@ -220,7 +231,7 @@ export function createMCPCredentialsClient(fetcher: typeof fetch = fetch) {
       const payload = client_id === undefined ? { label, ttl_days } : { client_id, label, ttl_days }
       const r = record(await call(root, 'POST', signal, payload, { 'Idempotency-Key': creationKey }))
       exact(r, ['credential', 'secret', 'created'])
-      const item = credential(r.credential, true)
+      const item = credential(r.credential, true, true)
       if (
         item.client_id !== expectedClient ||
         item.label !== label ||
@@ -293,6 +304,7 @@ export function createMCPCredentialsClient(fetcher: typeof fetch = fetch) {
           { 'If-Match': `"${item.revision}"` },
         ),
         false,
+        true,
       )
       if (
         value.credential_id !== item.credential_id ||
@@ -305,6 +317,23 @@ export function createMCPCredentialsClient(fetcher: typeof fetch = fetch) {
         unavailable()
       }
       return value
+    },
+
+    async revealSecret(
+      item: Pick<MCPCredential, 'credential_id'>,
+      signal: AbortSignal,
+    ): Promise<MCPCredentialSecret> {
+      if (!id.test(item.credential_id)) unavailable()
+      const r = record(await call(`${root}/${item.credential_id}/secret`, 'POST', signal, {}))
+      exact(r, ['credential_id', 'secret'])
+      if (
+        r.credential_id !== item.credential_id ||
+        typeof r.secret !== 'string' ||
+        !/^[A-Za-z0-9_-]{43}$/.test(r.secret)
+      ) {
+        unavailable()
+      }
+      return Object.freeze({ credential_id: item.credential_id, secret: String(r.secret) })
     },
 
     async remove(

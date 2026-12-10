@@ -63,12 +63,14 @@ func (s *Server) mcpCredentials(c *gin.Context) {
 		}
 		body, _ = json.Marshal(in)
 		action = application.MCPCredentialCreate
-	case r.Method == http.MethodPost && (strings.HasSuffix(route, "/revoke") || strings.HasSuffix(route, "/probe")):
+	case r.Method == http.MethodPost && (strings.HasSuffix(route, "/revoke") || strings.HasSuffix(route, "/probe") || strings.HasSuffix(route, "/secret")):
 		action = application.MCPCredentialRevoke
 		if strings.HasSuffix(route, "/probe") {
 			action = application.MCPCredentialProbe
+		} else if strings.HasSuffix(route, "/secret") {
+			action = application.MCPCredentialSecret
 		}
-		if hasKey || (action == application.MCPCredentialProbe && hasRevision) || (action == application.MCPCredentialRevoke && revision == "") || !jsonBody(r, &struct{}{}) {
+		if hasKey || ((action == application.MCPCredentialProbe || action == application.MCPCredentialSecret) && hasRevision) || (action == application.MCPCredentialRevoke && revision == "") || !jsonBody(r, &struct{}{}) {
 			settingsFail(c, 400, "INVALID_ARGUMENT")
 			return
 		}

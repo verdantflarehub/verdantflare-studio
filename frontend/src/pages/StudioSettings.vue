@@ -44,16 +44,18 @@ watch(
       </header>
 
       <nav class="studio-app-tabs" aria-label="账号与设置分区">
-        <RouterLink
-          v-for="tab in tabs"
-          :key="tab.domain"
-          :to="{ path: tab.path, query: route.query }"
-          class="studio-tab-link"
-          :class="{ active: activeDomain === tab.domain }"
-          :aria-current="activeDomain === tab.domain ? 'page' : undefined"
-        >
-          {{ tab.label }}
-        </RouterLink>
+        <div class="tabs-group">
+          <RouterLink
+            v-for="tab in tabs"
+            :key="tab.domain"
+            :to="{ path: tab.path, query: route.query }"
+            class="studio-tab-link"
+            :class="{ active: activeDomain === tab.domain }"
+            :aria-current="activeDomain === tab.domain ? 'page' : undefined"
+          >
+            {{ tab.label }}
+          </RouterLink>
+        </div>
       </nav>
 
       <section class="settings-panel">
@@ -71,24 +73,26 @@ watch(
 
 <style scoped>
 .settings-main {
+  width: 100%;
   min-width: 0;
-  padding: 32px 44px 52px;
+  padding: 24px 36px 48px 36px;
 }
 .settings-container {
-  max-width: 1160px;
-  margin: 0 auto;
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
 }
 .page-heading {
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
   gap: 20px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 .page-heading h1 {
   font-size: 26px;
   line-height: 1.25;
-  letter-spacing: -0.6px;
+  letter-spacing: -0.4px;
   font-weight: 650;
   margin: 0 0 4px;
 }
@@ -100,24 +104,34 @@ watch(
 .studio-app-tabs {
   display: flex;
   align-items: center;
-  gap: 26px;
-  border-bottom: 1px solid var(--line-strong, var(--vf-hairline-outer));
-  margin-bottom: 24px;
-  overflow-x: auto;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 40px;
+  border-bottom: 0.5px solid var(--line-strong, var(--vf-hairline-outer));
+  margin: 0 0 16px;
+  padding: 0;
+  overflow: visible;
+}
+.tabs-group {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  flex-wrap: wrap;
 }
 .studio-tab-link {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 10px 2px 11px;
-  font-size: 13.5px;
-  font-weight: 550;
+  gap: 8px;
+  height: 40px;
+  padding: 0 0 8px;
+  font-size: 14px;
+  font-weight: 500;
   color: var(--muted);
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
   white-space: nowrap;
   text-decoration: none;
-  transition: color 140ms ease, border-color 140ms ease;
+  transition: color 150ms ease, border-color 150ms ease;
 }
 .studio-tab-link:hover {
   color: var(--ink);
@@ -125,13 +139,13 @@ watch(
 .studio-tab-link.active {
   color: var(--accent);
   border-bottom-color: var(--accent);
-  font-weight: 650;
+  font-weight: 600;
 }
 @media (max-width: 720px) {
   .settings-main {
-    padding: 22px 16px 36px;
+    padding: 20px 16px 36px;
   }
-  .studio-app-tabs {
+  .tabs-group {
     gap: 16px;
   }
 }

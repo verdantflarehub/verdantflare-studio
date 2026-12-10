@@ -228,6 +228,7 @@ func NewServer(station *application.Station, origin string, assets fs.FS, video 
 	r.POST("/studio/mcp-credentials/v1", s.mcpCredentials)
 	r.POST("/studio/mcp-credentials/v1/:credential_id/revoke", s.mcpCredentials)
 	r.POST("/studio/mcp-credentials/v1/:credential_id/probe", s.mcpCredentials)
+	r.POST("/studio/mcp-credentials/v1/:credential_id/secret", s.mcpCredentials)
 	r.DELETE("/studio/mcp-credentials/v1/:credential_id", s.mcpCredentials)
 	r.POST("/studio/account/password/v1", s.accountPassword)
 	r.GET("/studio/server-settings/v1", s.serverSettings)

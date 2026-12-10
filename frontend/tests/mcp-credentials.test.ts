@@ -32,6 +32,7 @@ const genericItem = () => ({
   revoked_at: null as string | null,
   deleted_at: null as string | null,
   revision: 1,
+  can_copy: true,
 })
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
@@ -99,12 +100,62 @@ test('generic MCP key omits client_id on wire and supports 30/90/180/365 TTLs, p
   assert.equal(new Headers(calls[1].options.headers).has('Idempotency-Key'), false)
 
   const removed = await api.remove(created.credential, signal())
-  assert.equal(removed.deleted, true)
+  assert.equal( removed.deleted, true)
   assert.equal(calls[2].path, `/studio/mcp-credentials/v1/${id}`)
   assert.equal(calls[2].options.method, 'DELETE')
   assert.equal(calls[2].options.body, undefined)
   assert.equal(new Headers(calls[2].options.headers).has('Content-Type'), false)
   assert.equal(new Headers(calls[2].options.headers).get('If-Match'), '"1"')
+})
+
+test('revealSecret fetches on-demand 43-char plaintext via POST /secret with {} and active-only list enforces can_copy boolean', async () => {
+  const calls: Array<{ path: string; options: RequestInit }> = []
+  const secretValue = 'Z'.repeat(43)
+  const api = createMCPCredentialsClient((async (path, options) => {
+    calls.push({ path: String(path), options: options! })
+    if (calls.length === 1) {
+      return json({ items: [genericItem()] })
+    }
+    return json({ credential_id: id, secret: secretValue })
+  }) as typeof fetch)
+
+  const listed = await api.list(signal())
+  assert.equal(listed.items.length, 1)
+  assert.equal(listed.items[0].can_copy, true)
+
+  const revealed = await api.revealSecret(listed.items[0], signal())
+  assert.equal(revealed.credential_id, id)
+  assert.equal(revealed.secret, secretValue)
+  assert.equal(calls[1].path, `/studio/mcp-credentials/v1/${id}/secret`)
+  assert.equal(calls[1].options.method, 'POST')
+  assert.equal(calls[1].options.body, '{}')
+  assert.equal(new Headers(calls[1].options.headers).has('If-Match'), false)
+  assert.equal(new Headers(calls[1].options.headers).has('Idempotency-Key'), false)
+
+  // Legacy 10-key skew response defaults can_copy to false; non-boolean can_copy or revoked item in list fails closed.
+  const skewList = await createMCPCredentialsClient((async () => json({ items: [item()] })) as typeof fetch).list(signal())
+  assert.equal(skewList.items[0].can_copy, false)
+
+  for (const badPayload of [
+    { items: [{ ...genericItem(), can_copy: 'yes' }] },
+    { items: [{ ...genericItem(), revoked_at: '2026-12-10T06:00:00Z' }] },
+  ]) {
+    await assert.rejects(
+      createMCPCredentialsClient((async () => json(badPayload)) as typeof fetch).list(signal()),
+      MCPCredentialError,
+    )
+  }
+
+  for (const badSecret of [
+    { credential_id: key, secret: secretValue },
+    { credential_id: id, secret: 'short' },
+    { credential_id: id, secret: secretValue, extra: 1 },
+  ]) {
+    await assert.rejects(
+      createMCPCredentialsClient((async () => json(badSecret)) as typeof fetch).revealSecret(genericItem(), signal()),
+      MCPCredentialError,
+    )
+  }
 })
 
 test('replayed creation including tombstoned record has metadata only and rejects secret leak', async () => {

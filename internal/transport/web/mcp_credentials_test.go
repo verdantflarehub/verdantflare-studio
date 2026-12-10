@@ -40,6 +40,13 @@ func TestSelfMCPCredentialBrowserBoundary(t *testing.T) {
 			w.Write([]byte(`{"created":true}`))
 			return
 		}
+		if r.URL.Path == "/identity/mcp-credentials/v1/"+id+"/secret" {
+			if r.Header.Get("If-Match") != "" || r.Header.Get("Idempotency-Key") != "" {
+				t.Error("secret reveal forwarded forbidden conditional/idempotency headers")
+			}
+			w.Write([]byte(`{"credential_id":"` + id + `","secret":"` + strings.Repeat("K", 43) + `"}`))
+			return
+		}
 		if r.Header.Get("If-Match") != `"1"` {
 			t.Error("revision not forwarded")
 		}
@@ -61,7 +68,7 @@ func TestSelfMCPCredentialBrowserBoundary(t *testing.T) {
 			r.Header.Set("Content-Type", "application/json")
 			if strings.HasSuffix(path, "/revoke") {
 				r.Header.Set("If-Match", `"1"`)
-			} else {
+			} else if !strings.HasSuffix(path, "/secret") && !strings.HasSuffix(path, "/probe") {
 				r.Header.Set("Idempotency-Key", id)
 			}
 		}
@@ -82,6 +89,9 @@ func TestSelfMCPCredentialBrowserBoundary(t *testing.T) {
 	if w := call("POST", "/studio/mcp-credentials/v1/"+id+"/revoke", "{}", nil); w.Code != 200 {
 		t.Fatal("revoke failed", w.Code)
 	}
+	if w := call("POST", "/studio/mcp-credentials/v1/"+id+"/secret", "{}", nil); w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), strings.Repeat("K", 43)) {
+		t.Fatal("secret reveal failed", w.Code, w.Body.String())
+	}
 	for _, tc := range []struct {
 		name, method, path, body string
 		mutate                   func(*http.Request)
@@ -95,6 +105,13 @@ func TestSelfMCPCredentialBrowserBoundary(t *testing.T) {
 		{"duplicate-key", "POST", "/studio/mcp-credentials/v1", `{"label":"one","label":"two","client_id":"workbuddy","ttl_days":30}`, nil},
 		{"unknown-key", "POST", "/studio/mcp-credentials/v1", `{"label":"one","client_id":"workbuddy","ttl_days":30,"role":"admin"}`, nil},
 		{"revoke-body", "POST", "/studio/mcp-credentials/v1/" + id + "/revoke", `{"user_id":"forged"}`, nil},
+		{"secret-foreign-origin", "POST", "/studio/mcp-credentials/v1/" + id + "/secret", `{}`, func(r *http.Request) { r.Header.Set("Origin", "https://foreign.invalid") }},
+		{"secret-missing-origin", "POST", "/studio/mcp-credentials/v1/" + id + "/secret", `{}`, func(r *http.Request) { r.Header.Del("Origin") }},
+		{"secret-bearer", "POST", "/studio/mcp-credentials/v1/" + id + "/secret", `{}`, func(r *http.Request) { r.Header.Set("Authorization", "Bearer borrowed") }},
+		{"secret-if-match", "POST", "/studio/mcp-credentials/v1/" + id + "/secret", `{}`, func(r *http.Request) { r.Header.Set("If-Match", `"1"`) }},
+		{"secret-idempotency", "POST", "/studio/mcp-credentials/v1/" + id + "/secret", `{}`, func(r *http.Request) { r.Header.Set("Idempotency-Key", id) }},
+		{"secret-query", "POST", "/studio/mcp-credentials/v1/" + id + "/secret?x=1", `{}`, nil},
+		{"secret-extra-field", "POST", "/studio/mcp-credentials/v1/" + id + "/secret", `{"secret":"x"}`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := calls.Load()
