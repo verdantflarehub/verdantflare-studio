@@ -29,6 +29,10 @@ type identityContext struct {
 	ExpiresAt         time.Time `json:"expires_at"`
 	RevocationVersion int64     `json:"revocation_version"`
 	PolicyVersion     int64     `json:"policy_version"`
+	// Non-secret display fields added by Core 0038. They are optional so an
+	// older Core that omits them still verifies; they never grant authority.
+	StationName  string `json:"station_name,omitempty"`
+	IdentityKind string `json:"identity_kind,omitempty"`
 }
 
 // Principal revalidates the actual Core session on every request.
@@ -108,6 +112,18 @@ func (s *Station) ForgetIdentity(token string) {
 	key := identityKey(token)
 	s.identities.mu.Lock()
 	delete(s.identities.entries, key)
+	s.identities.mu.Unlock()
+}
+
+// ForgetAllIdentities drops every cached read identity. Password changes revoke
+// other sessions in Core without telling Studio which tokens were affected, so
+// the short read cache must not keep presenting them as valid.
+func (s *Station) ForgetAllIdentities() {
+	if s == nil {
+		return
+	}
+	s.identities.mu.Lock()
+	clear(s.identities.entries)
 	s.identities.mu.Unlock()
 }
 

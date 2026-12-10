@@ -6,6 +6,7 @@ import { createDesktopOAuthClient, DesktopOAuthConsent, parseOAuthEntry } from '
 import type { ConsentState } from '../platform/desktopOAuth'
 import { DesktopOAuthRecovery } from '../platform/desktopOAuthRecovery'
 import type { RecoveryState } from '../platform/desktopOAuthRecovery'
+import { isSettingsPath } from '../platform/settingsRoutes'
 
 const route = useRoute(), router = useRouter(), host = useHostStore()
 const dialog = ref<HTMLDialogElement>()
@@ -45,7 +46,8 @@ const flow = new DesktopOAuthConsent(client, {
   changed: value => { state.value = value },
   delivered: requestId => {
     // The coordinator has already discarded intentId before this route update.
-    void router.replace({ path: '/settings', query: { oauth_request: requestId } }).catch(() => flow.invalidate())
+    const targetPath = isSettingsPath(route.path) && route.path !== '/settings' ? route.path : '/settings/account'
+    void router.replace({ path: targetPath, query: { oauth_request: requestId } }).catch(() => flow.invalidate())
   },
   navigate: location => { window.location.assign(location) },
   submit: (path, fields) => {

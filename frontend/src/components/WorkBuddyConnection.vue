@@ -7,6 +7,7 @@ import { createDesktopConnectionsClient, DesktopConnectionError } from '../platf
 import type { BrowserProof } from '../platform/desktopOAuth'
 import { createNativeConnectionClient } from '../platform/nativeDesktopConnection'
 import type { ConnectionDetail, ConnectionFailure, ConnectionTarget } from '../platform/desktopConnections'
+import { isSettingsPath } from '../platform/settingsRoutes'
 
 const route = useRoute(), router = useRouter(), host = useHostStore(), browser = createDesktopOAuthClient()
 const phase = ref<'loading' | 'ready' | 'copying' | 'copied' | 'manual' | 'error' | 'hidden' | 'creating' | 'returning' | 'recover' | 'restart'>('loading')
@@ -60,7 +61,7 @@ function sameTarget(a: ConnectionTarget, b: ConnectionTarget) {
   return sameContext(a, b) && (['connection_id', 'device_id', 'host_product_id', 'scope_id', 'release_id',
     'manifest_sha256', 'connection_mode', 'native_preparation_id', 'intent_id', 'revision', 'authorization_epoch', 'label'] as const).every(key => a[key] === b[key])
 }
-function showing() { return active && !document.hidden && route.path === '/settings' }
+function showing() { return active && !document.hidden && isSettingsPath(route.path) }
 function invalidate() {
   generation++; request?.abort(); request = undefined
   detail.value = null; prompt.value = ''; helpOpen.value = false; addressPrepared = false
@@ -202,7 +203,8 @@ async function createNative(copyAfter = true) {
     nativePending = ''; nativeIntent = ''; nativeLogin = undefined; loginAttempted = false
     if (parseNativeReturn(route.query).kind === 'request') {
       internalRoute = true
-      try { await router.replace({ path: '/settings', query: {} }) } finally { internalRoute = false }
+      const targetPath = isSettingsPath(route.path) && route.path !== '/settings' ? route.path : '/settings/clients'
+      try { await router.replace({ path: targetPath, query: {} }) } finally { internalRoute = false }
       if (!current()) return
     }
     if (copyAfter) { phase.value = 'copying'; await copyConnection(value, current) }
@@ -242,7 +244,7 @@ function deactivate() {
   window.removeEventListener('pagehide', hide); window.removeEventListener('pageshow', showPage)
   window.removeEventListener('studio:logout', loggedOut)
 }
-watch(() => route.fullPath, () => { if (internalRoute) return; if (route.path === '/settings') void load(); else hide() })
+watch(() => route.fullPath, () => { if (internalRoute) return; if (isSettingsPath(route.path)) void load(); else hide() })
 watch(() => [host.identity.user_id, host.identity.organization_id, host.identity.station_id, host.identity.session_id], (_next, previous) => {
   // Administrator hydration never supplies or establishes a business identity.
   if (previous.some(Boolean)) contextChanged()

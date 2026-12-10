@@ -29,7 +29,9 @@ const router = createRouter({
     { path: '/models', redirect: '/market' },
     { path: '/resources', component: LegacyAppEntry, props: { kind: 'resources' } },
     { path: '/station/proxies', component: LegacyAppEntry, props: { kind: 'network' } },
-    { path: '/settings', name: 'studio-settings', component: StudioSettings },
+    { path: '/settings', redirect: to => ({ path: '/settings/account', query: to.query }) },
+    { path: '/settings/:tab(account|preferences|server|clients|members)', name: 'studio-settings', component: StudioSettings },
+    { path: '/settings/:subpath(.*)*', redirect: to => ({ path: '/settings/account', query: to.query }) },
     { path: '/:pathMatch(.*)*', redirect: '/market' }
   ]
 })

@@ -8,7 +8,7 @@ import { browserDashboardPath, dashboardLocation } from '../app-dashboard/routes
 import { menuState } from '../navigation/menu'
 import { navigationRouteNode } from '../app-dashboard/navigation-routes'
 import { legacySidebarEntries, legacySidebarSelected } from '../app-dashboard/legacy-sidebar'
-import { stationNavigationTarget, legacyStationLocation } from '../platform/sidebarActions'
+import { isSettingsPath } from '../platform/settingsRoutes'
 import NavigationRow from './NavigationRow.vue'
 import type { NavigationEntry } from '../navigation/controller'
 import { useAppCenterStore } from '../app-center/store'
@@ -69,7 +69,7 @@ async function openEntry(entry: NavigationEntry, target = entry.route) {
     } else await router.push(entryLocation(entry, target))
   } catch { feedback.value = '应用暂时无法打开，请刷新后重试。' }
 }
-function refreshNavigation() { if (host.connected) { void navigation.refresh(); void host.fetchCluster() } }
+function refreshNavigation() { if (host.connected) { void navigation.refresh() } }
 function clearNavigation() { navigation.clear(); expanded.value = new Set(['directory']); feedback.value = ''; dialog.value?.close() }
 watch(() => JSON.stringify([host.sessionStatus, host.identity.user_id, host.identity.organization_id, host.identity.station_id, host.identity.session_id, host.identity.policy_version, host.identity.revocation_version, host.identity.roles, host.identity.scopes]), authorizationKey => {
   const identity = host.identity
@@ -89,21 +89,12 @@ const sidebar = ref<HTMLElement>(), sticky = ref(false)
 let resizeObserver: ResizeObserver | undefined
 function measureSidebar() { sticky.value = !!sidebar.value && sidebar.value.scrollHeight <= window.innerHeight }
 const loginStatus = computed(() => host.connected ? '已登录' : host.sessionStatus === 'loading' ? '读取中' : host.sessionStatus === 'error' ? '读取失败' : '未登录')
-const stationStatus = computed(() => !host.connected ? '未连接' : host.coreStatus === '就绪' ? '已就绪' : host.coreStatus === '未就绪' ? '未就绪' : host.healthLoading ? '检查中' : '待确认')
 const dialog = ref<HTMLDialogElement>()
-const dialogKind = ref<'help' | 'station'>('help')
-const dialogTitle = computed(() => ({ help: '帮助', station: 'Station 状态' })[dialogKind.value])
-function showDialog(kind: typeof dialogKind.value) {
-  dialogKind.value = kind
+function showHelpDialog() {
   dialog.value?.showModal()
 }
-function account() { void router.push('/settings') }
-function station() {
-  const entry = stationNavigationTarget(navigation.entries)
-  if (host.connected && entry) void openEntry(entry, entry.route || entry.children?.[0]?.route)
-  else if (host.connected && navigation.legacy) void router.push(legacyStationLocation)
-  else showDialog('station')
-}
+function account() { void router.push('/settings/account') }
+function station() { void router.push('/settings/server') }
 const themeButton = ref<HTMLButtonElement>(), themeMenu = ref<HTMLElement>(), themeExpanded = ref(false)
 const modes: ThemeMode[] = ['light', 'dark', 'system']
 function positionTheme() {
@@ -138,7 +129,7 @@ function resized() { measureSidebar(); positionTheme() }
 onMounted(() => {
   // Ordinary WorkBuddy users enter business login from the settings card.
   // Read the current route after the session request finishes, including navigation races.
-  void host.init(() => route.path !== '/settings')
+  void host.init(() => !isSettingsPath(route.path))
   window.addEventListener('studio:logout', clearNavigation)
   window.addEventListener('resize', resized)
   window.addEventListener('scroll', positionTheme, { passive: true })
@@ -190,11 +181,11 @@ onBeforeUnmount(() => {
     </nav>
     <div class="side-spacer"></div>
     <div class="utilities">
-      <button class="utility account" :title="'账号与设置 · ' + host.displayName + '，' + loginStatus" :aria-label="host.displayName + '，' + loginStatus + '，账号与设置'" :aria-current="route.path === '/settings' ? 'page' : undefined" @click="account">
+      <button class="utility account" :title="'账号与设置 · ' + host.displayName + '，' + loginStatus" :aria-label="host.displayName + '，' + loginStatus + '，账号与设置'" :aria-current="isSettingsPath(route.path) && route.path !== '/settings/server' ? 'page' : undefined" @click="account">
         <span class="avatar">{{ host.avatar }}</span><span class="utility-label account-copy"><span class="username">{{ host.displayName }}</span><small>账号与设置</small></span><span class="status-text" hidden>{{ loginStatus }}</span><NavigationIcon name="chevron" />
       </button>
-      <button class="utility station" :title="host.clusterName + '，' + stationStatus" :aria-label="host.clusterName + '，' + stationStatus + '，查看状态'" @click="station">
-        <NavigationIcon name="server" /><span class="utility-label station-name">{{ host.clusterName }}</span><span class="status-text">{{ stationStatus }}</span><i class="status-dot" :class="{ ready: stationStatus === '已就绪' }" aria-hidden="true"></i>
+      <button class="utility station" :title="'服务器设置 · ' + host.clusterName" :aria-label="host.clusterName + '，服务器设置'" :aria-current="route.path === '/settings/server' ? 'page' : undefined" @click="station">
+        <NavigationIcon name="server" /><span class="utility-label station-name">{{ host.clusterName }}</span><NavigationIcon name="chevron" />
       </button>
       <button ref="themeButton" class="utility theme-row" :title="'主题：' + themeLabels[hostTheme.mode.value]" :aria-label="'主题：' + themeLabels[hostTheme.mode.value] + '，更改主题'"
               aria-haspopup="menu" :aria-expanded="themeExpanded" aria-controls="theme-menu" @click="toggleTheme">
@@ -202,7 +193,7 @@ onBeforeUnmount(() => {
       </button>
       <p v-if="hostTheme.mode.value === 'system'" class="system-hint">当前{{ themeLabels[hostTheme.actual.value] }}</p>
       <p v-if="hostTheme.warning.value" class="nav-state" role="status">{{ hostTheme.warning.value }}</p>
-      <button class="utility help" aria-label="帮助" title="帮助" @click="showDialog('help')"><NavigationIcon name="help" /><span class="utility-label">帮助</span></button>
+      <button class="utility help" aria-label="帮助" title="帮助" @click="showHelpDialog"><NavigationIcon name="help" /><span class="utility-label">帮助</span></button>
     </div>
   </aside>
   <Teleport to="body">
@@ -210,18 +201,12 @@ onBeforeUnmount(() => {
       <p>主题</p><button v-for="mode in modes" :key="mode" role="menuitemradio" :aria-checked="hostTheme.mode.value === mode" @click="chooseTheme(mode)">{{ themeLabels[mode] }}<span v-if="hostTheme.mode.value === mode" aria-hidden="true">✓</span></button>
     </div>
     <dialog ref="dialog" class="navigation-dialog" aria-labelledby="navigation-dialog-title">
-      <div class="dialog-head"><h2 id="navigation-dialog-title">{{ dialogTitle }}</h2><button class="small-button" aria-label="关闭" @click="dialog?.close()">关闭</button></div>
-      <template v-if="dialogKind === 'station'">
-        <p>{{ host.clusterName }}：{{ stationStatus }}</p><p>{{ host.connected ? '资源管理入口当前不可用，请在应用中心检查安装与访问权限。' : '请登录后查看 Station 的当前状态。' }}</p>
-        <div class="dialog-actions"><button class="small-button" @click="refreshNavigation">重新检查</button></div>
-      </template>
-      <template v-else>
-        <h3>找到你的工作</h3><p>应用中心提供“我的应用”和“所有应用”。侧栏应用可直接打开，有子菜单时点击箭头展开或收起。</p>
-        <h3>管理侧栏</h3><p>在已安装应用的详情中使用“在侧栏显示”。隐藏入口不会停止应用。</p>
-        <h3>了解当前状态</h3><p>“已就绪”表示 Station 健康检查通过；“已登录”表示账号会话有效。</p>
-        <h3>调整外观</h3><p>使用侧栏主题入口选择浅色、深色或跟随系统。业务页面统一跟随。</p>
-        <h3>键盘操作</h3><p>Tab 移动焦点，Enter 打开入口。主题选项可用方向键选择，Escape 关闭浮层。</p>
-      </template>
+      <div class="dialog-head"><h2 id="navigation-dialog-title">帮助</h2><button class="small-button" aria-label="关闭" @click="dialog?.close()">关闭</button></div>
+      <h3>找到你的工作</h3><p>应用中心提供“我的应用”和“所有应用”。侧栏应用可直接打开，有子菜单时点击箭头展开或收起。</p>
+      <h3>管理侧栏</h3><p>在已安装应用的详情中使用“在侧栏显示”。隐藏入口不会停止应用。</p>
+      <h3>账号与服务器</h3><p>点击底部账号行可进入五大设置分区；点击服务器行可查看或修改当前服务器显示名称。</p>
+      <h3>调整外观</h3><p>使用侧栏主题入口选择浅色、深色或跟随系统。业务页面统一跟随。</p>
+      <h3>键盘操作</h3><p>Tab 移动焦点，Enter 打开入口。主题选项可用方向键选择，Escape 关闭浮层。</p>
     </dialog>
   </Teleport>
 </template>
@@ -246,7 +231,8 @@ onBeforeUnmount(() => {
 .utility>.chevron { width:14px; height:14px; }
 .utility-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .username,.station-name { color:var(--ink); }
-.account { margin:4px 0 10px; grid-template-columns:30px minmax(0,1fr) 14px; }
+.account { margin:4px 0 6px; grid-template-columns:30px minmax(0,1fr) 14px; }
+.station { grid-template-columns:30px minmax(0,1fr) 14px; }
 .account-copy { display:flex; flex-direction:column; }
 .account-copy small { font-size:11px; color:var(--muted); line-height:1.6; }
 .avatar { width:30px; height:30px; border-radius:50%; background:var(--shell-button); display:grid; place-items:center; color:var(--ink); font-size:12px; }

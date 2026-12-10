@@ -2,110 +2,127 @@ package web
 
 import (
 	"encoding/json"
-	"io"
-	"mime"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/verdantflarehub/verdantflare-studio/internal/application"
+	"github.com/verdantflarehub/verdantflare-studio/internal/mcp"
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
-	"github.com/verdantflarehub/verdantflare-studio/internal/strictjson"
 )
 
+const mcpCredentialsRoot = "/studio/mcp-credentials/v1"
+
+// mcpCredentials is the same-origin browser facade for the caller's own MCP
+// keys: list, create, revoke, probe and logical delete. Every action maps to a
+// single Core route; headers each action does not use are rejected.
 func (s *Server) mcpCredentials(c *gin.Context) {
-	c.Header("Cache-Control", "no-store")
-	c.Header("Referrer-Policy", "no-referrer")
-	c.Header("X-Content-Type-Options", "nosniff")
-	fail := func(status int, code string) {
-		v := application.Error(status, code)
-		c.Header("X-Request-ID", v.RequestID)
-		c.Data(v.Status, "application/json", v.Data)
-	}
 	r := c.Request
-	for _, key := range []string{"Authorization", "X-User-Id", "X-Organization-Id", "X-Organization-Admin", "Content-Encoding"} {
-		if len(r.Header.Values(key)) != 0 {
-			fail(400, "INVALID_ARGUMENT")
-			return
-		}
-	}
-	origins := r.Header.Values("Origin")
-	sites := r.Header.Values("Sec-Fetch-Site")
-	if len(origins) > 1 || len(sites) > 1 || (len(origins) == 1 && origins[0] != s.origin) || (len(sites) == 1 && sites[0] != "same-origin" && sites[0] != "none") ||
-		(r.Method == http.MethodPost && len(origins) != 1) || (r.Method == http.MethodGet && len(origins) == 0 && (len(sites) != 1 || sites[0] != "same-origin")) {
-		fail(403, "PERMISSION_DENIED")
-		return
-	}
-	if r.URL.ForceQuery || strings.Contains(r.URL.EscapedPath(), "%") || strings.Contains(r.URL.Path, "\\") {
-		fail(400, "INVALID_ARGUMENT")
-		return
-	}
-	cookies := r.CookiesNamed(cookieName)
-	if len(cookies) != 1 {
-		fail(401, "UNAUTHENTICATED")
-		return
-	}
-	token, ok := s.getSession(r.Context(), cookies[0].Value)
+	token, ok := s.settingsGuard(c, r.Method == http.MethodGet)
 	if !ok {
-		fail(401, "UNAUTHENTICATED")
 		return
 	}
-	after := ""
+	id := c.Param("credential_id")
+	if id != "" && !project.ValidID(id) {
+		settingsFail(c, 400, "INVALID_ARGUMENT")
+		return
+	}
+	key, revision := r.Header.Get("Idempotency-Key"), r.Header.Get("If-Match")
+	hasKey, hasRevision := len(r.Header.Values("Idempotency-Key")) != 0, len(r.Header.Values("If-Match")) != 0
+	route := c.FullPath()
+	var action, after string
 	var body []byte
-	if r.Method == http.MethodGet {
+	switch {
+	case r.Method == http.MethodGet && route == mcpCredentialsRoot:
 		q, err := url.ParseQuery(r.URL.RawQuery)
-		if err != nil || len(q) > 1 {
-			fail(400, "INVALID_ARGUMENT")
+		if err != nil || len(q) > 1 || hasKey || hasRevision || !emptyBody(r) {
+			settingsFail(c, 400, "INVALID_ARGUMENT")
 			return
 		}
 		if len(q) > 0 {
 			v := q["after"]
 			if len(v) != 1 || !project.ValidID(v[0]) {
-				fail(400, "INVALID_ARGUMENT")
+				settingsFail(c, 400, "INVALID_ARGUMENT")
 				return
 			}
 			after = v[0]
 		}
-		if r.Body != nil {
-			b, err := io.ReadAll(io.LimitReader(r.Body, 1))
-			if err != nil || len(b) != 0 {
-				fail(400, "INVALID_ARGUMENT")
-				return
-			}
+		action = application.MCPCredentialList
+	case r.Method == http.MethodPost && route == mcpCredentialsRoot:
+		var in struct {
+			Label    string  `json:"label"`
+			ClientID *string `json:"client_id,omitempty"`
+			TTLDays  int     `json:"ttl_days"`
 		}
-	} else {
-		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if len(r.Header.Values("Content-Type")) != 1 || err != nil || media != "application/json" || r.URL.RawQuery != "" {
-			fail(400, "INVALID_ARGUMENT")
+		// An omitted client_id stays omitted so Core applies its "mcp"
+		// default; an explicit empty string is a client error.
+		if hasRevision || !jsonBody(r, &in) || (in.ClientID != nil && *in.ClientID == "") {
+			settingsFail(c, 400, "INVALID_ARGUMENT")
 			return
 		}
-		if c.Param("credential_id") == "" {
-			var in struct {
-				Label    string `json:"label"`
-				ClientID string `json:"client_id"`
-				TTLDays  int    `json:"ttl_days"`
-			}
-			if strictjson.Decode(r.Body, 4096, &in) != nil {
-				fail(400, "INVALID_ARGUMENT")
-				return
-			}
-			body, _ = json.Marshal(in)
-		} else {
-			if strictjson.Decode(r.Body, 4096, &struct{}{}) != nil {
-				fail(400, "INVALID_ARGUMENT")
-				return
-			}
-			body = []byte("{}")
+		body, _ = json.Marshal(in)
+		action = application.MCPCredentialCreate
+	case r.Method == http.MethodPost && (strings.HasSuffix(route, "/revoke") || strings.HasSuffix(route, "/probe")):
+		action = application.MCPCredentialRevoke
+		if strings.HasSuffix(route, "/probe") {
+			action = application.MCPCredentialProbe
 		}
-	}
-	for _, key := range []string{"Idempotency-Key", "If-Match"} {
-		if len(r.Header.Values(key)) > 1 {
-			fail(400, "INVALID_ARGUMENT")
+		if hasKey || (action == application.MCPCredentialProbe && hasRevision) || (action == application.MCPCredentialRevoke && revision == "") || !jsonBody(r, &struct{}{}) {
+			settingsFail(c, 400, "INVALID_ARGUMENT")
 			return
 		}
+		body = []byte("{}")
+	case r.Method == http.MethodDelete && id != "":
+		if hasKey || revision == "" || !emptyBody(r) {
+			settingsFail(c, 400, "INVALID_ARGUMENT")
+			return
+		}
+		action = application.MCPCredentialDelete
+	default:
+		settingsFail(c, 405, "METHOD_NOT_ALLOWED")
+		return
 	}
-	out := s.station.MCPCredentials(r.Context(), token, r.Method, c.Param("credential_id"), r.Header.Get("Idempotency-Key"), r.Header.Get("If-Match"), after, body)
+	if action == application.MCPCredentialProbe {
+		s.mcpCredentialProbe(c, token, id)
+		return
+	}
+	settingsReply(c, s.station.MCPCredentials(r.Context(), token, action, id, key, revision, after, body))
+}
+
+// mcpCredentialProbe verifies the credential in Core, then counts the tool
+// directory exactly as tools/list on POST /mcp assembles it (gateway tools
+// plus ready Blender bridge tools). Without a gateway it never claims ok.
+func (s *Server) mcpCredentialProbe(c *gin.Context, token, id string) {
+	verified, out := s.station.MCPCredentialProbe(c.Request.Context(), token, id)
+	if out.Status != 200 {
+		settingsReply(c, out)
+		return
+	}
+	s.mu.Lock()
+	gateway := s.mcpGateway
+	s.mu.Unlock()
+	if gateway == nil {
+		settingsFail(c, 503, "SERVICE_UNAVAILABLE")
+		return
+	}
+	count := len(s.mcpToolDirectory(gateway))
+	data, _ := json.Marshal(struct {
+		OK           bool   `json:"ok"`
+		Status       string `json:"status"`
+		CredentialID string `json:"credential_id"`
+		ExpiresAt    string `json:"expires_at"`
+		ToolsCount   int    `json:"tools_count"`
+	}{true, "active", verified.CredentialID, verified.ExpiresAt, count})
 	c.Header("X-Request-ID", out.RequestID)
-	c.Data(out.Status, "application/json", out.Data)
+	c.Data(200, "application/json", data)
+}
+
+// mcpToolDirectory is the canonical tools/list directory for a gateway.
+func (s *Server) mcpToolDirectory(gateway *mcp.Gateway) []mcp.ToolDefinition {
+	tools := []mcp.ToolDefinition{}
+	if gateway != nil {
+		tools = gateway.ListTools()
+	}
+	return s.withBlenderBridgeTools(tools)
 }

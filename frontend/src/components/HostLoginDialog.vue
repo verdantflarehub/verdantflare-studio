@@ -5,11 +5,12 @@ import { useHostStore } from '../platform/hostStore'
 import { request } from '../platform/client'
 import { parseOAuthEntry } from '../platform/desktopOAuth'
 import { createLocalMembersClient, LocalMemberError } from '../platform/localMembers'
+import { isSettingsPath } from '../platform/settingsRoutes'
 
 const hostStore = useHostStore()
 const dialog = ref<HTMLDialogElement | null>(null)
 const route = useRoute()
-const businessOAuth = computed(() => route.path === '/settings' && parseOAuthEntry(route.query).kind !== 'none')
+const businessOAuth = computed(() => isSettingsPath(route.path) && parseOAuthEntry(route.query).kind !== 'none')
 const isWeb = new URLSearchParams(window.location.search).get('host') !== 'desktop'
 const members = createLocalMembersClient()
 let suppressedCloses = 0, generation = 0, controller = new AbortController()

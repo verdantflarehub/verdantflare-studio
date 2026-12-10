@@ -24,7 +24,7 @@ const checkPrompt = '请检查 VF Studio 连接，并列出我有权访问的项
 const identity = computed(() => [host.connected,host.sessionStatus,host.identity.station_id,host.identity.user_id,host.identity.organization_id,host.identity.session_id,host.identity.revocation_version,host.identity.policy_version].join(':'))
 const canManage = computed(() => host.connected && host.sessionStatus === 'authenticated')
 const isWeb = new URLSearchParams(window.location.search).get('host') !== 'desktop'
-const failure = (e: unknown) => e instanceof MCPCredentialError ? ({login:'登录已失效，请重新登录。',denied:'当前账号无权管理这些连接，请核对成员状态。',conflict:'连接状态已变化，请重新读取后操作。',limit:'连接密钥已达到签发上限，请停用不再使用的连接后重试。',unavailable:'暂时无法读取连接，请稍后重试。'}[e.code]) : '操作未能确认，请检查原连接后再继续。'
+const failure = (e: unknown) => e instanceof MCPCredentialError ? ({login:'登录已失效，请重新登录。',denied:'当前账号无权管理这些连接，请核对成员状态。',conflict:'连接状态已变化，请重新读取后操作。',limit:'连接密钥已达到签发上限，请停用不再使用的连接后重试。',locked:'当前账号处于安全锁定期，请稍后重试。',unavailable:'暂时无法读取连接，请稍后重试。'}[e.code]) : '操作未能确认，请检查原连接后再继续。'
 function invalidate() { epoch++; controller.abort();controller=new AbortController();secret.value='';reveal.value=false;items.value=[];cursor.value='';busy.value=false;loading.value=false;creationKey.value='';revokeTarget.value=undefined;mode.value='create';dialog.value?.close() }
 async function refresh(append = false) {
   if (!canManage.value || !isWeb || loading.value || document.hidden || disposed) return
@@ -34,7 +34,7 @@ async function refresh(append = false) {
   catch(e){if(revision===epoch&&!signal.aborted)error.value=failure(e)}
   finally{if(revision===epoch)loading.value=false}
 }
-function openConfiguration(item: MCPCredential) { client.value=item.client_id;if(help.value){help.value.open=true;help.value.scrollIntoView({block:'nearest',behavior:'smooth'})} }
+function openConfiguration(item: MCPCredential) { if(item.client_id!=='mcp')client.value=item.client_id;if(help.value){help.value.open=true;help.value.scrollIntoView({block:'nearest',behavior:'smooth'})} }
 function openCreate() { if(!canManage.value)return;secret.value='';reveal.value=false;creationKey.value=crypto.randomUUID();mode.value='create';note.value='';error.value='';dialog.value?.showModal() }
 async function create() {
   if(busy.value||!canManage.value||!creationKey.value)return
@@ -89,7 +89,7 @@ onBeforeUnmount(()=>{disposed=true;invalidate();document.removeEventListener('vi
         <p v-if="loading&&!items.length" role="status">正在读取连接…</p>
         <p v-if="error&&!dialog?.open" class="error" role="alert">{{error}} <button class="button" :disabled="loading" @click="refresh()">重新读取</button></p>
         <div v-if="!loading&&!error&&!items.length" class="empty-connections"><strong>还没有连接密钥</strong><p>创建后填写到客户端的 MCP 设置，即可使用你的业务权限。</p></div>
-        <ul class="connection-list"><li v-for="item in items" :key="item.credential_id"><div><strong>{{item.label}}</strong><p>{{names[item.client_id]}} · {{status(item)}} · {{date(item.expires_at)}} 到期</p><small>创建于 {{date(item.created_at)}}；有效状态不代表客户端已连接。</small></div><div class="connection-actions"><button class="button" @click="openConfiguration(item)">配置客户端</button><button v-if="!item.revoked_at" class="button" :disabled="busy" @click="askRevoke(item)">停用</button></div></li></ul>
+        <ul class="connection-list"><li v-for="item in items" :key="item.credential_id"><div><strong>{{item.label}}</strong><p>{{item.client_id==='mcp'?'MCP':names[item.client_id]}} · {{status(item)}} · {{date(item.expires_at)}} 到期</p><small>创建于 {{date(item.created_at)}}；有效状态不代表客户端已连接。</small></div><div class="connection-actions"><button class="button" @click="openConfiguration(item)">配置客户端</button><button v-if="!item.revoked_at" class="button" :disabled="busy" @click="askRevoke(item)">停用</button></div></li></ul>
         <button v-if="cursor" class="button" :disabled="loading" @click="refresh(true)">加载更多</button>
       </section>
       <p v-else-if="isWeb" class="feedback">登录后管理你自己的连接。技能包不包含业务权限。</p>

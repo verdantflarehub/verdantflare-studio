@@ -5,6 +5,7 @@ export interface HostIdentity {
   organization_name?: string
   station_id?: string
   station_name?: string
+  identity_kind?: string
   session_id?: string
   policy_version?: number
   revocation_version?: number

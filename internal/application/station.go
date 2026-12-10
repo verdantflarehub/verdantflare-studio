@@ -25,6 +25,8 @@ type Result struct {
 	Data      json.RawMessage `json:"data"`
 	RequestID string          `json:"request_id"`
 	Token     string          `json:"-"`
+	// ETag is a verified strong entity tag for optimistic-concurrency facades.
+	ETag string `json:"-"`
 }
 type Station struct {
 	base   string

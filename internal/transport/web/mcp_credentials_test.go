@@ -59,8 +59,11 @@ func TestSelfMCPCredentialBrowserBoundary(t *testing.T) {
 		r.Header.Set("Sec-Fetch-Site", "same-origin")
 		if method == "POST" {
 			r.Header.Set("Content-Type", "application/json")
-			r.Header.Set("Idempotency-Key", id)
-			r.Header.Set("If-Match", `"1"`)
+			if strings.HasSuffix(path, "/revoke") {
+				r.Header.Set("If-Match", `"1"`)
+			} else {
+				r.Header.Set("Idempotency-Key", id)
+			}
 		}
 		if mutate != nil {
 			mutate(r)

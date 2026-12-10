@@ -7,40 +7,67 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
+// MCP credential actions accepted by the browser facade. Each maps to exactly
+// one Core method and path; no other combination reaches Core.
+const (
+	MCPCredentialList   = "list"
+	MCPCredentialCreate = "create"
+	MCPCredentialRevoke = "revoke"
+	MCPCredentialProbe  = "probe"
+	MCPCredentialDelete = "delete"
+)
+
+// MCPCredentialProbeResult is Core's verified probe answer for one owned credential.
+type MCPCredentialProbeResult struct {
+	CredentialID string `json:"credential_id"`
+	ExpiresAt    string `json:"expires_at"`
+}
+
 // MCPCredentials uses only the fixed Core target and a server-owned browser
 // session. The one-time secret is returned only to its same-origin UI handler.
-func (s *Station) MCPCredentials(ctx context.Context, token, method, credentialID, key, revision, after string, body []byte) Result {
+func (s *Station) MCPCredentials(ctx context.Context, token, action, credentialID, key, revision, after string, body []byte) Result {
 	if token == "" {
 		return Error(401, "UNAUTHENTICATED")
 	}
-	path := "/identity/mcp-credentials/v1"
-	if method == http.MethodGet {
-		if credentialID != "" || (after != "" && !project.ValidID(after)) || len(body) != 0 {
+	path, method := "/identity/mcp-credentials/v1", ""
+	switch action {
+	case MCPCredentialList:
+		if credentialID != "" || key != "" || revision != "" || (after != "" && !project.ValidID(after)) || len(body) != 0 {
 			return Error(400, "INVALID_ARGUMENT")
 		}
 		q := url.Values{"limit": []string{"50"}}
 		if after != "" {
 			q.Set("after", after)
 		}
-		path += "?" + q.Encode()
-	} else if method == http.MethodPost {
-		if credentialID != "" {
-			if !project.ValidID(credentialID) {
-				return Error(400, "INVALID_ARGUMENT")
-			}
-			path += "/" + credentialID + "/revoke"
-		}
-		if len(body) > 4096 || !json.Valid(body) {
+		method, path = http.MethodGet, path+"?"+q.Encode()
+	case MCPCredentialCreate:
+		if credentialID != "" || revision != "" || after != "" || len(body) > 4096 || !json.Valid(body) {
 			return Error(400, "INVALID_ARGUMENT")
 		}
-	} else {
+		method = http.MethodPost
+	case MCPCredentialRevoke, MCPCredentialProbe:
+		if !project.ValidID(credentialID) || key != "" || after != "" || !bytes.Equal(body, []byte("{}")) || (action == MCPCredentialProbe && revision != "") {
+			return Error(400, "INVALID_ARGUMENT")
+		}
+		method, path = http.MethodPost, path+"/"+credentialID+"/"+action
+	case MCPCredentialDelete:
+		if !project.ValidID(credentialID) || key != "" || revision == "" || after != "" || len(body) != 0 {
+			return Error(400, "INVALID_ARGUMENT")
+		}
+		method, path = http.MethodDelete, path+"/"+credentialID
+	default:
 		return Error(405, "METHOD_NOT_ALLOWED")
 	}
-	req, err := http.NewRequestWithContext(ctx, method, s.base+path, bytes.NewReader(body))
+	var reader io.Reader = http.NoBody
+	if method == http.MethodPost {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, s.base+path, reader)
 	if err != nil {
 		return Error(503, "SERVICE_UNAVAILABLE")
 	}
@@ -49,12 +76,12 @@ func (s *Station) MCPCredentials(ctx context.Context, token, method, credentialI
 	req.Header.Set("X-Request-ID", id)
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/json")
-		if key != "" {
-			req.Header.Set("Idempotency-Key", key)
-		}
-		if revision != "" {
-			req.Header.Set("If-Match", revision)
-		}
+	}
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
+	if revision != "" {
+		req.Header.Set("If-Match", revision)
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -69,4 +96,43 @@ func (s *Station) MCPCredentials(ctx context.Context, token, method, credentialI
 		return Error(503, "SERVICE_UNAVAILABLE")
 	}
 	return Result{Status: resp.StatusCode, Data: b, RequestID: id}
+}
+
+// MCPCredentialProbe asks Core whether the caller's own credential is active.
+// A Core 200 is accepted only for the same ID with a future expiry; anything
+// else that is not a relayed client error fails closed with 503.
+func (s *Station) MCPCredentialProbe(ctx context.Context, token, credentialID string) (MCPCredentialProbeResult, Result) {
+	out := s.MCPCredentials(ctx, token, MCPCredentialProbe, credentialID, "", "", "", []byte("{}"))
+	if out.Status != 200 {
+		return MCPCredentialProbeResult{}, out
+	}
+	// Core owns the probe document; Studio needs only the verified ID and
+	// expiry. Explicit negative validity markers fail closed.
+	var core map[string]json.RawMessage
+	if json.Unmarshal(out.Data, &core) != nil || core == nil {
+		return MCPCredentialProbeResult{}, Error(503, "SERVICE_UNAVAILABLE")
+	}
+	var got MCPCredentialProbeResult
+	if json.Unmarshal(core["credential_id"], &got.CredentialID) != nil || json.Unmarshal(core["expires_at"], &got.ExpiresAt) != nil || got.CredentialID != credentialID {
+		return MCPCredentialProbeResult{}, Error(503, "SERVICE_UNAVAILABLE")
+	}
+	for _, flag := range []string{"ok", "valid", "active"} {
+		if raw, ok := core[flag]; ok {
+			var v bool
+			if json.Unmarshal(raw, &v) != nil || !v {
+				return MCPCredentialProbeResult{}, Error(503, "SERVICE_UNAVAILABLE")
+			}
+		}
+	}
+	if raw, ok := core["status"]; ok {
+		var v string
+		if json.Unmarshal(raw, &v) != nil || v != "active" {
+			return MCPCredentialProbeResult{}, Error(503, "SERVICE_UNAVAILABLE")
+		}
+	}
+	expires, err := time.Parse(time.RFC3339Nano, got.ExpiresAt)
+	if err != nil || !expires.After(time.Now()) {
+		return MCPCredentialProbeResult{}, Error(503, "SERVICE_UNAVAILABLE")
+	}
+	return got, out
 }
