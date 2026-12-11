@@ -166,7 +166,7 @@ func TestOperatorDomainAllDeclaredPrefixes(t *testing.T) {
 		"world":  {"worldmirror.reconstruct", "world3dgs.reconstruct", "worlddlss5.enhance"},
 		"image":  {"imagesr.upscale", "imagemoss.generate", "facefusion.swap"},
 		"music":  {"music3.generate", "acestep.generate", "uvr5.separate", "rvc.convert", "yue2.generate"},
-		"video":  {"videolipsync.sync", "h3charswap.swap", "videoh3.generate"},
+		"video":  {"videolipsync.sync", "h3charswap.swap", "h3motion.transfer", "videoh3.generate"},
 	} {
 		for _, name := range names {
 			if got := operatorMediaDomain("system", "legacy-operator", []string{name}); got != domain {

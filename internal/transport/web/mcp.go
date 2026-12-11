@@ -93,7 +93,7 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		}
 		var responseWindow time.Duration
 		switch name {
-		case "music.generate", "music3.generate", "acestep.generate", "uvr5.separate", "rvc.convert", "yue2.generate", "worldmirror.reconstruct", "world3dgs.reconstruct", "worlddlss5.enhance", "videolipsync.sync", "h3charswap.swap", "videoh3.generate", "videoh3.regenerate2k", "videoh3.interpolate", "videoh3.depth":
+		case "music.generate", "music3.generate", "acestep.generate", "uvr5.separate", "rvc.convert", "yue2.generate", "worldmirror.reconstruct", "world3dgs.reconstruct", "worlddlss5.enhance", "videolipsync.sync", "h3charswap.swap", "h3motion.transfer", "videoh3.generate", "videoh3.regenerate2k", "videoh3.interpolate", "videoh3.depth":
 			responseWindow = mcp.MusicGenerateTimeout + time.Minute
 		case "image.faceswap", "facefusion.swap":
 			responseWindow = mcp.ImageFaceSwapTimeout + 30*time.Second

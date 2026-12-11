@@ -439,7 +439,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	client := g.httpClient
-	if name == "music.generate" || name == "music3.generate" || name == "acestep.generate" || name == "uvr5.separate" || name == "rvc.convert" || name == "yue2.generate" || name == "worldmirror.reconstruct" || name == "world3dgs.reconstruct" || name == "worlddlss5.enhance" || name == "videolipsync.sync" || name == "h3charswap.swap" || name == "videoh3.generate" || name == "videoh3.regenerate2k" || name == "videoh3.interpolate" || name == "videoh3.depth" {
+	if name == "music.generate" || name == "music3.generate" || name == "acestep.generate" || name == "uvr5.separate" || name == "rvc.convert" || name == "yue2.generate" || name == "worldmirror.reconstruct" || name == "world3dgs.reconstruct" || name == "worlddlss5.enhance" || name == "videolipsync.sync" || name == "h3charswap.swap" || name == "h3motion.transfer" || name == "videoh3.generate" || name == "videoh3.regenerate2k" || name == "videoh3.interpolate" || name == "videoh3.depth" {
 		copy := *client
 		copy.Timeout = MusicGenerateTimeout
 		client = &copy

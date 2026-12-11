@@ -85,7 +85,7 @@ func operatorMediaDomain(explicit, appID string, tools []string) string {
 		"world":  {"worldmirror.", "world3dgs.", "worlddlss5."},
 		"image":  {"imagesr.", "imagemoss.", "facefusion."},
 		"music":  {"music3.", "acestep.", "uvr5.", "rvc.", "yue2."},
-		"video":  {"videolipsync.", "h3charswap.", "videoh3."},
+		"video":  {"videolipsync.", "h3charswap.", "h3motion.", "videoh3."},
 	}
 	for candidate, list := range prefixes {
 		for _, prefix := range list {

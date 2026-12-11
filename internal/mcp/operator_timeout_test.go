@@ -14,7 +14,7 @@ type operatorTimeoutTransport func(*http.Request) (*http.Response, error)
 func (f operatorTimeoutTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestOperatorToolTimeouts(t *testing.T) {
-	names := []string{"imagesr.upscale", "imagemoss.generate", "facefusion.swap", "indextts2.synthesize", "cosyvoice3.synthesize", "worldmirror.reconstruct", "world3dgs.reconstruct", "worlddlss5.enhance", "music3.generate", "acestep.generate", "uvr5.separate", "rvc.convert", "yue2.generate", "videolipsync.sync", "h3charswap.swap", "videoh3.generate", "videoh3.regenerate2k", "videoh3.interpolate", "videoh3.depth"}
+	names := []string{"imagesr.upscale", "imagemoss.generate", "facefusion.swap", "indextts2.synthesize", "cosyvoice3.synthesize", "worldmirror.reconstruct", "world3dgs.reconstruct", "worlddlss5.enhance", "music3.generate", "acestep.generate", "uvr5.separate", "rvc.convert", "yue2.generate", "videolipsync.sync", "h3charswap.swap", "h3motion.transfer", "videoh3.generate", "videoh3.regenerate2k", "videoh3.interpolate", "videoh3.depth"}
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			g := NewGatewayWithClient(nil)
