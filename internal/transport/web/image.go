@@ -11,13 +11,16 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/verdantflarehub/verdantflare-studio/internal/application"
+	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
 // The upstream and credential are server configuration, never caller-controlled.
 type ImageConfig struct{ URL, Token string }
 
 var imageRead = regexp.MustCompile(`^/(api/(tasks|tasks/[a-zA-Z0-9_-]+|tasks/stats|mcp/status|sr/(status|tasks|tasks/[a-zA-Z0-9_-]+))|artifacts/[a-zA-Z0-9_-]+/(content|thumbnail))$`)
+var imageMemberRead = regexp.MustCompile(`^/(api/(tasks|tasks/[a-zA-Z0-9_-]+)|artifacts/[a-zA-Z0-9_-]+/(content|thumbnail))$`)
 var imageWrite = regexp.MustCompile(`^/api/(tasks|tasks/cleanup|tasks/[a-zA-Z0-9_-]+/(title|delete|content-rating)|artifacts/upload|sr/(tasks|upload))$`)
 var imageContent = regexp.MustCompile(`^/artifacts/art-[0-9a-f]{16}/content$`)
 var imageImmutableMedia = regexp.MustCompile(`^/artifacts/[a-zA-Z0-9_-]+/(content|thumbnail)$`)
@@ -55,7 +58,9 @@ func (s *Server) image(c *gin.Context, cfg ImageConfig) {
 	c.Header("X-Content-Type-Options", "nosniff")
 	path := c.Param("path")
 	static := c.Request.Method == "GET" && imageStatic(path)
-	immutableMedia := (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead) && imageImmutableMedia.MatchString(path)
+	isReadMethod := c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead
+	immutableMedia := isReadMethod && imageImmutableMedia.MatchString(path)
+	memberRead := isReadMethod && imageMemberRead.MatchString(path)
 	if !static && !immutableMedia && !(c.Request.Method == "GET" && imageRead.MatchString(path)) && !(c.Request.Method == "POST" && imageWrite.MatchString(path)) {
 		c.Status(404)
 		return
@@ -64,6 +69,7 @@ func (s *Server) image(c *gin.Context, cfg ImageConfig) {
 		c.Status(404)
 		return
 	}
+	var principal project.Principal
 	if !static {
 		if (c.GetHeader("Origin") != "" && c.GetHeader("Origin") != s.origin) || c.GetHeader("Sec-Fetch-Site") == "cross-site" || (c.Request.Method == "POST" && c.GetHeader("Origin") != s.origin) {
 			c.Status(403)
@@ -72,8 +78,8 @@ func (s *Server) image(c *gin.Context, cfg ImageConfig) {
 		var token string
 		isBearer := c.GetHeader("Authorization") != ""
 		if isBearer {
-			// Existing admin content access may use the caller's MCP identity.
-			// Do not extend Bearer access to dashboard APIs or writes.
+			// Bearer access is strictly scoped to immutable artifact content downloads and carries
+			// verified caller identity so Image MCP enforces per-artifact project read permission.
 			r := c.Request
 			if r.Method != http.MethodGet || !imageContent.MatchString(path) || r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength != 0 || len(r.TransferEncoding) != 0 || r.Header.Get("Content-Encoding") != "" || len(r.Header.Values("Range")) > 1 {
 				c.Status(400)
@@ -83,10 +89,16 @@ func (s *Server) image(c *gin.Context, cfg ImageConfig) {
 				c.Status(403)
 				return
 			}
-			if _, valid := s.authenticateMCP(c); !valid {
+			var valid bool
+			principal, valid = s.authenticateMCP(c)
+			if !valid {
 				return
 			}
-			token = c.GetString("verifiedStationToken")
+			admin := c.GetBool("verifiedOrgAdmin")
+			if !admin && !principal.Valid() {
+				c.Status(403)
+				return
+			}
 		} else {
 			sid, _ := c.Cookie(cookieName)
 			var valid bool
@@ -95,35 +107,58 @@ func (s *Server) image(c *gin.Context, cfg ImageConfig) {
 				c.Status(401)
 				return
 			}
-		}
-		cachedAuth, hasCached := mcpAuthEntry{}, false
-		if immutableMedia && !isBearer {
-			cachedAuth, hasCached = s.getCachedMCPAuth(token)
-		}
-		if hasCached {
-			if !cachedAuth.admin {
-				c.Status(403)
-				return
+			cachedAuth, hasCached := mcpAuthEntry{}, false
+			if immutableMedia {
+				cachedAuth, hasCached = s.getCachedMCPAuth(token)
 			}
-		} else {
-			auth := s.station.Call(c.Request.Context(), token, application.Request{Path: "me", Method: "GET"})
-			if auth.Status != 200 {
-				s.evictCachedMCPAuth(token)
-				c.Status(auth.Status)
-				return
-			}
-			var identity struct {
-				Roles []string `json:"roles"`
-			}
-			_ = json.Unmarshal(auth.Data, &identity)
-			admin := false
-			for _, role := range identity.Roles {
-				if role == "admin" {
-					admin = true
+			if hasCached {
+				if !cachedAuth.admin && !(memberRead && cachedAuth.hasPrincipal && cachedAuth.principal.Valid()) {
+					c.Status(403)
+					return
+				}
+				if cachedAuth.hasPrincipal {
+					principal = cachedAuth.principal
+					principal.RequestID = uuid.Must(uuid.NewV7()).String()
+				}
+			} else {
+				auth := s.station.Call(c.Request.Context(), token, application.Request{Path: "me", Method: "GET"})
+				if auth.Status != 200 {
+					s.evictCachedMCPAuth(token)
+					c.Status(auth.Status)
+					return
+				}
+				var identity struct {
+					UserID         string   `json:"user_id"`
+					OrganizationID string   `json:"organization_id"`
+					Roles          []string `json:"roles"`
+				}
+				_ = json.Unmarshal(auth.Data, &identity)
+				admin := false
+				for _, role := range identity.Roles {
+					if role == "admin" {
+						admin = true
+					}
+				}
+				var principalPtr *project.Principal
+				if identity.UserID != "" && identity.OrganizationID != "" {
+					p := project.Principal{
+						SubjectID:      identity.UserID,
+						OrganizationID: identity.OrganizationID,
+						RequestID:      uuid.Must(uuid.NewV7()).String(),
+					}
+					if p.Valid() {
+						principal = p
+						principalPtr = &p
+					}
+				}
+				s.setCachedMCPAuth(token, admin, principalPtr)
+				if !admin && !(memberRead && principal.Valid()) {
+					c.Status(403)
+					return
 				}
 			}
-			s.setCachedMCPAuth(token, admin, nil)
-			if !admin {
+			if (c.GetHeader("X-User-Id") != "" && c.GetHeader("X-User-Id") != principal.SubjectID) ||
+				(c.GetHeader("X-Organization-Id") != "" && c.GetHeader("X-Organization-Id") != principal.OrganizationID) {
 				c.Status(403)
 				return
 			}
@@ -151,6 +186,13 @@ func (s *Server) image(c *gin.Context, cfg ImageConfig) {
 	}
 	if !static {
 		req.Header.Set("Authorization", "Bearer "+cfg.Token)
+		if principal.SubjectID != "" && principal.OrganizationID != "" {
+			req.Header.Set("X-User-Id", principal.SubjectID)
+			req.Header.Set("X-Organization-Id", principal.OrganizationID)
+			if principal.RequestID != "" {
+				req.Header.Set("X-Request-Id", principal.RequestID)
+			}
+		}
 		if c.GetHeader("Authorization") == "" && c.GetHeader("X-VF-Include-NSFW") == "1" {
 			req.Header.Set("X-VF-Include-NSFW", "1")
 		}
