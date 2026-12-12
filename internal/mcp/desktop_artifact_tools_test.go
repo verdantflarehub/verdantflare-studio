@@ -40,7 +40,7 @@ func desktopSnapshotFixture() desktopProjectSnapshot {
 	return desktopProjectSnapshot{Result: project.Result{ProjectID: pid, RevisionID: rev, ManifestRef: ref,
 		Manifest: project.Manifest{SchemaVersion: 1, Kind: "project", ProjectID: pid, Name: "Project", Category: "test", Status: "active", EntryDocumentID: file,
 			Files: []project.File{{ID: file, Path: "entry.md", Role: "document", Content: ref}}, Selections: []project.Selection{}, AssetRefs: []project.AssetRef{}, RunRefs: []project.RunRef{}, DomainDocuments: []project.DomainDocument{}}, Invalidated: []string{}},
-		HeadRevisionID: rev, CreatedAt: time.Now().UTC(), CanWrite: true, LifecycleVersion: 1}
+		HeadRevisionID: rev, CreatedAt: time.Now().UTC(), CanWrite: true, LifecycleVersion: 0}
 }
 
 func TestDesktopArtifactToolBoundary(t *testing.T) {
@@ -50,7 +50,7 @@ func TestDesktopArtifactToolBoundary(t *testing.T) {
 	}
 	for _, change := range []func(*desktopProjectSnapshot){
 		func(s *desktopProjectSnapshot) { s.CanWrite = false }, func(s *desktopProjectSnapshot) { s.HeadRevisionID = desktopArtifactID() },
-		func(s *desktopProjectSnapshot) { s.LifecycleVersion = 0 }, func(s *desktopProjectSnapshot) { s.Invalidated = nil },
+		func(s *desktopProjectSnapshot) { s.LifecycleVersion = -1 }, func(s *desktopProjectSnapshot) { s.Invalidated = nil },
 		func(s *desktopProjectSnapshot) { s.Manifest.ProjectID = desktopArtifactID() },
 	} {
 		bad := s
@@ -105,7 +105,7 @@ func TestDesktopArtifactToolsRealArtifactAndProjectProtocol(t *testing.T) {
 			}
 			s := snapshot
 			if badSnapshot {
-				s.LifecycleVersion = 0
+				s.LifecycleVersion = -1
 			}
 			if reader {
 				s.CanWrite = false

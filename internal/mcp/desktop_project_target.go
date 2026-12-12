@@ -30,7 +30,7 @@ func validDesktopProjectSnapshot(s desktopProjectSnapshot, id string) bool {
 	return s.ProjectID == id && project.ValidID(s.RevisionID) && s.RevisionID == s.HeadRevisionID &&
 		(s.ParentRevisionID == "" || project.ValidID(s.ParentRevisionID)) && s.ManifestRef.Valid() &&
 		s.Manifest.ProjectID == id && s.Manifest.Validate() == nil && s.Invalidated != nil &&
-		s.CanWrite && s.LifecycleVersion > 0 && !s.CreatedAt.IsZero()
+		s.CanWrite && s.LifecycleVersion >= 0 && !s.CreatedAt.IsZero()
 }
 
 func (d *DesktopArtifact) projectWriteSnapshot(ctx context.Context, a *desktopconnection.CredentialAuthorization, id string) (desktopProjectSnapshot, error) {
