@@ -40,12 +40,22 @@ func (d *DesktopArtifact) projectWriteSnapshot(ctx context.Context, a *desktopco
 	if e := d.registry.CheckRequest(ctx, a); e != nil {
 		return desktopProjectSnapshot{}, e
 	}
-	p := a.Principal()
-	origin, ok := d.gateway.BusinessEndpoint("project")
+	snapshot, e := d.gateway.projectWriteSnapshot(ctx, a.Principal(), id)
+	if e != nil {
+		return desktopProjectSnapshot{}, e
+	}
+	if e = d.registry.CheckRequest(ctx, a); e != nil {
+		return desktopProjectSnapshot{}, e
+	}
+	return snapshot, nil
+}
+
+func (g *Gateway) projectWriteSnapshot(ctx context.Context, p project.Principal, id string) (desktopProjectSnapshot, error) {
+	origin, ok := g.BusinessEndpoint("project")
 	if !ok {
 		return desktopProjectSnapshot{}, project.ErrDependency
 	}
-	token := d.gateway.resolveToken("project")
+	token := g.resolveToken("project")
 	if len(token) < 32 || strings.ContainsAny(token, " \r\n\t") {
 		return desktopProjectSnapshot{}, project.ErrDependency
 	}
@@ -66,7 +76,7 @@ func (d *DesktopArtifact) projectWriteSnapshot(ctx context.Context, a *desktopco
 	req.Header.Set("X-Request-Id", p.RequestID)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept-Encoding", "identity")
-	client := &http.Client{Transport: d.gateway.httpClient.Transport, Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Transport: g.httpClient.Transport, Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, e := client.Do(req)
 	if e != nil {
 		return desktopProjectSnapshot{}, project.ErrDependency
@@ -105,9 +115,6 @@ func (d *DesktopArtifact) projectWriteSnapshot(ctx context.Context, a *desktopco
 	var snapshot desktopProjectSnapshot
 	if strictjson.Decode(bytes.NewReader(raw), limit, &snapshot) != nil || !validDesktopProjectSnapshot(snapshot, id) {
 		return desktopProjectSnapshot{}, project.ErrDependency
-	}
-	if e = d.registry.CheckRequest(ctx, a); e != nil {
-		return desktopProjectSnapshot{}, e
 	}
 	return snapshot, nil
 }

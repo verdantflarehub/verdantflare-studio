@@ -27,7 +27,7 @@ func TestOperatorToolTimeouts(t *testing.T) {
 				}
 				return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"jsonrpc":"2.0","id":"req","result":{"ok":true}}`))}, nil
 			})
-			if _, status, err := g.CallTool(context.Background(), name, map[string]any{}, map[string]string{"X-Request-Id": "req"}); err != nil || status != 200 {
+			if _, status, err := g.call(context.Background(), name, map[string]any{}, map[string]string{"X-Request-Id": "req"}); err != nil || status != 200 {
 				t.Fatalf("%d %v", status, err)
 			}
 		})

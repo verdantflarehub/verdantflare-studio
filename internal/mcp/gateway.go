@@ -251,7 +251,7 @@ func (g *Gateway) ServiceEndpoint(domain string) (string, bool) {
 	return r.Endpoint, ok
 }
 func (g *Gateway) CallTool(ctx context.Context, name string, args map[string]any, headers map[string]string) (any, int, error) {
-	if Managed(name) {
+	if Managed(name) || name == "videoh3.generate" {
 		return nil, 403, errors.New("verified identity required")
 	}
 	return g.call(ctx, name, args, headers)
@@ -261,7 +261,24 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 		return nil, 403, errors.New("verified identity required")
 	}
 	projectID := projectHeader
-	if strings.HasPrefix(name, "speech.") {
+	if name == "videoh3.generate" {
+		id, ok := args["project_id"].(string)
+		if !ok || !project.ValidID(id) || (projectHeader != "" && projectHeader != id) {
+			return nil, http.StatusBadRequest, errors.New("project scope mismatch")
+		}
+		snapshot, err := g.projectWriteSnapshot(ctx, p, id)
+		if err != nil {
+			switch {
+			case errors.Is(err, project.ErrForbidden):
+				return nil, http.StatusForbidden, err
+			case errors.Is(err, project.ErrNotReady):
+				return nil, http.StatusConflict, err
+			default:
+				return nil, http.StatusServiceUnavailable, err
+			}
+		}
+		projectID = snapshot.ProjectID
+	} else if strings.HasPrefix(name, "speech.") {
 		projectID = ""
 		if name != "speech.capabilities" {
 			value, ok := args["project_id"].(string)
