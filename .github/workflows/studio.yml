@@ -3,7 +3,7 @@ name: Studio
 env:
   REGISTRY_ENDPOINT: ${{ secrets.REGISTRY_ENDPOINT_ALIYUN }}
   IMAGE_NAME: wod/verdantflare-station
-  IMAGE_VERSION: studio-v0.5.279
+  IMAGE_VERSION: studio-v0.5.280
 
 
 on:
@@ -37,7 +37,10 @@ jobs:
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: amd64
-        run: bash scripts/build.sh workspace
+          STUDIO_REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          STUDIO_VERSION="${IMAGE_VERSION#studio-v}" bash scripts/build.sh workspace
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.IMAGE_VERSION }}-workspace-${{ matrix.goos }}-amd64
@@ -63,6 +66,8 @@ jobs:
           [[ "$IMAGE_VERSION" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]] || { echo 'Invalid image version'; exit 1; }
           echo "endpoint=$endpoint" >> "$GITHUB_OUTPUT"
           echo "image=$endpoint/$IMAGE_NAME" >> "$GITHUB_OUTPUT"
+          # The binary reports the same version as the image tag.
+          echo "studio_version=${IMAGE_VERSION#studio-v}" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
         with:
           registry: ${{ steps.registry.outputs.endpoint }}
@@ -80,6 +85,8 @@ jobs:
           platforms: linux/amd64
           build-args: |
             VITE_APPCENTER_MODE=unified
+            STUDIO_VERSION=${{ steps.registry.outputs.studio_version }}
+            STUDIO_REVISION=${{ github.sha }}
           tags: ${{ steps.registry.outputs.image }}:${{ env.IMAGE_VERSION }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

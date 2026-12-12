@@ -20,6 +20,9 @@ COPY internal/ internal/
 COPY migrations/ migrations/
 COPY frontend/assets.go frontend/assets.go
 COPY --from=frontend /src/frontend/dist/ frontend/dist/
+# Declared late so a new version only invalidates the link steps below.
+ARG STUDIO_VERSION=
+ARG STUDIO_REVISION=
 RUN bash scripts/build.sh web --backend-only
 RUN bash scripts/build.sh project
 RUN bash scripts/build.sh workspace

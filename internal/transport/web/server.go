@@ -210,7 +210,7 @@ func NewServer(station *application.Station, origin string, assets fs.FS, video 
 	r := gin.New()
 	r.Use(requestRecovery(slog.Default()))
 	r.GET("/health", func(c *gin.Context) {
-		c.JSON(200, gin.H{"status": "ok", "service": "verdantflare-studio", "entrypoint": "gin", "version": buildinfo.Version})
+		c.JSON(200, gin.H{"status": "ok", "service": "verdantflare-studio", "entrypoint": "gin", "version": buildinfo.Version, "revision": buildinfo.Revision})
 	})
 	r.POST("/mcp", s.mcpHandler)
 	r.POST("/studio/mcp", s.mcpHandler)

@@ -63,7 +63,19 @@ suffix=''
 [[ "$(go env GOOS)" != windows ]] || suffix='.exe'
 output="build/studio-${target}${suffix}"
 if [[ "$target" == web || "$target" == project || "$target" == workspace || "$target" == identity-admin ]]; then
-  CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$output" "./cmd/$target"
+  # STUDIO_VERSION / STUDIO_REVISION are build-time inputs from the release
+  # workflow; unset means a local "dev" build.
+  ldflags='-s -w'
+  buildinfo='github.com/verdantflarehub/verdantflare-studio/internal/buildinfo'
+  if [[ -n "${STUDIO_VERSION:-}" ]]; then
+    [[ "$STUDIO_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]] || fail "STUDIO_VERSION 格式不正确：$STUDIO_VERSION"
+    ldflags+=" -X $buildinfo.Version=$STUDIO_VERSION"
+  fi
+  if [[ -n "${STUDIO_REVISION:-}" ]]; then
+    [[ "$STUDIO_REVISION" =~ ^[0-9a-f]{7,40}$ ]] || fail "STUDIO_REVISION 格式不正确：$STUDIO_REVISION"
+    ldflags+=" -X $buildinfo.Revision=$STUDIO_REVISION"
+  fi
+  CGO_ENABLED=0 go build -trimpath -ldflags="$ldflags" -o "$output" "./cmd/$target"
 else
   go build -trimpath -o "$output" ./cmd/desktop
 fi
