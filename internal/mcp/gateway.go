@@ -251,33 +251,74 @@ func (g *Gateway) ServiceEndpoint(domain string) (string, bool) {
 	return r.Endpoint, ok
 }
 func (g *Gateway) CallTool(ctx context.Context, name string, args map[string]any, headers map[string]string) (any, int, error) {
-	if Managed(name) || name == "videoh3.generate" {
+	if Managed(name) || videoOperatorTool(name) {
 		return nil, 403, errors.New("verified identity required")
 	}
 	return g.call(ctx, name, args, headers)
 }
+
+// videoOperatorPrefixes lists the video-operator domains. Their engines reject
+// any call whose X-Project-Id differs from the project_id argument, so the
+// Studio default project must never be substituted for them.
+var videoOperatorPrefixes = []string{"videoh3.", "h3charswap.", "h3motion.", "videolipsync."}
+
+// videoOperatorSubmitTools create GPU tasks and require a verified write grant
+// on the requested project before the engine sees the request.
+var videoOperatorSubmitTools = map[string]bool{
+	"videoh3.generate": true, "videoh3.regenerate2k": true, "videoh3.interpolate": true, "videoh3.depth": true,
+	"h3charswap.swap": true, "h3motion.transfer": true, "videolipsync.sync": true,
+}
+
+func videoOperatorTool(name string) bool {
+	for _, prefix := range videoOperatorPrefixes {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// videoOperatorProject resolves the engine project scope from the tool
+// arguments. Submit tools must name a project the caller can write; other
+// tools forward the named project (or the caller header) and leave read ACLs
+// to the engine. It never falls back to the Studio default project.
+func (g *Gateway) videoOperatorProject(ctx context.Context, name string, args map[string]any, p project.Principal, projectHeader string) (string, int, error) {
+	raw, present := args["project_id"]
+	id, _ := raw.(string)
+	if !present && !videoOperatorSubmitTools[name] {
+		return projectHeader, http.StatusOK, nil
+	}
+	if !project.ValidID(id) || (projectHeader != "" && projectHeader != id) {
+		return "", http.StatusBadRequest, errors.New("project scope mismatch")
+	}
+	if !videoOperatorSubmitTools[name] {
+		return id, http.StatusOK, nil
+	}
+	snapshot, err := g.projectWriteSnapshot(ctx, p, id)
+	if err != nil {
+		switch {
+		case errors.Is(err, project.ErrForbidden):
+			return "", http.StatusForbidden, err
+		case errors.Is(err, project.ErrNotReady):
+			return "", http.StatusConflict, err
+		default:
+			return "", http.StatusServiceUnavailable, err
+		}
+	}
+	return snapshot.ProjectID, http.StatusOK, nil
+}
+
 func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string]any, p project.Principal, projectHeader string) (any, int, error) {
 	if !p.Valid() {
 		return nil, 403, errors.New("verified identity required")
 	}
 	projectID := projectHeader
-	if name == "videoh3.generate" {
-		id, ok := args["project_id"].(string)
-		if !ok || !project.ValidID(id) || (projectHeader != "" && projectHeader != id) {
-			return nil, http.StatusBadRequest, errors.New("project scope mismatch")
-		}
-		snapshot, err := g.projectWriteSnapshot(ctx, p, id)
+	if videoOperatorTool(name) {
+		id, status, err := g.videoOperatorProject(ctx, name, args, p, projectHeader)
 		if err != nil {
-			switch {
-			case errors.Is(err, project.ErrForbidden):
-				return nil, http.StatusForbidden, err
-			case errors.Is(err, project.ErrNotReady):
-				return nil, http.StatusConflict, err
-			default:
-				return nil, http.StatusServiceUnavailable, err
-			}
+			return nil, status, err
 		}
-		projectID = snapshot.ProjectID
+		projectID = id
 	} else if strings.HasPrefix(name, "speech.") {
 		projectID = ""
 		if name != "speech.capabilities" {

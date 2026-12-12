@@ -14,9 +14,9 @@ func TestVideoGenerationProjectScope(t *testing.T) {
 	snapshot := desktopSnapshotFixture()
 	p := project.Principal{SubjectID: desktopArtifactID(), OrganizationID: desktopArtifactID(), RequestID: desktopArtifactID()}
 	g := NewGatewayWithClient(nil)
-	const name = "videoh3.generate"
 	projectCalls, videoCalls := 0, 0
-	denied := false
+	projectStatus := http.StatusOK
+	engineProject := ""
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-User-Id") != p.SubjectID || r.Header.Get("X-Organization-Id") != p.OrganizationID {
 			t.Error("lost verified identity")
@@ -33,17 +33,23 @@ func TestVideoGenerationProjectScope(t *testing.T) {
 			if json.NewDecoder(r.Body).Decode(&q) != nil || q.ProjectID != snapshot.ProjectID || !q.RequireWrite {
 				t.Error("wrong membership check")
 			}
-			if denied {
+			switch projectStatus {
+			case http.StatusOK:
+				json.NewEncoder(w).Encode(snapshot)
+			case http.StatusForbidden:
 				w.WriteHeader(403)
 				json.NewEncoder(w).Encode(map[string]string{"code": "PERMISSION_DENIED", "message": "access denied", "request_id": p.RequestID})
-				return
+			default:
+				w.WriteHeader(projectStatus)
+				code := "UNAVAILABLE"
+				if projectStatus == http.StatusConflict {
+					code = "CONTENT_NOT_READY"
+				}
+				json.NewEncoder(w).Encode(map[string]string{"code": code, "message": "unavailable", "request_id": p.RequestID})
 			}
-			json.NewEncoder(w).Encode(snapshot)
 		case "/mcp":
 			videoCalls++
-			if r.Header.Get("X-Project-Id") != snapshot.ProjectID {
-				t.Error("wrong engine project")
-			}
+			engineProject = r.Header.Get("X-Project-Id")
 			json.NewEncoder(w).Encode(map[string]any{"id": p.RequestID, "jsonrpc": "2.0", "result": map[string]bool{"ok": true}})
 		default:
 			t.Errorf("unexpected route %s", r.URL.Path)
@@ -54,27 +60,77 @@ func TestVideoGenerationProjectScope(t *testing.T) {
 	t.Setenv("STUDIO_PROJECT_SERVICE_URL", peer.URL)
 	t.Setenv("STUDIO_PROJECT_SERVICE_TOKEN", strings.Repeat("p", 32))
 	t.Setenv("STUDIO_WORLD_SERVICE_TOKEN", strings.Repeat("w", 32))
-	g.services["videoh3"] = ServiceRegistration{Domain: "videoh3", Endpoint: peer.URL + "/mcp", Tools: []ToolDefinition{{Name: name}}}
+	submit := []string{"videoh3.generate", "videoh3.regenerate2k", "videoh3.interpolate", "videoh3.depth", "h3charswap.swap", "h3motion.transfer", "videolipsync.sync"}
+	reads := []string{"videoh3.status", "h3motion.status", "h3motion.result", "videolipsync.status"}
+	register := func(domain string, names ...string) {
+		tools := make([]ToolDefinition, 0, len(names))
+		for _, name := range names {
+			tools = append(tools, ToolDefinition{Name: name})
+		}
+		g.services[domain] = ServiceRegistration{Domain: domain, Endpoint: peer.URL + "/mcp", Tools: tools}
+	}
+	register("videoh3", "videoh3.generate", "videoh3.regenerate2k", "videoh3.interpolate", "videoh3.depth", "videoh3.status")
+	register("h3charswap", "h3charswap.swap")
+	register("h3motion", "h3motion.transfer", "h3motion.status", "h3motion.result")
+	register("videolipsync", "videolipsync.sync", "videolipsync.status")
 	args := map[string]any{"project_id": snapshot.ProjectID}
-	for _, header := range []string{"", snapshot.ProjectID} {
-		if _, s, e := g.CallVerified(t.Context(), name, args, p, header); s != 200 || e != nil {
-			t.Fatalf("writer: %d %v", s, e)
+
+	// Writers reach the engine with the verified project, with or without a header.
+	for _, name := range submit {
+		for _, header := range []string{"", snapshot.ProjectID} {
+			engineProject = ""
+			if _, s, e := g.CallVerified(t.Context(), name, args, p, header); s != 200 || e != nil {
+				t.Fatalf("%s writer: %d %v", name, s, e)
+			}
+			if engineProject != snapshot.ProjectID {
+				t.Fatalf("%s engine project %q", name, engineProject)
+			}
 		}
 	}
-	denied = true
-	if _, s, _ := g.CallVerified(t.Context(), name, args, p, ""); s != 403 {
-		t.Fatalf("revoked: %d", s)
+	if projectCalls != 2*len(submit) || videoCalls != 2*len(submit) {
+		t.Fatalf("writer calls project=%d video=%d", projectCalls, videoCalls)
 	}
-	if _, s, _ := g.CallVerified(t.Context(), name, args, p, desktopArtifactID()); s != 400 {
-		t.Fatalf("conflict: %d", s)
+
+	// Reads forward the named project, or no project at all, never the default.
+	projectCalls, videoCalls = 0, 0
+	for _, name := range reads {
+		engineProject = "unset"
+		if _, s, e := g.CallVerified(t.Context(), name, args, p, ""); s != 200 || e != nil || engineProject != snapshot.ProjectID {
+			t.Fatalf("%s named read: %d %v %q", name, s, e, engineProject)
+		}
+		engineProject = "unset"
+		if _, s, e := g.CallVerified(t.Context(), name, map[string]any{"task_id": "t"}, p, ""); s != 200 || e != nil || engineProject != "" {
+			t.Fatalf("%s unscoped read: %d %v %q", name, s, e, engineProject)
+		}
+		if _, s, _ := g.CallVerified(t.Context(), name, args, p, desktopArtifactID()); s != 400 {
+			t.Fatalf("%s read conflict: %d", name, s)
+		}
 	}
-	if _, s, _ := g.CallVerified(t.Context(), name, nil, p, ""); s != 400 {
-		t.Fatalf("missing: %d", s)
+	if projectCalls != 0 || videoCalls != 2*len(reads) {
+		t.Fatalf("read calls project=%d video=%d", projectCalls, videoCalls)
 	}
-	if _, s, _ := g.CallTool(t.Context(), name, args, nil); s != 403 {
-		t.Fatalf("unverified: %d", s)
+
+	// Rejections stop before the engine.
+	projectCalls, videoCalls = 0, 0
+	for _, name := range submit {
+		for status, want := range map[int]int{http.StatusForbidden: 403, http.StatusConflict: 409, http.StatusBadGateway: 503} {
+			projectStatus = status
+			if _, s, _ := g.CallVerified(t.Context(), name, args, p, ""); s != want {
+				t.Fatalf("%s project %d: got %d want %d", name, status, s, want)
+			}
+		}
+		projectStatus = http.StatusOK
+		if _, s, _ := g.CallVerified(t.Context(), name, args, p, desktopArtifactID()); s != 400 {
+			t.Fatalf("%s conflict: %d", name, s)
+		}
+		if _, s, _ := g.CallVerified(t.Context(), name, nil, p, ""); s != 400 {
+			t.Fatalf("%s missing: %d", name, s)
+		}
+		if _, s, _ := g.CallTool(t.Context(), name, args, nil); s != 403 {
+			t.Fatalf("%s unverified: %d", name, s)
+		}
 	}
-	if projectCalls != 3 || videoCalls != 2 {
-		t.Fatalf("calls project=%d video=%d", projectCalls, videoCalls)
+	if videoCalls != 0 {
+		t.Fatalf("rejected requests reached the engine: %d", videoCalls)
 	}
 }
