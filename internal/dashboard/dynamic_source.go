@@ -55,8 +55,17 @@ func (s *RegisteredSource) SetDynamic(snapshot DynamicSnapshot) {
 		seen[key] = true
 		valid = append(valid, cloneDynamicRelease(item))
 	}
+	// Core facts revisions are scoped to the reading principal (user and
+	// authorization epoch), so any other viewer would change snapshot.Revision.
+	// Dashboard bindings must only change with the releases they serve;
+	// otherwise every App Center read retires all open dashboard sessions.
+	revision := ""
+	if len(valid) > 0 {
+		raw, _ := json.Marshal(valid)
+		revision = sum(raw)
+	}
 	s.mu.Lock()
-	s.dynamicRevision = snapshot.Revision
+	s.dynamicRevision = revision
 	s.dynamicReleases = valid
 	s.mu.Unlock()
 }
