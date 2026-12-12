@@ -12,7 +12,7 @@ import AppCommandConfirm from './AppCommandConfirm.vue'
 import AppForceUpgradeConfirm from './AppForceUpgradeConfirm.vue'
 import StoppedAppInterstitial from './StoppedAppInterstitial.vue'
 import { versionLabel } from './card-actions'
-import { upgradeBlocked } from './force-upgrade'
+import { forceUpgradeTarget, upgradeBlocked } from './force-upgrade'
 import { openIntentV2 } from './v2-client'
 import AppDashboardWorkspace from '../app-dashboard/AppDashboardWorkspace.vue'
 import { createDashboardWebClient } from '../app-dashboard/web-client'
@@ -43,8 +43,8 @@ const confirmation = ref<{
   impact: string
   purgeDataAvailable?: boolean
 } | null>(null)
-const confirmationBlockedBasis = computed(() =>
-  confirmation.value?.kind === 'force_upgrade' ? upgradeBlocked(confirmation.value.card, false) : null,
+const confirmationForceTarget = computed(() =>
+  confirmation.value?.kind === 'force_upgrade' ? forceUpgradeTarget(confirmation.value.card, false) : null,
 )
 const submitting = ref(false)
 async function confirmCommand(options?: { purgeData?: boolean }) {
@@ -317,7 +317,7 @@ async function perform(card: AppCenterCard, actionKind: string) {
       force_upgrade: '',
     }
     const kind = actionKind === 'force_upgrade' ? 'force_upgrade' : normalizedKind
-    if (kind === 'force_upgrade' && !upgradeBlocked(card, store.state.stale)) return
+    if (kind === 'force_upgrade' && !forceUpgradeTarget(card, store.state.stale)) return
     if (confirmation.value || submitting.value) return
     confirmation.value = {
       card: structuredClone(card),
@@ -417,7 +417,7 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
     <template #notice><AppRuntimeNotice :card="runtimeCard" @start="kind => runtimeCard && perform(runtimeCard, kind)" /></template>
   </LegacyWorkspace>
   <ComfyUIBookmarkWorkspace :target="legacy.comfyui" :return-location="returnLocation" />
-  <AppForceUpgradeConfirm v-if="confirmation?.kind === 'force_upgrade' && confirmationBlockedBasis" :name="confirmation.card.display.name" :current-version="confirmation.card.installedVersion ?? '版本待确认'" :target-version="confirmationBlockedBasis.appVersion" :basis="confirmationBlockedBasis" :busy="submitting" @confirm="confirmCommand()" @cancel="confirmation = null" />
+  <AppForceUpgradeConfirm v-if="confirmation?.kind === 'force_upgrade' && confirmationForceTarget" :name="confirmation.card.display.name" :current-version="confirmationForceTarget.currentVersion" :target-version="confirmationForceTarget.targetVersion" :busy="submitting" @confirm="confirmCommand()" @cancel="confirmation = null" />
   <AppCommandConfirm v-else-if="confirmation" :title="confirmation.title" :name="confirmation.card.display.name" :version="confirmation.kind === 'install' ? confirmation.card.candidateVersion ?? '版本待确认' : confirmation.kind === 'upgrade' ? `${confirmation.card.installedVersion ?? '版本待确认'} → ${confirmation.card.candidateVersion ?? '版本待确认'}` : versionLabel(confirmation.card)" :installation-id="confirmation.card.openBinding?.installationId ?? null" :helm="null" :impact="confirmation.impact" :purge-data-available="confirmation.purgeDataAvailable" :busy="submitting" @confirm="confirmCommand" @cancel="confirmation = null" />
 </template>
 

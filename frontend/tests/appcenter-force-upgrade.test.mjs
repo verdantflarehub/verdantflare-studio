@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { createRenderer, h, markRaw, nextTick, ref } from 'vue'
 import { parse, compileScript } from 'vue/compiler-sfc'
 import ts from 'typescript'
-import { operationFailure, forceReasonText, upgradeBlocked } from '../src/app-center/force-upgrade.ts'
+import { operationFailure, forceReasonText, forceUpgradeTarget, upgradeBlocked } from '../src/app-center/force-upgrade.ts'
 import { managementActions } from '../src/app-center/card-actions.ts'
 import { reasonLabel } from '../src/app-center/labels.ts'
 
@@ -68,9 +68,9 @@ test('operation failures derive force-upgrade reasons from the CONFLICT message 
   const cases = [
     ['FORCE_IN_PROCESS: 1 in-process calls; upgrade was not executed', '仍有 1 笔进程内工作（正在提交或写入结果），请等待完成后重试升级。'],
     ['FORCE_UNVERIFIABLE: 2 unverifiable records; stage=unknown_stage', '存在 2 笔无法判明状态的记录（阶段 unknown_stage），不可强制升级。'],
-    ['FORCE_UNSUPPORTED: no handover endpoint or trusted ledger reader', '当前渠道版本既不提供交接接口，Runtime 也没有对应版本的受信账本读取，不可强制升级。'],
-    ['FORCE_BASIS_STALE: basis is not the latest failed upgrade', '引用的失败操作已不是最近一次、版本已变或已被另一次强制升级使用，请刷新后重新判断。'],
-    ['INSTALLATION_BUSY: 3 in-flight calls', '升级被在途任务阻止（3 笔）。进程内工作必须等待完成；只在已持久化、可按原任务号恢复的记录阻塞时使用强制升级。'],
+    ['FORCE_UNSUPPORTED: force mode applies only to managed app upgrades', '强制升级不适用于恢复或接管中的安装，升级未执行。'],
+    ['FORCE_BASIS_STALE: basis is not the latest operation', '应用状态已变化或已有另一次强制升级，请刷新后重试。'],
+    ['INSTALLATION_BUSY: 3 in-flight calls', '升级被在途任务阻止（3 笔）。可等待任务完成后重试升级；管理员也可强制升级，正在执行的任务可能中断。'],
   ]
   for (const [message, text] of cases) {
     const failure = operationFailure(error('CONFLICT', message), reasonLabel)
@@ -101,6 +101,26 @@ test('blocked upgrade offers retry and, with forceConfirmation option, the force
   assert.equal(upgradeBlocked({ ...card, state: 'processing' }, false), null)
 })
 
+test('force upgrade is offered on any installed app with a newer release, without an earlier failure', () => {
+  const card = {
+    cardKey: 'image', appId: 'image-mcp', revision: digest,
+    state: 'running', stateReason: null, stateMessage: null,
+    installedVersion: '0.2.113', candidateVersion: '0.2.116', updateAvailable: true, lastOperation: null,
+    actions: [action('open', 'primary'), action('upgrade', 'inline', true, { forceConfirmation: true }), action('restart', 'menu'), action('remove', 'menu')],
+  }
+  assert.equal(upgradeBlocked(card, false), null, 'a force-capable card is not shown as blocked')
+  assert.deepEqual(forceUpgradeTarget(card, false), { currentVersion: '0.2.113', targetVersion: '0.2.116' })
+  assert.deepEqual(managementActions(card, false).map(item => [item.kind, item.label, item.enabled]), [
+    ['force_upgrade', '强制升级…', true], ['restart', '重启', true], ['remove', '移除', true],
+  ])
+  assert.equal(forceUpgradeTarget(card, true), null)
+  assert.equal(forceUpgradeTarget({ ...card, state: 'processing' }, false), null)
+  assert.equal(forceUpgradeTarget({ ...card, candidateVersion: null }, false), null)
+  assert.equal(forceUpgradeTarget({ ...card, actions: [action('upgrade', 'inline', true, { forceConfirmation: false })] }, false), null)
+  const member = { ...card, actions: [action('upgrade', 'inline', false, { forceConfirmation: true })] }
+  assert.deepEqual(managementActions(member, false).map(item => [item.kind, item.enabled]), [['force_upgrade', false]])
+})
+
 test('card shows the blocked state and dispatches the force action from its menu', async () => {
   const originalDocument = globalThis.document
   globalThis.document = { activeElement: null, addEventListener() {}, removeEventListener() {} }
@@ -129,15 +149,18 @@ test('force dialog submits only after the mandatory acknowledgement', async () =
   const Dialog = await component('AppForceUpgradeConfirm')
   const busy = ref(false), events = []
   const root = new Element('root')
-  const app = renderer.createApp({ setup: () => () => h(Dialog, { name: 'Higgsfield', currentVersion: '0.5.21', targetVersion: '0.5.22', basis: blocked, busy: busy.value,
+  const app = renderer.createApp({ setup: () => () => h(Dialog, { name: 'Image MCP', currentVersion: '0.2.113', targetVersion: '0.2.116', busy: busy.value,
     onConfirm: () => events.push('confirm'), onCancel: () => events.push('cancel') }) })
   try {
     app.mount(root)
     const dialog = find(body, node => node.tag === 'dialog')
     assert.equal(dialog.open, true)
-    assert.match(dialog.textContent, /从 v0\.5\.21 升级到 v0\.5\.22。/)
-    assert.match(dialog.textContent, /引用失败操作 00000000-0000-7000-8000-0000000000f1（.+，INSTALLATION_BUSY，在途 1 笔）。/)
-    assert.equal(find(dialog, node => node.tag === 'ol').children.length, 4)
+    assert.match(dialog.textContent, /强制升级「Image MCP」？/)
+    assert.match(dialog.textContent, /从 v0\.2\.113 升级到 v0\.2\.116。/)
+    assert.match(dialog.textContent, /正在处理的任务可能中断/)
+    assert.match(dialog.textContent, /保留应用数据卷和已入库任务记录/)
+    assert.match(dialog.textContent, /我确认升级期间服务可能暂时中断/)
+    assert.equal(find(dialog, node => node.tag === 'ol').children.length, 2)
     const submit = () => find(dialog, node => node.tag === 'button' && node.textContent === '强制升级')
     const checkbox = find(dialog, node => node.tag === 'input' && node.props.type === 'checkbox')
     assert.equal(submit().props.disabled, true)

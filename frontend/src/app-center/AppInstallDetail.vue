@@ -5,7 +5,7 @@ import AppNavigationPreferences from '../components/AppNavigationPreferences.vue
 import { actionButtonLabel, actionLabels, displayStatusLabel, factLabel, reasonLabel } from './labels'
 import { publisherLabel, observedTime, resourceLabel } from './presentation'
 import { computed } from 'vue'
-import { inFlightLabel, upgradeBlocked } from './force-upgrade'
+import { forceUpgradeTarget, inFlightLabel, upgradeBlocked } from './force-upgrade'
 import { openIntentV2 } from './v2-client'
 import { useNavigationStore } from '../platform/navigationStore'
 
@@ -19,7 +19,7 @@ const hasNavigation = computed(() =>
 const emit = defineEmits<{ back: []; action: [card: AppCenterCard, kind: string]; refreshOperation: [] }>()
 const blocked = computed(() => upgradeBlocked(props.card, props.stale))
 const retryAction = computed(() => props.card.actions.find(action => action.kind === 'upgrade'))
-const forceAvailable = computed(() => Boolean(retryAction.value?.options?.forceConfirmation))
+const forceAvailable = computed(() => Boolean(forceUpgradeTarget(props.card, false)))
 const rowActions = computed(() => props.card.actions.filter(item => !(blocked.value && item.kind === 'upgrade')))
 
 function actionDisabled(action: V2CommonAction) {
@@ -62,6 +62,9 @@ const entryStatusLabel = computed(() => {
       <div class="action-row"><span v-for="action in rowActions" :key="action.kind" class="detail-action" :tabindex="actionTip(action) ? 0 : undefined">
         <button class="btn" :disabled="actionDisabled(action)" @click="emit('action', card, action.kind)">{{ actionButtonLabel(action, Boolean(blocked)) }}</button>
         <span v-if="actionTip(action)" class="action-tip" role="tooltip">{{ actionTip(action) }}</span>
+      </span><span v-if="forceAvailable && retryAction && !blocked" class="detail-action" :tabindex="actionTip(retryAction) ? 0 : undefined">
+        <button class="btn danger" :disabled="actionDisabled(retryAction)" @click="emit('action', card, 'force_upgrade')">{{ actionLabels.force_upgrade }}</button>
+        <span v-if="actionTip(retryAction)" class="action-tip" role="tooltip">{{ actionTip(retryAction) }}</span>
       </span></div>
     </header>
     <slot />
@@ -89,7 +92,7 @@ const entryStatusLabel = computed(() => {
           <p class="op-warn">升级到 v{{ blocked.appVersion }} 被在途任务阻止</p>
           <dl><dt>失败时间</dt><dd>{{ observedTime(blocked.failedAt) }}</dd><dt>原因码</dt><dd><code>INSTALLATION_BUSY</code></dd>
             <dt>在途记录</dt><dd>{{ inFlightLabel(blocked.inFlight) }}</dd><dt>操作编号</dt><dd>{{ blocked.forceBasisOperationId }}</dd></dl>
-          <p class="muted">进程内工作必须等待完成；只在已持久化、可按原任务号恢复的记录阻塞时使用强制升级。</p>
+          <p class="muted">可等待任务完成后重试升级；强制升级可能中断正在执行的任务。</p>
           <div class="op-actions">
             <button v-if="retryAction" class="btn" :disabled="actionDisabled(retryAction)" :title="actionTip(retryAction)" @click="emit('action', card, 'upgrade')">重试升级</button>
             <button v-if="forceAvailable && retryAction" class="btn danger" :disabled="actionDisabled(retryAction)" :title="actionTip(retryAction)" @click="emit('action', card, 'force_upgrade')">{{ actionLabels.force_upgrade }}</button>

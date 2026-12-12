@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { inFlightLabel } from './force-upgrade'
-import { observedTime } from './presentation'
-const props = defineProps<{ name: string; currentVersion: string; targetVersion: string; basis: { forceBasisOperationId: string; failedAt: string; inFlight: number | null }; busy: boolean }>()
+const props = defineProps<{ name: string; currentVersion: string; targetVersion: string; busy: boolean }>()
 const emit = defineEmits<{ confirm: []; cancel: [] }>()
 const dialog = ref<HTMLDialogElement>(), acknowledged = ref(false)
 function confirm() { if (acknowledged.value && !props.busy) emit('confirm') }
@@ -15,14 +13,12 @@ onBeforeUnmount(() => dialog.value?.close())
     <dialog ref="dialog" class="app-command-confirm" aria-labelledby="force-upgrade-title" aria-describedby="force-upgrade-text" @cancel.prevent="!busy && emit('cancel')">
       <h2 id="force-upgrade-title">强制升级「{{ name }}」？</h2>
       <p id="force-upgrade-text">从 v{{ currentVersion }} 升级到 v{{ targetVersion }}。</p>
-      <p class="impact">引用失败操作 {{ basis.forceBasisOperationId }}（{{ observedTime(basis.failedAt) }}，INSTALLATION_BUSY，在途 {{ inFlightLabel(basis.inFlight) }}）。</p>
+      <p class="impact">正在运行的任务可能中断。</p>
       <ol class="force-steps">
-        <li>暂停新提交，新任务会被暂时拒绝</li>
-        <li>逐笔复核在途记录：进程内工作或无法判明的记录存在时，不执行升级</li>
-        <li>只交接已持久化、可按原任务号恢复的记录，原任务号、预留额度与数据卷保持不变</li>
-        <li>升级失败时恢复接单，原安装保持不变</li>
+        <li>Station 将替换应用版本，正在处理的任务可能中断。</li>
+        <li>保留应用数据卷和已入库任务记录。</li>
       </ol>
-      <label class="force-ack"><input type="checkbox" :checked="acknowledged" :disabled="busy" @change="acknowledged = ($event.target as HTMLInputElement).checked" /><span>我已确认在途记录可以按原任务号恢复，升级期间新任务会被暂时拒绝</span></label>
+      <label class="force-ack"><input type="checkbox" :checked="acknowledged" :disabled="busy" @change="acknowledged = ($event.target as HTMLInputElement).checked" /><span>我确认升级期间服务可能暂时中断</span></label>
       <div class="confirm-actions"><button class="btn ghost" autofocus :disabled="busy" @click="emit('cancel')">取消</button><button class="btn danger" :disabled="!acknowledged || busy" @click="confirm">{{ busy ? '提交中…' : '强制升级' }}</button></div>
     </dialog>
   </Teleport>
