@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,14 +52,24 @@ func (d *DesktopArtifact) projectWriteSnapshot(ctx context.Context, a *desktopco
 	return snapshot, nil
 }
 
+// snapshotDependency records why a Project write check could not be trusted.
+// It logs only the stage, status and error class, never tokens or manifests.
+func snapshotDependency(p project.Principal, stage string, status int, detail string) (desktopProjectSnapshot, error) {
+	if len(detail) > 120 {
+		detail = detail[:120]
+	}
+	log.Printf("[MCP Gateway] project write snapshot unavailable request=%s stage=%s status=%d detail=%q", p.RequestID, stage, status, detail)
+	return desktopProjectSnapshot{}, project.ErrDependency
+}
+
 func (g *Gateway) projectWriteSnapshot(ctx context.Context, p project.Principal, id string) (desktopProjectSnapshot, error) {
 	origin, ok := g.BusinessEndpoint("project")
 	if !ok {
-		return desktopProjectSnapshot{}, project.ErrDependency
+		return snapshotDependency(p, "endpoint", 0, "")
 	}
 	token := g.resolveToken("project")
 	if len(token) < 32 || strings.ContainsAny(token, " \r\n\t") {
-		return desktopProjectSnapshot{}, project.ErrDependency
+		return snapshotDependency(p, "token", 0, "")
 	}
 	input := struct {
 		ProjectID    string `json:"project_id"`
@@ -68,7 +80,7 @@ func (g *Gateway) projectWriteSnapshot(ctx context.Context, p project.Principal,
 	defer cancel()
 	req, e := http.NewRequestWithContext(ctx, "POST", origin+"/internal/v1/project/open", bytes.NewReader(body))
 	if e != nil {
-		return desktopProjectSnapshot{}, project.ErrDependency
+		return snapshotDependency(p, "request", 0, "")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("X-User-Id", p.SubjectID)
@@ -79,12 +91,12 @@ func (g *Gateway) projectWriteSnapshot(ctx context.Context, p project.Principal,
 	client := &http.Client{Transport: g.httpClient.Transport, Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, e := client.Do(req)
 	if e != nil {
-		return desktopProjectSnapshot{}, project.ErrDependency
+		return snapshotDependency(p, "transport", 0, e.Error())
 	}
 	defer resp.Body.Close()
 	const limit = project.MaxManifestBytes + (64 << 10)
 	if resp.ContentLength > limit || resp.Uncompressed || len(resp.Header.Values("Content-Encoding")) != 0 || len(resp.Header.Values("Content-Type")) != 1 || resp.Header.Get("Content-Type") != "application/json" || len(resp.Header.Values("X-Request-Id")) != 1 || resp.Header.Get("X-Request-Id") != p.RequestID {
-		return desktopProjectSnapshot{}, project.ErrDependency
+		return snapshotDependency(p, "response_headers", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
 	if resp.StatusCode != 200 {
 		var failure struct {
@@ -94,7 +106,7 @@ func (g *Gateway) projectWriteSnapshot(ctx context.Context, p project.Principal,
 			Details   map[string]string `json:"details,omitempty"`
 		}
 		if strictjson.Decode(resp.Body, 16<<10, &failure) != nil || failure.RequestID != p.RequestID {
-			return desktopProjectSnapshot{}, project.ErrDependency
+			return snapshotDependency(p, "failure_body", resp.StatusCode, "")
 		}
 		if (resp.StatusCode == 403 && failure.Code == "PERMISSION_DENIED") || (resp.StatusCode == 404 && failure.Code == "NOT_FOUND") {
 			return desktopProjectSnapshot{}, project.ErrForbidden
@@ -102,19 +114,22 @@ func (g *Gateway) projectWriteSnapshot(ctx context.Context, p project.Principal,
 		if resp.StatusCode == 409 && failure.Code == "CONTENT_NOT_READY" {
 			return desktopProjectSnapshot{}, project.ErrNotReady
 		}
-		return desktopProjectSnapshot{}, project.ErrDependency
+		return snapshotDependency(p, "status", resp.StatusCode, failure.Code)
 	}
 	raw, e := strictjson.ReadValue(resp.Body, limit)
 	if e != nil {
-		return desktopProjectSnapshot{}, project.ErrDependency
+		return snapshotDependency(p, "read_body", resp.StatusCode, e.Error())
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil || len(fields) != 11 {
-		return desktopProjectSnapshot{}, project.ErrDependency
+		return snapshotDependency(p, "field_count", resp.StatusCode, strconv.Itoa(len(fields)))
 	}
 	var snapshot desktopProjectSnapshot
-	if strictjson.Decode(bytes.NewReader(raw), limit, &snapshot) != nil || !validDesktopProjectSnapshot(snapshot, id) {
-		return desktopProjectSnapshot{}, project.ErrDependency
+	if e = strictjson.Decode(bytes.NewReader(raw), limit, &snapshot); e != nil {
+		return snapshotDependency(p, "decode", resp.StatusCode, e.Error())
+	}
+	if !validDesktopProjectSnapshot(snapshot, id) {
+		return snapshotDependency(p, "validate", resp.StatusCode, "")
 	}
 	return snapshot, nil
 }
