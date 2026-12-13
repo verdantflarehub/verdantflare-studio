@@ -76,6 +76,21 @@ func commandTestApp(t *testing.T) (*AppCenter, *appcenter.Facts, *identityContex
 				"organization_id": in.Command.OrganizationID, "station_id": in.Command.StationID, "app_id": in.Command.AppID,
 				"app_version": in.Command.AppVersion, "action": in.Command.Action, "status": "accepted", "phase": "checking",
 				"download": map[string]any{"downloaded_bytes": 0, "total_bytes": nil, "percent": nil}, "error": nil, "updated_at": now})
+			switch mode {
+			case "submit-timed", "submit-progress", "submit-invalid-time", "submit-extra":
+				var op map[string]any
+				json.Unmarshal(body, &op)
+				op["accepted_at"], op["deadline_at"] = now, now.Add(time.Minute)
+				switch mode {
+				case "submit-progress":
+					op["download_progress_at"] = now
+				case "submit-invalid-time":
+					op["accepted_at"] = "invalid"
+				case "submit-extra":
+					op["unexpected"] = true
+				}
+				body, _ = json.Marshal(op)
+			}
 			if mode == "submit-foreign" {
 				body = bytes.Replace(body, []byte(`"app_id":"sample"`), []byte(`"app_id":"other"`), 1)
 			}
@@ -162,6 +177,39 @@ func TestAppCenterPrepareInstalledVersionAndUID(t *testing.T) {
 	}
 	if prepared.Command.AppVersion != "1.0.0" || prepared.Expected.InstallationID == nil || *prepared.Expected.InstallationID != fact.Installation.InstallationID || prepared.Expected.InstallationRevision == nil || *prepared.Expected.InstallationRevision != 7 || prepared.Expected.WorkloadUID == nil || *prepared.Expected.WorkloadUID != *fact.Service.WorkloadUID {
 		t.Fatal("installed version/identity not preserved")
+	}
+}
+
+func TestAppCenterSubmitUpgradeReceipt(t *testing.T) {
+	for _, scenario := range []string{"submit-timed", "submit-progress", "submit-invalid-time", "submit-extra", "submit-lost"} {
+		t.Run(scenario, func(t *testing.T) {
+			a, fact, _, calls, mode := forceUpgradeTestApp(t)
+			prep, _ := prepareForce(t, a, fact, "upgrade")
+			var prepared appcenter.CommandCore
+			if prep.Status != 200 || json.Unmarshal(prep.Data, &prepared) != nil {
+				t.Fatalf("prepare: %s", prep.Data)
+			}
+			*mode = scenario
+			out := a.Submit(context.Background(), "test-session", appcenter.CommandSubmit{SchemaVersion: 1, Prepared: prepared})
+			if len(*calls) != 1 {
+				t.Fatalf("submitted %d times", len(*calls))
+			}
+			if scenario == "submit-timed" || scenario == "submit-progress" {
+				var op map[string]any
+				if out.Status != 202 || appcenter.Decode(bytes.NewReader(out.Data), "command-operation", 16<<10, &op) != nil || op["operation_id"] != "00000000-0000-7000-8000-000000000010" {
+					t.Fatalf("receipt: %d %s", out.Status, out.Data)
+				}
+				return
+			}
+			want := 502
+			if scenario == "submit-lost" {
+				want = 503
+			}
+			var failure map[string]string
+			if out.Status != want || json.Unmarshal(out.Data, &failure) != nil || failure["code"] != "APPCENTER_SUBMISSION_UNKNOWN" || failure["idempotencyKey"] != prepared.Command.IdempotencyKey || failure["requestId"] != out.RequestID {
+				t.Fatalf("unknown: %d %s", out.Status, out.Data)
+			}
+		})
 	}
 }
 

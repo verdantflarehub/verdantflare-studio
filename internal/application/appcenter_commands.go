@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"mime"
 	"net/http"
 	"slices"
@@ -128,14 +129,21 @@ func (a *AppCenter) Submit(ctx context.Context, token string, in appcenter.Comma
 	req.Header.Set("X-Request-ID", id)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	unknown := func(status int) Result {
+		data, _ := json.Marshal(map[string]string{
+			"code": "APPCENTER_SUBMISSION_UNKNOWN", "requestId": id,
+			"idempotencyKey": command.IdempotencyKey,
+		})
+		return Result{Status: status, Data: data, RequestID: id}
+	}
 	resp, err := a.station.client.Do(req)
 	if err != nil {
-		return fail(503, "APPCENTER_SUBMISSION_UNKNOWN")
+		return unknown(503)
 	}
 	defer resp.Body.Close()
 	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" {
-		return fail(502, "APPCENTER_SUBMISSION_UNKNOWN")
+		return unknown(502)
 	}
 	if resp.StatusCode != 202 {
 		var failure struct {
@@ -143,7 +151,7 @@ func (a *AppCenter) Submit(ctx context.Context, token string, in appcenter.Comma
 			RequestID string `json:"requestId"`
 		}
 		if strictjson.Decode(resp.Body, 16<<10, &failure) != nil || failure.RequestID != id {
-			return fail(502, "APPCENTER_SUBMISSION_UNKNOWN")
+			return unknown(502)
 		}
 		allowed := map[int][]string{
 			400: {"INVALID_ARGUMENT", "INVALID_APPCENTER_REQUEST"},
@@ -154,21 +162,47 @@ func (a *AppCenter) Submit(ctx context.Context, token string, in appcenter.Comma
 			return fail(resp.StatusCode, failure.Code)
 		}
 		// Even an upstream 5xx may follow a committed operation.
-		return fail(503, "APPCENTER_SUBMISSION_UNKNOWN")
+		return unknown(503)
 	}
-	var operation map[string]any
-	if appcenter.Decode(resp.Body, "command-operation", 16<<10, &operation) != nil {
-		return fail(502, "APPCENTER_SUBMISSION_UNKNOWN")
+	raw, operation, err := decodeCoreOperation(resp.Body)
+	if err != nil {
+		return unknown(502)
 	}
 	for key, expected := range map[string]string{"organization_id": command.OrganizationID, "station_id": command.StationID,
 		"app_id": command.AppID, "app_version": command.AppVersion, "action": command.Action} {
 		if operation[key] != expected {
-			return fail(502, "APPCENTER_SUBMISSION_UNKNOWN")
+			return unknown(502)
 		}
 	}
-	raw, _ = json.Marshal(operation)
+
 	// The accepted command changes installation facts; do not wait for the
 	// Core notification before the next view of this organization.
 	a.InvalidateOrganization(command.StationID, command.OrganizationID)
 	return Result{Status: 202, Data: raw, RequestID: id}
+}
+
+// Core includes optional lifecycle timestamps outside the public v1 operation.
+// Check duplicate keys before projecting, then validate the entire v1 receipt.
+func decodeCoreOperation(body io.Reader) ([]byte, map[string]any, error) {
+	const limit = 16 << 10
+	raw, err := strictjson.ReadValue(body, limit)
+	var fields map[string]json.RawMessage
+	if err != nil || json.Unmarshal(raw, &fields) != nil {
+		return nil, nil, appcenter.ErrInvalid
+	}
+	for _, key := range []string{"accepted_at", "deadline_at", "download_progress_at"} {
+		if value, ok := fields[key]; ok {
+			var timestamp *time.Time
+			if json.Unmarshal(value, &timestamp) != nil || timestamp == nil {
+				return nil, nil, appcenter.ErrInvalid
+			}
+			delete(fields, key)
+		}
+	}
+	raw, err = json.Marshal(fields)
+	var operation map[string]any
+	if err != nil || appcenter.Decode(bytes.NewReader(raw), "command-operation", limit, &operation) != nil {
+		return nil, nil, appcenter.ErrInvalid
+	}
+	return raw, operation, nil
 }
