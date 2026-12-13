@@ -366,8 +366,10 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
         <div v-else class="panel appcenter-message"><p>此应用已不在当前列表中，请返回后刷新。</p><button class="btn" @click="back">返回应用中心</button></div>
       </template>
       <section v-else class="catalog-section">
-        <div class="appcenter-toolbar"><label class="search-box"><input v-model="query" type="search" aria-label="搜索应用、模型或能力" placeholder="搜索应用、模型或能力" @keydown.enter="e => { if (e.isComposing || (e as KeyboardEvent).keyCode === 229) e.preventDefault() }" /></label></div>
-        <div class="filters-bar"><button class="chip" :class="{ active: group === 'all' }" :aria-pressed="group === 'all'" @click="group = 'all'">全部</button><button v-for="item in groups" :key="item.id" class="chip" :class="{ active: group === item.id }" :aria-pressed="group === item.id" @click="group = item.id">{{ item.label }}</button><span class="result-count">{{ store.state.value ? `${result.items.length} 个应用` : '等待读取' }}</span></div>
+        <div class="appcenter-toolbar">
+          <div class="filters-bar"><button class="chip" :class="{ active: group === 'all' }" :aria-pressed="group === 'all'" @click="group = 'all'">全部</button><button v-for="item in groups" :key="item.id" class="chip" :class="{ active: group === item.id }" :aria-pressed="group === item.id" @click="group = item.id">{{ item.label }}</button><span class="result-count">{{ store.state.value ? `${result.items.length} 个应用` : '等待读取' }}</span></div>
+          <label class="search-box"><input v-model="query" type="search" aria-label="搜索应用、模型或能力" placeholder="搜索应用、模型或能力" @keydown.enter="e => { if (e.isComposing || (e as KeyboardEvent).keyCode === 229) e.preventDefault() }" /></label>
+        </div>
         <div v-if="store.state.status === 'loading' || store.state.status === 'idle'" class="appcenter-loading-wrap">
           <p class="panel appcenter-message" role="status">正在读取应用信息…</p>
           <div class="vf-skeleton-grid" aria-hidden="true">
@@ -429,7 +431,10 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
 .section-title .line { height: 1px; background: var(--line); flex: 1; margin-left: 6px; }
 .appcenter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 18px; }
 .appcenter-message { padding: 20px; margin: 16px 0; color: var(--muted); }
-.appcenter-toolbar { display: flex; justify-content: flex-end; margin-bottom: 16px; }
+.appcenter-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.appcenter-toolbar .filters-bar { flex: 1 1 auto; margin-bottom: 0; }
+.appcenter-toolbar .search-box { flex: 0 1 260px; max-width: 100%; margin: 0 0 0 auto; }
+.appcenter-toolbar .result-count { white-space: nowrap; }
 .heading-actions { display: flex; align-items: center; gap: 12px; }
 .sync-meta { font-size: 12px; color: var(--muted); }
 .sync-meta.stale { color: var(--amber); font-weight: 550; }
