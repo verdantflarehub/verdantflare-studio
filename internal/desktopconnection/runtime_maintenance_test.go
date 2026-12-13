@@ -17,6 +17,7 @@ import (
 )
 
 func TestRuntimeMaintenanceExplicitConfigurationBoundary(t *testing.T) {
+	dir := t.TempDir()
 	values := map[string]string{}
 	get := func(k string) string { return values[k] }
 	c, err := loadMaintenanceConfig(get)
@@ -27,12 +28,12 @@ func TestRuntimeMaintenanceExplicitConfigurationBoundary(t *testing.T) {
 	if _, err = loadMaintenanceConfig(get); err == nil {
 		t.Fatal("partial config accepted")
 	}
-	values["STUDIO_IDENTITY_MAINTENANCE_CORE_CA_FILE"] = "/controlled/core-ca.pem"
-	values["STUDIO_IDENTITY_MAINTENANCE_CORE_CREDENTIAL_FILE"] = "/controlled/core-credential.json"
+	values["STUDIO_IDENTITY_MAINTENANCE_CORE_CA_FILE"] = filepath.Join(dir, "core-ca.pem")
+	values["STUDIO_IDENTITY_MAINTENANCE_CORE_CREDENTIAL_FILE"] = filepath.Join(dir, "core-credential.json")
 	if _, err = LoadRuntimeConfig(get, "127.0.0.1:8000"); err == nil {
 		t.Fatal("orphan maintenance accepted")
 	}
-	for key, value := range map[string]string{"STUDIO_IDENTITY_MAINTENANCE_CORE_ORIGIN": "http://core.example.invalid", "STUDIO_IDENTITY_MAINTENANCE_CORE_CA_FILE": "relative.pem", "STUDIO_IDENTITY_MAINTENANCE_CORE_CREDENTIAL_FILE": "/controlled/core-ca.pem"} {
+	for key, value := range map[string]string{"STUDIO_IDENTITY_MAINTENANCE_CORE_ORIGIN": "http://core.example.invalid", "STUDIO_IDENTITY_MAINTENANCE_CORE_CA_FILE": "relative.pem", "STUDIO_IDENTITY_MAINTENANCE_CORE_CREDENTIAL_FILE": filepath.Join(dir, "core-ca.pem")} {
 		old := values[key]
 		values[key] = value
 		if _, err = loadMaintenanceConfig(get); err == nil || strings.Contains(err.Error(), value) {

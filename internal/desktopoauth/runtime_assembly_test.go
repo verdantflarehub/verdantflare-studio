@@ -30,10 +30,11 @@ import (
 
 func assemblyOptions(t *testing.T) PublicRuntimeOptions {
 	t.Helper()
+	dir := t.TempDir()
 	gateway := mcp.NewGatewayWithClient(nil)
 	t.Cleanup(func() { gateway.Close() })
 	pin := mcp.DesktopDomainPolicy{Version: "0.1.0", ToolsSHA256: strings.Repeat("a", 64)}
-	return PublicRuntimeOptions{Intents: &connectionIntentFixture{}, Gateway: gateway, Management: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(418) }), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), SourceSaltFile: "/controlled/source-salt", NativeTargetConfigFile: "/controlled/targets.json", Navigation: []BrowserNavigation{{"fixture-provider", "https://provider.example.invalid", "/fixture-login", "fixture_request", "fixture_state", BrowserNavigationQuery}}, ArtifactStoreID: browserTestID(), Policy: mcp.DesktopPolicy{Project: pin, World: pin, Artifact: pin}, ImagePolicy: mcp.DesktopImagePolicy{Version: "0.7.0", ToolsSHA256: strings.Repeat("b", 64)}}
+	return PublicRuntimeOptions{Intents: &connectionIntentFixture{}, Gateway: gateway, Management: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(418) }), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), SourceSaltFile: filepath.Join(dir, "source-salt"), NativeTargetConfigFile: filepath.Join(dir, "targets.json"), Navigation: []BrowserNavigation{{"fixture-provider", "https://provider.example.invalid", "/fixture-login", "fixture_request", "fixture_state", BrowserNavigationQuery}}, ArtifactStoreID: browserTestID(), Policy: mcp.DesktopPolicy{Project: pin, World: pin, Artifact: pin}, ImagePolicy: mcp.DesktopImagePolicy{Version: "0.7.0", ToolsSHA256: strings.Repeat("b", 64)}}
 }
 
 func TestPublicRuntimeFactoryBoundary(t *testing.T) {

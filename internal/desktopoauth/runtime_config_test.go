@@ -97,6 +97,7 @@ func TestPublicRuntimeConfigRejectsUnsafeAndAmbiguousInput(t *testing.T) {
 	path := writePublicConfig(t, options, scope)
 	raw, _ := os.ReadFile(path)
 	base := string(raw)
+	saltJSON, _ := json.Marshal(options.SourceSaltFile)
 	cases := map[string]string{
 		"duplicate":         strings.Replace(base, `"schema_version":1`, `"schema_version":1,"schema_version":1`, 1),
 		"case_alias":        strings.Replace(base, `"schema_version"`, `"Schema_Version"`, 1),
@@ -105,7 +106,7 @@ func TestPublicRuntimeConfigRejectsUnsafeAndAmbiguousInput(t *testing.T) {
 		"tail":              base + "{}",
 		"unknown":           strings.Replace(base, `"schema_version":1`, `"schema_version":1,"allow_all":true`, 1),
 		"schema":            strings.Replace(base, `"schema_version":1`, `"schema_version":2`, 1),
-		"relative_secret":   strings.Replace(base, `"/controlled/source-salt"`, `"source-salt"`, 1),
+		"relative_secret":   strings.Replace(base, string(saltJSON), `"source-salt"`, 1),
 		"discovery_pin":     strings.Replace(base, `"version":"0.1.0"`, `"version":"latest"`, 1),
 		"digest":            strings.Replace(base, strings.Repeat("a", 64), "bad", 1),
 		"all_ingress":       strings.Replace(base, `"trusted_ingress":[]`, `"trusted_ingress":["0.0.0.0/0"]`, 1),
