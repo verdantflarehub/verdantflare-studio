@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,6 +32,8 @@ type AppCenter struct {
 	mcpGateway       *mcp.Gateway
 	snapshots        snapshotCache
 	snapshotCache    bool
+	dynamicMu        sync.Mutex
+	dynamicByScope   map[string]scopedDynamicFacts
 	// watchOrganization starts Core notification watches for cached scopes.
 	watchOrganization func(station, organization string)
 }

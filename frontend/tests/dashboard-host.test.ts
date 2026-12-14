@@ -325,3 +325,10 @@ test('S3: unified 105deg 1.85s skeleton and 120ms hot-switch threshold replace l
     assert.ok(!src.includes('正在加载应用控制台…'), 'legacy host loading text removed')
   }
 })
+
+test('wujie-adapter exposes both appSDK and legacy sdk prop aliases and settles legacy dashboards without masking asset failures', () => {
+  const adapterSource = readFileSync(new URL('../src/app-dashboard/wujie-adapter.ts', import.meta.url), 'utf8')
+  assert.match(adapterSource, /props:\s*\{\s*appSDK:\s*session\.sdk,\s*sdk:\s*session\.sdk,\s*dashboardHost\s*\}/)
+  assert.match(adapterSource, /if\s*\(!loadFailed\s*&&\s*!ready\)\s*dashboardHost\.ready\(\)/)
+  assert.match(adapterSource, /target\?\.tagName\s*===\s*'SCRIPT'/)
+})

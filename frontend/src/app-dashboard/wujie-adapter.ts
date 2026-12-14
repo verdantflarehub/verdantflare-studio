@@ -15,6 +15,7 @@ export interface DashboardMountOptions {
   onInvalidated(): void
   releaseSession?(): Promise<void>
   now: () => number
+  loadWujie?: () => Promise<Pick<typeof import('wujie'), 'startApp' | 'destroyApp'>>
 }
 
 export interface WujieDashboard extends CachedDashboard {
@@ -31,7 +32,7 @@ export async function mountWujieDashboard(options: DashboardMountOptions): Promi
     await onceReleaseSession()
     throw new Error('ADAPTER_UNSUPPORTED')
   }
-  const { startApp, destroyApp } = await import('wujie')
+  const { startApp, destroyApp } = await (options.loadWujie ? options.loadWujie() : import('wujie'))
   if (signal.aborted) {
     session.dispose()
     await onceReleaseSession()
@@ -122,21 +123,48 @@ export async function mountWujieDashboard(options: DashboardMountOptions): Promi
     getScroll() { return scroll.get() },
     restoreScroll(top: number) { scroll.restore(top) },
   })
+  let loadFailed = false
+  const failAssetLoad = () => {
+    loadFailed = true
+    rejectReady(new Error('DASHBOARD_ASSET_FAILED'))
+  }
   const fetchAssets: typeof fetch = async (input, init) => {
     const response = await fetch(input, { ...init, credentials: 'same-origin', signal: controller.signal })
-    if (!response.ok) throw new Error('DASHBOARD_ASSET_FAILED')
+    if (!response.ok) {
+      loadFailed = true
+      throw new Error('DASHBOARD_ASSET_FAILED')
+    }
     return response
   }
   timer = setTimeout(() => { rejectReady(new Error('DASHBOARD_LOAD_TIMEOUT')); cancel() }, 30_000)
   try {
     const loading = startApp({ name, url: launch.entryUrl, el: element, alive: true, sync: false,
       attrs: { allow: 'clipboard-write' },
-      props: { appSDK: session.sdk, dashboardHost }, fetch: fetchAssets,
-      beforeLoad: appWindow => { clearRuntime = installDashboardRuntime(appWindow as Window & typeof globalThis, options.now) },
-      loadError: () => rejectReady(new Error('DASHBOARD_ASSET_FAILED')),
+      props: { appSDK: session.sdk, sdk: session.sdk, dashboardHost }, fetch: fetchAssets,
+      beforeLoad: appWindow => {
+        const win = appWindow as Window & typeof globalThis
+        const stopRuntime = installDashboardRuntime(win, options.now)
+        const onAssetError = (event: Event) => {
+          const target = event?.target as { tagName?: string } | null
+          if (target?.tagName === 'SCRIPT') failAssetLoad()
+        }
+        win.addEventListener('error', onAssetError, true)
+        clearRuntime = () => {
+          win.removeEventListener('error', onAssetError, true)
+          stopRuntime()
+        }
+      },
+      loadError: failAssetLoad,
     })
-    // A late Wujie completion must never revive a cancelled page.
-    void loading.then(async () => { if (disposed) await destroyApp(name) }, () => undefined).catch(() => undefined)
+    // A late Wujie completion must never revive a cancelled page; legacy static dashboards
+    // without an explicit dashboardHost.ready() handshake settle once startApp finishes cleanly.
+    void loading.then(async () => {
+      if (disposed) {
+        await destroyApp(name)
+        return
+      }
+      if (!loadFailed && !ready) dashboardHost.ready()
+    }, () => undefined).catch(() => undefined)
     await Promise.race([
       Promise.all([loading, readiness]),
       new Promise<never>((_, reject) => {
