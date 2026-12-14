@@ -29,6 +29,9 @@ func (a *AppCenter) Open(ctx context.Context, token string, request appcenter.Op
 		return result
 	}
 	id = result.RequestID
+	if request.EntryID == "image-iframe-v1" || request.EntryID == "video-iframe-v1" {
+		return fail(409, "APPCENTER_BINDING_CHANGED")
+	}
 	var target *appcenter.Card
 	for i := range view.Items {
 		if view.Items[i].CardKey == request.CardKey {
@@ -71,7 +74,7 @@ func (a *AppCenter) Open(ctx context.Context, token string, request appcenter.Op
 	}
 	if target.Entry.Transport == "legacy" {
 		binding := metadata[target.CardKey].Legacy
-		if binding == nil {
+		if binding == nil || binding.AdapterID != "blender-host-v1" {
 			return fail(409, "APPCENTER_BINDING_CHANGED")
 		}
 		data, _ := json.Marshal(appcenter.LegacyOpened{SchemaVersion: 1, Transport: "legacy", AdapterID: binding.AdapterID, BindingID: binding.BindingID, BindingRevision: target.BindingRevision, Route: binding.Route})

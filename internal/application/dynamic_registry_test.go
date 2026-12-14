@@ -57,7 +57,8 @@ func TestDynamicRegistryColdCacheRecoveryAndPerItemNavigationFaultS4(t *testing.
 	badDashDigest := appcenter.Digest(badDashDecl)
 
 	// Dynamic app ("world") delivered via Core facts studio block
-	dynArtifact := "sha256:" + strings.Repeat("4", 64)
+	dynIndex := []byte(`{"schemaVersion":1,"files":{"index.html":"` + strings.Repeat("5", 64) + `"}}`)
+	dynArtifact := appcenter.Digest(json.RawMessage(dynIndex))
 	dynDashDecl := dashboard.Declaration{SchemaVersion: 1, AppID: "world", AppVersion: "0.1.78", Dashboard: &dashboard.Dashboard{
 		EntryRef: "dashboard/index.html", ArtifactDigest: dynArtifact, Adapter: "wujie", SDKMajor: 1, MinimumSDKVersion: "1.0.0",
 		RequiredCapabilities: []string{}, OptionalCapabilities: []string{}, AppAPIPolicyRef: "world-v1",
@@ -208,6 +209,8 @@ func TestDynamicRegistryColdCacheRecoveryAndPerItemNavigationFaultS4(t *testing.
 		switch r.URL.Path {
 		case "/declaration":
 			return &http.Response{StatusCode: 200, Header: hdr, Body: io.NopCloser(strings.NewReader(string(dynDashRaw)))}, nil
+		case "/index":
+			return &http.Response{StatusCode: 200, Header: hdr, Body: io.NopCloser(strings.NewReader(string(dynIndex)))}, nil
 		case "/navigation":
 			return &http.Response{StatusCode: 200, Header: hdr, Body: io.NopCloser(strings.NewReader(string(dynNavRaw)))}, nil
 		default:
@@ -290,7 +293,8 @@ func TestDynamicNavigationFetchesRawAppBytesIgnoringControlKeyOrderAndRejectsTam
 	projNavRaw, _ := json.Marshal(projNavDecl)
 
 	// World 0.1.82 original bytes (exact key order as packaged in Chart & served by app-world).
-	worldArtifact := "sha256:" + strings.Repeat("b", 64)
+	worldIndex := []byte(`{"schemaVersion":1,"files":{"index.html":"` + strings.Repeat("c", 64) + `"}}`)
+	worldArtifact := appcenter.Digest(json.RawMessage(worldIndex))
 	worldDashOriginal := []byte(`{"schemaVersion":1,"appId":"world","appVersion":"0.1.82","dashboard":{"entryRef":"dashboard/index.html","artifactDigest":"` + worldArtifact + `","adapter":"wujie","sdkMajor":1,"minimumSdkVersion":"1.0.0","requiredCapabilities":[],"optionalCapabilities":[],"appApiPolicyRef":"world-v1","keepAlive":true}}`)
 	worldDashDigest := appcenter.Digest(json.RawMessage(worldDashOriginal))
 	// Simulate PostgreSQL jsonb key-reordered copy stored in Control (different SHA-256!).
@@ -434,6 +438,8 @@ func TestDynamicNavigationFetchesRawAppBytesIgnoringControlKeyOrderAndRejectsTam
 			switch r.URL.Path {
 			case "/internal/dashboard/declaration":
 				return &http.Response{StatusCode: 200, Header: hdr, Body: io.NopCloser(strings.NewReader(string(worldDashOriginal)))}, nil
+			case "/internal/dashboard/index":
+				return &http.Response{StatusCode: 200, Header: hdr, Body: io.NopCloser(strings.NewReader(string(worldIndex)))}, nil
 			case "/internal/dashboard/navigation":
 				navFetches++
 				return &http.Response{StatusCode: 200, Header: hdr, Body: io.NopCloser(strings.NewReader(string(worldNavOriginal)))}, nil
@@ -494,6 +500,8 @@ func TestDynamicNavigationFetchesRawAppBytesIgnoringControlKeyOrderAndRejectsTam
 			switch r.URL.Path {
 			case "/internal/dashboard/declaration":
 				return &http.Response{StatusCode: 200, Header: hdr, Body: io.NopCloser(strings.NewReader(string(worldDashOriginal)))}, nil
+			case "/internal/dashboard/index":
+				return &http.Response{StatusCode: 200, Header: hdr, Body: io.NopCloser(strings.NewReader(string(worldIndex)))}, nil
 			case "/internal/dashboard/navigation":
 				return &http.Response{StatusCode: 200, Header: hdr, Body: io.NopCloser(strings.NewReader(string(tamperedNav)))}, nil
 			default:

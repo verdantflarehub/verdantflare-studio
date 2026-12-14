@@ -6,6 +6,20 @@ interface SessionTransport {
   close(sessionId: string, signal?: AbortSignal): Promise<void>
 }
 
+export const HOT_SWITCH_SKELETON_DELAY_MS = 120
+
+/** Wraps a session release callback in an idempotent single-invocation boolean lock. */
+export function createOnceReleaseSession(release?: () => Promise<void> | void): () => Promise<void> {
+  let released = false
+  let inflight: Promise<void> | undefined
+  return () => {
+    if (released) return inflight ?? Promise.resolve()
+    released = true
+    inflight = Promise.resolve().then(() => release?.()).then(() => undefined)
+    return inflight
+  }
+}
+
 /** Owned by one AppCenter view. Wujie eviction releases the matching session. */
 export class DashboardSessions {
   private entries = new Map<string, OpenedDashboard>()
@@ -13,6 +27,17 @@ export class DashboardSessions {
   private closing = new Map<string, Promise<void>>()
   private selecting = new Map<string, symbol>()
   constructor(private transport: SessionTransport) {}
+
+  peek(idOrAppId: string): OpenedDashboard | undefined {
+    const direct = this.entries.get(idOrAppId)
+    if (direct) return direct
+    for (const entry of this.entries.values()) {
+      if (entry.launch.installationId === idOrAppId || entry.context.appId === idOrAppId) {
+        return entry
+      }
+    }
+    return undefined
+  }
 
   async select(installationId: string, signal: AbortSignal): Promise<OpenedDashboard> {
     const generation = this.generation, previous = this.entries.get(installationId)

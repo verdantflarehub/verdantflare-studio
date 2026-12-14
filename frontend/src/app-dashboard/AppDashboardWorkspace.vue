@@ -5,10 +5,12 @@ import type { RouteLocationNormalized, RouteLocationRaw } from 'vue-router'
 import { useHostStore } from '../platform/hostStore'
 import AppDashboardHost from './AppDashboardHost.vue'
 import AppInstanceHost from './AppInstanceHost.vue'
+import DashboardLoadingSkeleton from './DashboardLoadingSkeleton.vue'
 import { createDashboardWebClient } from './web-client'
+import { dashboardCacheKey, validateLaunch } from './launch'
 import { inspectNavigationOrReopen } from './navigation-guard'
 import type { OpenedDashboard } from './web-client'
-import { DashboardSessions } from './sessions'
+import { createOnceReleaseSession, DashboardSessions, HOT_SWITCH_SKELETON_DELAY_MS } from './sessions'
 import { appIdPattern, browserDashboardPath, dashboardAppId, dashboardLocation, dashboardOwnsBreadcrumb, dashboardSdkRoute, installationPattern, instanceWorkspaceLocation } from './routes'
 import type { SDKAdapters } from './types'
 import { openMediaPreview, closeMediaPreview } from '../platform/media-preview'
@@ -25,6 +27,7 @@ import { createFileAccess } from './files'
 const props = defineProps<{
   returnLocation?: RouteLocationRaw;
   active: boolean; installationId: string; titles: Record<string, string>;
+  authorizationEpoch?: string;
   openDashboard?: (installationId: string, signal?: AbortSignal) => Promise<OpenedDashboard>;
   authorizeDashboard?: (installationId: string, signal: AbortSignal) => Promise<string | void>;
 }>()
@@ -43,15 +46,41 @@ const sessions = client ? new DashboardSessions({ ...client, open: (id, signal) 
 const host = ref<InstanceType<typeof AppDashboardHost>>()
 const instanceHost = ref<InstanceType<typeof AppInstanceHost>>()
 const workspaceId = computed(() => route.name === 'app-instance' && typeof route.params.workspaceSessionId === 'string' ? route.params.workspaceSessionId : '')
-type Selection = OpenedDashboard & { authorizationEpoch: string; adapters: SDKAdapters; route: string; releaseSession(): Promise<void> }
+type Selection = OpenedDashboard & { authorizationEpoch: string; adapters: SDKAdapters; route: string; adopted: boolean; releaseSession(): Promise<void> }
 const selection = shallowRef<Selection | null>(null)
 let previousSelection: Selection | null = null
 const state = ref<'idle' | 'resolving' | 'resolved' | 'ready' | 'error'>('idle')
+const skeletonVisible = ref(false)
+let skeletonTimer: ReturnType<typeof setTimeout> | undefined
+function clearSkeletonTimer() {
+  if (skeletonTimer !== undefined) {
+    clearTimeout(skeletonTimer)
+    skeletonTimer = undefined
+  }
+}
+function releaseUnadoptedSelection(candidate: Selection | null) {
+  if (!candidate || candidate.adopted) return
+  if (candidate.launch.dashboardSessionId === previousSelection?.launch.dashboardSessionId) return
+  void candidate.releaseSession()
+}
+function isHotCachedTarget(targetId: string): boolean {
+  if (!sessions || !targetId) return false
+  const cached = sessions.peek(targetId)
+  if (!cached || !host.value) return false
+  try {
+    const launch = validateLaunch(cached.launch, cached.policy)
+    const key = dashboardCacheKey(launch, cached.context, cached.context.contextRevision)
+    return host.value.hasCachedKey(key)
+  } catch {
+    return false
+  }
+}
 const error = ref(''), retry = ref(0)
 let revision = 0, scope = '', pending: AbortController | undefined
 const actorScope = computed(() => !identity.connected ? '' : JSON.stringify([identity.identity.user_id,
   identity.identity.organization_id, identity.identity.station_id,
   identity.identity.session_id, identity.identity.policy_version, identity.identity.revocation_version,
+  props.authorizationEpoch ?? '',
   [...(identity.identity.roles ?? [])].sort(), [...(identity.identity.scopes ?? [])].sort()]))
 const visible = computed(() => props.active && !workspaceId.value && ['resolved', 'ready'].includes(state.value))
 const ownsBreadcrumb = computed(() => visible.value && dashboardOwnsBreadcrumb(currentAppId.value, currentAppPath.value))
@@ -76,11 +105,13 @@ const messages: Record<string, string> = {
   SESSION_REVOKED: '控制台会话已失效，请重新打开。',
   DESKTOP_DASHBOARD_UNAVAILABLE: '桌面客户端的应用控制台接入尚未完成。',
   INVALID_PATH: '控制台地址无效，请从应用中心重新打开。',
-  APPCENTER_BINDING_CHANGED: '应用状态或入口已变化，请返回应用中心刷新后重新打开。',
+  APPCENTER_BINDING_CHANGED: '应用刚完成更新，请重新点击打开。',
   APPCENTER_OPEN_UNAVAILABLE: '此应用当前不可打开，请返回应用中心查看状态。',
   APP_STOPPED: '该应用当前处于已停止状态，请先启动后再访问。',
 }
 function showError(value: unknown) {
+  clearSkeletonTimer()
+  skeletonVisible.value = false
   const code = value instanceof Error ? value.message : String(value)
   error.value = messages[code] ?? '应用控制台加载失败，请检查连接后重试。'
   state.value = 'error'
@@ -182,19 +213,39 @@ function adapters(opened: OpenedDashboard): SDKAdapters {
 watch([() => props.active, () => props.installationId, () => route.fullPath, workspaceId, actorScope, retry], async () => {
   const current = ++revision
   pending?.abort()
+  clearSkeletonTimer()
   if (scope !== actorScope.value) {
     scope = actorScope.value
+    skeletonVisible.value = false
     selection.value = null; previousSelection = null
     await Promise.allSettled([host.value?.revoke(), sessions?.revoke()])
+  } else if (selection.value && !selection.value.adopted && selection.value.launch.installationId !== props.installationId && selection.value.context.appId !== props.installationId) {
+    const stale = selection.value
+    selection.value = previousSelection
+    releaseUnadoptedSelection(stale)
   }
   if (current !== revision) return
-  if (!props.active) { state.value = 'idle'; return }
+  if (!props.active) { skeletonVisible.value = false; state.value = 'idle'; return }
   if (!scope) { showError(new Error('UNAUTHENTICATED')); return }
-  if (workspaceId.value) { state.value = 'idle'; error.value = ''; return }
+  if (workspaceId.value) { skeletonVisible.value = false; state.value = 'idle'; error.value = ''; return }
   workspaceIdentity.value = undefined
   // Rechecking a route in the same authorized session must not hide its surface:
   // hiding clamps the outer scroll and makes the app save that zero as its return position.
-  if ((selection.value?.launch.installationId !== props.installationId && selection.value?.context.appId !== props.installationId) || !['ready', 'resolved'].includes(state.value)) state.value = 'resolving'
+  const sameSession = selection.value?.launch.installationId === props.installationId || selection.value?.context.appId === props.installationId
+  const hotTarget = !sameSession && isHotCachedTarget(props.installationId)
+  if (!sameSession || !['ready', 'resolved'].includes(state.value)) {
+    state.value = 'resolving'
+    if (hotTarget) {
+      skeletonVisible.value = false
+      skeletonTimer = setTimeout(() => {
+        if (current === revision && (state.value === 'resolving' || state.value === 'resolved')) {
+          skeletonVisible.value = true
+        }
+      }, HOT_SWITCH_SKELETON_DELAY_MS)
+    } else {
+      skeletonVisible.value = true
+    }
+  }
   error.value = ''
   const controller = new AbortController(); pending = controller
   try {
@@ -204,6 +255,7 @@ watch([() => props.active, () => props.installationId, () => route.fullPath, wor
     const resolvedId = (await props.authorizeDashboard?.(props.installationId, controller.signal)) || props.installationId
     if (current !== revision || controller.signal.aborted) return
     if (!installationPattern.test(resolvedId)) throw new Error('INVALID_PATH')
+    const hadSessionBeforeSelect = Boolean(sessions.peek(resolvedId))
     let opened: OpenedDashboard
     try {
       opened = await sessions.select(resolvedId, controller.signal)
@@ -211,14 +263,23 @@ watch([() => props.active, () => props.installationId, () => route.fullPath, wor
       if (current !== revision || controller.signal.aborted) return
       if (!(cause instanceof Error) || cause.message !== 'DASHBOARD_SESSION_EXPIRED') throw cause
       selection.value = null; previousSelection = null
+      skeletonVisible.value = true
       await Promise.allSettled([host.value?.revoke(), sessions?.revoke()])
       if (current !== revision || controller.signal.aborted) return
       opened = await sessions.select(resolvedId, controller.signal)
     }
-    if (current !== revision || controller.signal.aborted) return
+    const onceReleaseSession = createOnceReleaseSession(() =>
+      sessions.release(opened.launch.installationId, opened.launch.dashboardSessionId),
+    )
+    if (current !== revision || controller.signal.aborted) {
+      if (!hadSessionBeforeSelect) await onceReleaseSession()
+      return
+    }
     const appRoute = dashboardSdkRoute(opened.context.appId, browserDashboardPath(route, opened.context.appId) || initialPath)
+    releaseUnadoptedSelection(selection.value)
     selection.value = { ...opened, authorizationEpoch: opened.context.contextRevision, route: appRoute,
-      adapters: adapters(opened), releaseSession: () => sessions.release(opened.launch.installationId, opened.launch.dashboardSessionId) }
+      adopted: hadSessionBeforeSelect && isHotCachedTarget(resolvedId),
+      adapters: adapters(opened), releaseSession: onceReleaseSession }
     state.value = 'resolved'
     if (route.name === 'app-dashboard-legacy' || route.query.path !== undefined) {
       void router.replace(dashboardLocation(opened.context.appId, appRoute))
@@ -235,12 +296,20 @@ watch([() => props.active, () => props.installationId, () => route.fullPath, wor
 }, { immediate: true })
 
 async function cancelled() {
+  clearSkeletonTimer()
+  skeletonVisible.value = false
   const unused = selection.value
   selection.value = previousSelection
   if (unused && unused.launch.dashboardSessionId !== previousSelection?.launch.dashboardSessionId) await unused.releaseSession()
   await router.replace(previousSelection ? dashboardLocation(previousSelection.context.appId, previousSelection.route) : props.returnLocation ?? '/market')
 }
-function ready() { previousSelection = selection.value; state.value = 'ready' }
+function ready() {
+  clearSkeletonTimer()
+  skeletonVisible.value = false
+  if (selection.value) selection.value.adopted = true
+  previousSelection = selection.value
+  state.value = 'ready'
+}
 function dashboardError(code: string) { if (!workspaceId.value) showError(code) }
 async function prepareNavigation(to: RouteLocationNormalized) {
   const staysInAppCenter = to.path === '/market' || to.name === 'app-dashboard' || to.name === 'app-dashboard-legacy' || to.name === 'app-instance'
@@ -250,7 +319,7 @@ async function prepareNavigation(to: RouteLocationNormalized) {
 }
 onBeforeRouteLeave(prepareNavigation)
 onBeforeRouteUpdate(prepareNavigation)
-onBeforeUnmount(() => { revision++; pending?.abort(); void sessions?.revoke() })
+onBeforeUnmount(() => { clearSkeletonTimer(); revision++; pending?.abort(); void sessions?.revoke() })
 </script>
 
 <template>
@@ -266,14 +335,13 @@ onBeforeUnmount(() => { revision++; pending?.abort(); void sessions?.revoke() })
           <span class="breadcrumb-current">{{ workspaceInstanceName }}</span>
         </template>
       </nav></div>
-      <header v-if="!workspaceId && !visible" class="heading">
-        <div class="heading-left">
-          <h1>{{ navigationChild?.title ?? title }}</h1>
-        </div>
-      </header>
-      <p v-if="state === 'resolving'" role="status">正在确认应用版本与访问权限…</p>
+      <DashboardLoadingSkeleton
+        v-if="!workspaceId && skeletonVisible && (state === 'resolving' || state === 'resolved')"
+        :title="navigationChild?.title ?? title"
+      />
       <div v-if="state === 'error'" class="dashboard-error" role="alert"><p>{{ error }}</p><button class="btn" @click="retry++">重试</button></div>
-      <AppDashboardHost ref="host" v-show="visible" :selection="selection" :visible="visible"
+      <AppDashboardHost ref="host" v-show="visible && !skeletonVisible" :selection="selection" :visible="visible"
+        :hide-loading-skeleton="true" :title="navigationChild?.title ?? title"
         :confirm-discard="confirmDiscard"
         @ready="ready" @error="dashboardError" @cancelled="cancelled" @retry="retry++" />
       <AppInstanceHost v-if="workspaceId && actorScope" :key="actorScope + workspaceId" ref="instanceHost"

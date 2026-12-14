@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"os"
 	"strings"
 )
@@ -49,13 +48,32 @@ func (s *RegisteredSource) RegisteredEntries(ctx context.Context, directory stri
 		key := release.AppID + "@" + release.AppVersion
 		entries[key] = entry
 		if _, isDyn := dynDecls[key]; isDyn {
+			if isInClusterAppOrigin(release.Backend.Origin) {
+				reconciled, recErr := s.reconcileInClusterRelease(ctx, release, release.AppVersion)
+				if recErr != nil {
+					if errors.Is(recErr, ErrUnsupported) {
+						entry.Quality, entry.Availability, entry.ReasonCode = "known", "incompatible", "HOST_UNSUPPORTED"
+						entries[key] = entry
+					} else if errors.Is(recErr, errCapabilityDenied) {
+						entry.Quality, entry.Availability, entry.ReasonCode = "known", "denied", "PERMISSION_DENIED"
+						entries[key] = entry
+					}
+					continue
+				}
+				entry.Revision = releaseRevision(reconciled.effective)
+				entry.ArtifactDigest = reconciled.effective.ArtifactDigest
+				entry.Quality = "known"
+				entry.Availability, entry.ReasonCode = "available", ""
+				entries[key] = entry
+				continue
+			}
 			raw, fetchErr := s.fetchDynamicDashboardDeclaration(ctx, release)
 			if fetchErr != nil {
-				slog.Warn("skipping dynamic dashboard metadata fetch", "appId", release.AppID, "appVersion", release.AppVersion, "err", fetchErr)
+				s.emitWarn("skipping dynamic dashboard metadata fetch", "appId", release.AppID, "appVersion", release.AppVersion, "err", fetchErr)
 				continue
 			}
 			if valErr := validateDynamicDeclarationBytes(release, &entry, raw); valErr != nil {
-				slog.Warn("skipping invalid dynamic dashboard declaration", "appId", release.AppID, "appVersion", release.AppVersion, "err", valErr)
+				s.emitWarn("skipping invalid dynamic dashboard declaration", "appId", release.AppID, "appVersion", release.AppVersion, "err", valErr)
 				continue
 			}
 			entries[key] = entry
@@ -112,31 +130,69 @@ func (s *RegisteredSource) RegisteredEntries(ctx context.Context, directory stri
 }
 
 // ResolveInstalledEntry selects the exact RegisteredEntry matching RegisteredSource.Lookup,
-// including the in-cluster version fallback and live declaration digest reconciliation for OCI charts.
+// unifying exact version hits and cross-version fallbacks for in-cluster managed
+// applications under reconcileInClusterRelease.
 func (s *RegisteredSource) ResolveInstalledEntry(ctx context.Context, registered map[string]RegisteredEntry, appID, installedVersion string, allowInClusterFallback bool) (RegisteredEntry, bool) {
-	if e, ok := registered[appID+"@"+installedVersion]; ok {
-		return e, true
-	}
-	if !allowInClusterFallback || s == nil {
-		return RegisteredEntry{}, false
+	if s == nil {
+		e, ok := registered[appID+"@"+installedVersion]
+		return e, ok
 	}
 	registry, _, err := s.registry()
 	if err != nil {
 		return RegisteredEntry{}, false
 	}
 	var matched *RegisteredRelease
-	for i := len(registry.Releases) - 1; i >= 0; i-- {
+	for i := range registry.Releases {
 		release := &registry.Releases[i]
-		if release.AppID == appID && strings.Contains(release.Backend.Origin, ".verdantflare-app.svc.cluster.local") {
+		if release.AppID == appID && release.AppVersion == installedVersion {
 			matched = release
 			break
+		}
+	}
+	if matched == nil && allowInClusterFallback {
+		for i := len(registry.Releases) - 1; i >= 0; i-- {
+			release := &registry.Releases[i]
+			if release.AppID == appID && isInClusterAppOrigin(release.Backend.Origin) {
+				matched = release
+				break
+			}
 		}
 	}
 	if matched == nil {
 		return RegisteredEntry{}, false
 	}
-	e, ok := registered[matched.AppID+"@"+matched.AppVersion]
-	return e, ok
+	if !isInClusterAppOrigin(matched.Backend.Origin) {
+		e, ok := registered[matched.AppID+"@"+matched.AppVersion]
+		return e, ok
+	}
+	reconciled, recErr := s.reconcileInClusterRelease(ctx, *matched, installedVersion)
+	if recErr != nil {
+		if errors.Is(recErr, ErrUnsupported) {
+			return RegisteredEntry{
+				Revision:       releaseRevision(*matched),
+				ArtifactDigest: matched.ArtifactDigest,
+				Quality:        "known",
+				Availability:   "incompatible",
+				ReasonCode:     "HOST_UNSUPPORTED",
+			}, true
+		}
+		if errors.Is(recErr, errCapabilityDenied) {
+			return RegisteredEntry{
+				Revision:       releaseRevision(*matched),
+				ArtifactDigest: matched.ArtifactDigest,
+				Quality:        "known",
+				Availability:   "denied",
+				ReasonCode:     "PERMISSION_DENIED",
+			}, true
+		}
+		return RegisteredEntry{}, false
+	}
+	return RegisteredEntry{
+		Revision:       releaseRevision(reconciled.effective),
+		ArtifactDigest: reconciled.effective.ArtifactDigest,
+		Quality:        "known",
+		Availability:   "available",
+	}, true
 }
 
 // RegisteredArtifacts returns only locally registered immutable artifact

@@ -159,10 +159,12 @@ func (b *desktopLegacyMedia) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(400, "INVALID_APPCENTER_REQUEST")
 			return
 		}
-		if request.EntryID != "image-iframe-v1" && request.EntryID != "video-iframe-v1" {
-			fail(409, "HOST_UNSUPPORTED")
+		if request.EntryID == "image-iframe-v1" || request.EntryID == "video-iframe-v1" {
+			fail(409, "APPCENTER_BINDING_CHANGED")
 			return
 		}
+		fail(409, "HOST_UNSUPPORTED")
+		return
 		b.mu.Lock()
 		b.pruneLocked()
 		full := len(b.leases) >= 16

@@ -6,6 +6,7 @@ import LegacyMarket from './pages/Market.vue'
 import AppCenterPage from './app-center/AppCenterPage.vue'
 import LegacyAppEntry from './pages/LegacyAppEntry.vue'
 import StudioSettings from './pages/StudioSettings.vue'
+import { legacyMediaBookmarkRedirect } from './app-center/legacy'
 import { reloadIfBuildChanged } from './platform/versionGuard'
 import './theme/market.css'
 
@@ -34,6 +35,12 @@ const router = createRouter({
     { path: '/settings/:subpath(.*)*', redirect: to => ({ path: '/settings/account', query: to.query }) },
     { path: '/:pathMatch(.*)*', redirect: '/market' }
   ]
+})
+
+router.beforeEach(to => {
+  const redirect = legacyMediaBookmarkRedirect(to.fullPath)
+  if (redirect) return redirect
+  return undefined
 })
 
 router.afterEach((to, from, failure) => {

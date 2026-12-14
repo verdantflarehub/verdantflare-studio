@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
-import { DashboardCache } from './cache'
+import { DEFAULT_DASHBOARD_CACHE_CAPACITY, DashboardCache } from './cache'
 import { dashboardCacheKey, validateLaunch } from './launch'
 import type { LaunchPolicy } from './launch'
 import type { AppContext, SDKAdapters } from './types'
 import { createAppSDK } from './sdk'
 import { mountWujieDashboard } from './wujie-adapter'
 import type { WujieDashboard } from './wujie-adapter'
+import { createOnceReleaseSession } from './sessions'
+import DashboardLoadingSkeleton from './DashboardLoadingSkeleton.vue'
 import { hostContentPreferences } from '../platform/contentPreferences'
 
 interface Selection {
@@ -16,17 +18,20 @@ interface Selection {
   authorizationEpoch: string
   adapters: SDKAdapters
   route?: string
+  adopted?: boolean
   releaseSession?(): Promise<void>
 }
 const props = defineProps<{
   selection: Selection | null
   confirmDiscard: () => Promise<boolean>
   visible?: boolean
+  hideLoadingSkeleton?: boolean
+  title?: string
 }>()
 const emit = defineEmits<{ error: [code: string]; ready: []; retry: []; cancelled: [] }>()
 const surface = ref<HTMLElement>()
 const state = ref<'empty' | 'loading' | 'ready' | 'error'>('empty')
-const cache = new DashboardCache<WujieDashboard>(3)
+const cache = new DashboardCache<WujieDashboard>(DEFAULT_DASHBOARD_CACHE_CAPACITY)
 let epoch = '', revision = 0
 let activeKey: string | undefined
 
@@ -45,8 +50,10 @@ watch([() => props.selection, surface, () => props.visible], async ([selection, 
     if (visible === false) { await cache.hideActive(); return }
     const launch = validateLaunch(selection.launch, selection.policy)
     const key = dashboardCacheKey(launch, selection.context, selection.authorizationEpoch)
+    if (cache.has(key)) selection.adopted = true
     if (activeKey !== key || state.value !== 'ready') state.value = 'loading'
     await cache.activate(key, async signal => {
+      selection.adopted = true
       const session = createAppSDK(launch, selection.context, selection.adapters)
       const prefSnap = hostContentPreferences.get()
       session.setContentPreferences({ includeNsfw: prefSnap.includeNsfw, expiresAt: prefSnap.expiresAt })
@@ -54,23 +61,20 @@ watch([() => props.selection, surface, () => props.visible], async ([selection, 
         try { session.setContentPreferences({ includeNsfw: next.includeNsfw, expiresAt: next.expiresAt }) } catch { /* ignore if disposed */ }
       })
       session.setRoute({ path: selection.route ?? '/', revision: current })
-      let released = false
-      const releaseSession = async () => {
-        if (released) return
-        released = true
+      const onceReleaseSession = createOnceReleaseSession(async () => {
         unsubPref()
         await selection.releaseSession?.()
-      }
+      })
       try {
         return await mountWujieDashboard({ container, launch, session, signal, confirmDiscard: props.confirmDiscard,
           now: selection.adapters.now ?? selection.policy.now ?? Date.now,
-          releaseSession,
+          releaseSession: onceReleaseSession,
           onInvalidated() {
             void cache.invalidate(key).catch(() => emit('error', 'DASHBOARD_DISPOSE_FAILED'))
             if (activeKey === key) { state.value = 'error'; emit('error', 'SESSION_REVOKED') }
           },
         })
-      } catch (error) { session.dispose(); await releaseSession(); throw error }
+      } catch (error) { session.dispose(); await onceReleaseSession(); throw error }
     }, async entry => {
       await entry.updateContext(selection.context)
       entry.updateRoute({ path: selection.route ?? '/', revision: current })
@@ -91,6 +95,8 @@ watch([() => props.selection, surface, () => props.visible], async ([selection, 
 }, { flush: 'post' })
 
 defineExpose({
+  hasCachedKey: (key: string) => cache.has(key),
+  hideActive: () => cache.hideActive(),
   prepareLeave: () => cache.prepareLeave(),
   closeActive: async () => !activeKey || await cache.close(activeKey),
   revoke: () => cache.revoke(),
@@ -105,7 +111,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="app-dashboard-host" :aria-busy="state === 'loading'">
     <p v-if="state === 'empty'" role="status">选择应用以打开控制台。</p>
-    <p v-else-if="state === 'loading'" role="status">正在加载应用控制台…</p>
+    <DashboardLoadingSkeleton v-else-if="state === 'loading' && !hideLoadingSkeleton" :title="title || selection?.context.appId" />
     <div v-else-if="state === 'error'" role="alert">
       <p>应用控制台加载失败，请重试。</p>
       <button class="btn" @click="emit('retry')">重试</button>

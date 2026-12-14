@@ -5,7 +5,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -57,15 +60,37 @@ type InstalledRelease struct {
 
 type InstallationReader func(context.Context, Actor, string) (InstalledRelease, error)
 
+type reconciledReleaseEntry struct {
+	effective   RegisteredRelease
+	declaration Declaration
+	rawDecl     []byte
+	expiresAt   time.Time
+}
+
+type negativeReconcileEntry struct {
+	err       error
+	expiresAt time.Time
+}
+
+const (
+	inClusterPositiveCacheTTL = 30 * time.Second
+	inClusterNegativeCacheTTL = 15 * time.Second
+	inClusterProbeTimeout     = 1500 * time.Millisecond
+)
+
 type RegisteredSource struct {
 	path            string
 	read            InstallationReader
 	client          *http.Client
 	credential      func(string) string
+	now             func() time.Time
+	warn            func(string, ...any)
 	mu              sync.RWMutex
 	dynamicRevision string
 	dynamicReleases []DynamicRelease
 	declCache       map[string][]byte
+	reconcileCache  map[string]reconciledReleaseEntry
+	negativeCache   map[string]negativeReconcileEntry
 }
 
 // Path reports the registry file so callers can detect releases by metadata.
@@ -78,7 +103,23 @@ func (s *RegisteredSource) Path() string {
 
 var credentialName = regexp.MustCompile(`^STUDIO_APP_[A-Z0-9_]+_TOKEN$`)
 var serviceHost = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.svc\.cluster\.local$`)
+var inClusterAppHost = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.verdantflare-app\.svc\.cluster\.local$`)
 var rawDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+var errCapabilityDenied = fmt.Errorf("%w: capability not granted", ErrDenied)
+
+func isInClusterAppOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(origin, "\\ \t\r\n#?") {
+		return false
+	}
+	if strings.Contains(u.Host, ":") {
+		port, err := strconv.Atoi(u.Port())
+		if err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != u.Port() {
+			return false
+		}
+	}
+	return inClusterAppHost.MatchString(u.Hostname())
+}
 
 // maxRegistryReleases bounds historical App/version rows. maxRegistryBytes is the
 // file cap. 512 leaves room for accumulated releases so one new version cannot
@@ -89,10 +130,21 @@ const maxRegistryBytes = 5 << 20
 func NewRegisteredSource(path string, reader InstallationReader) *RegisteredSource {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	return &RegisteredSource{path: path, read: reader, credential: os.Getenv, declCache: map[string][]byte{}, client: &http.Client{
-		Transport: transport, Timeout: 15 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	return &RegisteredSource{
+		path:           path,
+		read:           reader,
+		credential:     os.Getenv,
+		now:            time.Now,
+		warn:           slog.Warn,
+		declCache:      map[string][]byte{},
+		reconcileCache: map[string]reconciledReleaseEntry{},
+		negativeCache:  map[string]negativeReconcileEntry{},
+		client: &http.Client{
+			Transport:     transport,
+			Timeout:       15 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}
 }
 
 // SetHTTPClient overrides the internal app-service HTTP client (primarily for tests).
@@ -113,6 +165,91 @@ func (s *RegisteredSource) SetCredentialReader(fn func(string) string) {
 	s.mu.Lock()
 	s.credential = fn
 	s.mu.Unlock()
+}
+
+// SetClock overrides time reading for deterministic TTL cache tests.
+func (s *RegisteredSource) SetClock(fn func() time.Time) {
+	if s == nil || fn == nil {
+		return
+	}
+	s.mu.Lock()
+	s.now = fn
+	s.mu.Unlock()
+}
+
+// SetWarnLogger overrides structured warning logging for rate-limit tests.
+func (s *RegisteredSource) SetWarnLogger(fn func(string, ...any)) {
+	if s == nil || fn == nil {
+		return
+	}
+	s.mu.Lock()
+	s.warn = fn
+	s.mu.Unlock()
+}
+
+func (s *RegisteredSource) currentTime() time.Time {
+	s.mu.RLock()
+	fn := s.now
+	s.mu.RUnlock()
+	if fn == nil {
+		return time.Now()
+	}
+	return fn()
+}
+
+func (s *RegisteredSource) emitWarn(msg string, args ...any) {
+	s.mu.RLock()
+	fn := s.warn
+	s.mu.RUnlock()
+	if fn == nil {
+		slog.Warn(msg, args...)
+		return
+	}
+	fn(msg, args...)
+}
+
+func (s *RegisteredSource) readCredential(name string) string {
+	s.mu.RLock()
+	fn := s.credential
+	s.mu.RUnlock()
+	if fn == nil {
+		return os.Getenv(name)
+	}
+	return fn(name)
+}
+
+func (s *RegisteredSource) hasValidCredential(name string) bool {
+	if !credentialName.MatchString(name) {
+		return false
+	}
+	token := s.readCredential(name)
+	return len(token) >= 32 && !strings.ContainsAny(token, " \t\r\n")
+}
+
+func cloneRegisteredRelease(in RegisteredRelease) RegisteredRelease {
+	out := in
+	out.Grants = slices.Clone(in.Grants)
+	out.Rules = slices.Clone(in.Rules)
+	if len(in.InstanceEntries) > 0 {
+		entries := make([]InstanceEntry, len(in.InstanceEntries))
+		for i, e := range in.InstanceEntries {
+			e.Rules = slices.Clone(e.Rules)
+			entries[i] = e
+		}
+		out.InstanceEntries = entries
+	}
+	return out
+}
+
+func cloneDeclaration(in Declaration) Declaration {
+	out := in
+	if in.Dashboard != nil {
+		d := *in.Dashboard
+		d.RequiredCapabilities = slices.Clone(in.Dashboard.RequiredCapabilities)
+		d.OptionalCapabilities = slices.Clone(in.Dashboard.OptionalCapabilities)
+		out.Dashboard = &d
+	}
+	return out
 }
 
 func internalDeclarationActor() Actor {
@@ -203,6 +340,173 @@ func (s *RegisteredSource) fetchDynamicDashboardDeclaration(ctx context.Context,
 	return slices.Clone(data), nil
 }
 
+// reconcileInClusterRelease verifies an in-cluster managed application's live
+// declaration and asset-index against the platform-pinned security ceiling in
+// baseRelease. Pure artifact snapshots are cached for 30s (15s negative backoff);
+// Actor, tenant ownership and management permissions are NEVER cached here.
+func (s *RegisteredSource) reconcileInClusterRelease(ctx context.Context, baseRelease RegisteredRelease, installedVersion string) (reconciledReleaseEntry, error) {
+	if s == nil || !version.MatchString(installedVersion) || !validRegisteredRelease(baseRelease) || !isInClusterAppOrigin(baseRelease.Backend.Origin) {
+		return reconciledReleaseEntry{}, ErrInvalid
+	}
+	if !s.hasValidCredential(baseRelease.Backend.TokenEnv) {
+		return reconciledReleaseEntry{}, ErrUnavailable
+	}
+	baseRev := releaseRevision(baseRelease)
+	cacheKey := baseRelease.Backend.Origin + "|" + baseRelease.AppID + "|" + installedVersion + "|" + baseRev
+	now := s.currentTime()
+
+	s.mu.RLock()
+	if pos, ok := s.reconcileCache[cacheKey]; ok && now.Before(pos.expiresAt) {
+		cloned := reconciledReleaseEntry{
+			effective:   cloneRegisteredRelease(pos.effective),
+			declaration: cloneDeclaration(pos.declaration),
+			rawDecl:     slices.Clone(pos.rawDecl),
+			expiresAt:   pos.expiresAt,
+		}
+		s.mu.RUnlock()
+		return cloned, nil
+	}
+	if neg, ok := s.negativeCache[cacheKey]; ok && now.Before(neg.expiresAt) {
+		cachedErr := neg.err
+		s.mu.RUnlock()
+		return reconciledReleaseEntry{}, cachedErr
+	}
+	s.mu.RUnlock()
+
+	if err := ctx.Err(); err != nil {
+		return reconciledReleaseEntry{}, err
+	}
+
+	recordFailure := func(err error) (reconciledReleaseEntry, error) {
+		if ctx.Err() != nil {
+			return reconciledReleaseEntry{}, ctx.Err()
+		}
+		at := s.currentTime()
+		s.mu.Lock()
+		if s.negativeCache == nil {
+			s.negativeCache = map[string]negativeReconcileEntry{}
+		}
+		if len(s.negativeCache) >= 512 {
+			clear(s.negativeCache)
+		}
+		alreadyBackedOff := false
+		if prev, exists := s.negativeCache[cacheKey]; exists && at.Before(prev.expiresAt) {
+			alreadyBackedOff = true
+		} else {
+			s.negativeCache[cacheKey] = negativeReconcileEntry{
+				err:       err,
+				expiresAt: at.Add(inClusterNegativeCacheTTL),
+			}
+		}
+		delete(s.reconcileCache, cacheKey)
+		s.mu.Unlock()
+		if !alreadyBackedOff {
+			s.emitWarn("in-cluster dashboard release reconciliation failed",
+				"appId", baseRelease.AppID,
+				"installedVersion", installedVersion,
+				"baseVersion", baseRelease.AppVersion,
+				"err", err,
+			)
+		}
+		return reconciledReleaseEntry{}, err
+	}
+
+	probeCtx, cancel := context.WithTimeout(ctx, inClusterProbeTimeout)
+	defer cancel()
+	probeActor := internalDeclarationActor()
+
+	// Gate 2: closed JSON shape & pinned policy anchors on live declaration.
+	rawDecl, _, err := s.fetchProbe(probeCtx, probeActor, baseRelease.Backend, "GET", baseRelease.Backend.DeclarationPath, nil, 64<<10, "application/json")
+	if err != nil {
+		return recordFailure(err)
+	}
+	decl, err := DecodeDeclaration(bytes.NewReader(rawDecl))
+	if err != nil {
+		return recordFailure(ErrInvalid)
+	}
+	if decl.SchemaVersion != 1 || decl.AppID != baseRelease.AppID || !version.MatchString(decl.AppVersion) {
+		return recordFailure(ErrInvalid)
+	}
+	decl.AppVersion = installedVersion
+	if decl.Dashboard == nil {
+		return recordFailure(ErrUnsupported)
+	}
+	page := decl.Dashboard
+	if page.Adapter != "wujie" || page.SDKMajor != 1 || (page.MinimumSDKVersion != "1.0.0" && page.MinimumSDKVersion != "1.1.0" && page.MinimumSDKVersion != "1.2.0") {
+		return recordFailure(ErrUnsupported)
+	}
+	if page.AppAPIPolicyRef != baseRelease.AppAPIPolicyRef || !strings.HasPrefix(page.EntryRef, baseRelease.Backend.AssetPrefix) || !entryChars.MatchString(page.EntryRef) || !validPath("/"+page.EntryRef) || !digest.MatchString(page.ArtifactDigest) {
+		return recordFailure(ErrInvalid)
+	}
+
+	// Gate 3: platform-pinned Grants & Rules ceiling (zero privilege escalation).
+	effective := cloneRegisteredRelease(baseRelease)
+	effective.AppVersion = installedVersion
+	effective.DeclarationDigest = sum(rawDecl)
+	effective.ArtifactDigest = page.ArtifactDigest
+	effectiveRev := releaseRevision(effective)
+	if _, err := validateDefinition(Binding{
+		AppID:          effective.AppID,
+		AppVersion:     effective.AppVersion,
+		Revision:       effectiveRev,
+		ArtifactDigest: effective.ArtifactDigest,
+		Declaration:    decl,
+		Grants:         effective.Grants,
+		Rules:          effective.Rules,
+	}); err != nil {
+		if errors.Is(err, ErrDenied) {
+			return recordFailure(errCapabilityDenied)
+		}
+		return recordFailure(err)
+	}
+
+	// Gate 4: live asset-index cryptographic self-consistency & entryRef membership.
+	indexBytes, _, err := s.fetchProbe(probeCtx, probeActor, baseRelease.Backend, "GET", baseRelease.Backend.IndexPath, nil, 64<<10, "application/json")
+	if err != nil {
+		return recordFailure(err)
+	}
+	if sum(indexBytes) != effective.ArtifactDigest {
+		return recordFailure(ErrInvalid)
+	}
+	var index assetIndex
+	if strictjson.Decode(bytes.NewReader(indexBytes), 64<<10, &index) != nil || index.SchemaVersion != 1 || len(index.Files) == 0 || len(index.Files) > 256 {
+		return recordFailure(ErrInvalid)
+	}
+	for filePath, hash := range index.Files {
+		if !entryChars.MatchString(filePath) || !validPath("/"+filePath) || !rawDigest.MatchString(hash) {
+			return recordFailure(ErrInvalid)
+		}
+	}
+	entryRel := strings.TrimPrefix(page.EntryRef, baseRelease.Backend.AssetPrefix)
+	if _, ok := index.Files[entryRel]; !ok {
+		return recordFailure(ErrInvalid)
+	}
+
+	at := s.currentTime()
+	resolved := reconciledReleaseEntry{
+		effective:   effective,
+		declaration: decl,
+		rawDecl:     slices.Clone(rawDecl),
+		expiresAt:   at.Add(inClusterPositiveCacheTTL),
+	}
+	s.mu.Lock()
+	if s.reconcileCache == nil {
+		s.reconcileCache = map[string]reconciledReleaseEntry{}
+	}
+	if len(s.reconcileCache) >= 512 {
+		clear(s.reconcileCache)
+	}
+	s.reconcileCache[cacheKey] = reconciledReleaseEntry{
+		effective:   cloneRegisteredRelease(effective),
+		declaration: cloneDeclaration(decl),
+		rawDecl:     slices.Clone(rawDecl),
+		expiresAt:   resolved.expiresAt,
+	}
+	delete(s.negativeCache, cacheKey)
+	s.mu.Unlock()
+	return resolved, nil
+}
+
 func (s *RegisteredSource) Close() { s.client.CloseIdleConnections() }
 
 // Versions exposes only the platform registration membership, not origins,
@@ -215,7 +519,7 @@ func (s *RegisteredSource) Versions() (map[string]bool, error) {
 	versions := map[string]bool{}
 	for _, release := range registry.Releases {
 		versions[release.AppID+"@"+release.AppVersion] = true
-		if strings.Contains(release.Backend.Origin, ".verdantflare-app.svc.cluster.local") {
+		if isInClusterAppOrigin(release.Backend.Origin) {
 			versions[release.AppID] = true
 		}
 	}
@@ -327,7 +631,9 @@ func sameParameters(path, upstream string) bool {
 }
 
 func (s *RegisteredSource) Lookup(ctx context.Context, actor Actor, id string) (Binding, error) {
-	if s.read == nil || !validActor(actor) || !identifier.MatchString(id) {
+	// Step 0: per-request identity, tenant ownership, and installed state check
+	// executed 100% outside any artifact cache.
+	if s == nil || s.read == nil || !validActor(actor) || !identifier.MatchString(id) {
 		return Binding{}, ErrDenied
 	}
 	installed, err := s.read(ctx, actor, id)
@@ -355,23 +661,39 @@ func (s *RegisteredSource) Lookup(ctx context.Context, actor Actor, id string) (
 	if matched == nil {
 		for i := len(registry.Releases) - 1; i >= 0; i-- {
 			release := &registry.Releases[i]
-			if release.AppID == installed.AppID && strings.Contains(release.Backend.Origin, ".verdantflare-app.svc.cluster.local") {
+			if release.AppID == installed.AppID && isInClusterAppOrigin(release.Backend.Origin) {
 				matched = release
 				break
 			}
 		}
 	}
-	if matched != nil {
-		release := *matched
-		data, _, err := s.fetch(ctx, actor, release.Backend, "GET", release.Backend.DeclarationPath, nil, 64<<10, "application/json")
-		if err != nil {
-			return Binding{}, err
+	if matched == nil {
+		return Binding{}, ErrDenied
+	}
+
+	var release RegisteredRelease
+	var declaration Declaration
+	inCluster := isInClusterAppOrigin(matched.Backend.Origin)
+	if inCluster {
+		// Both exact version hits and cross-version fallbacks in verdantflare-app
+		// pass through the unified 4-gate declaration & asset-index reconciliation.
+		reconciled, recErr := s.reconcileInClusterRelease(ctx, *matched, installed.AppVersion)
+		if recErr != nil {
+			return Binding{}, recErr
+		}
+		release = reconciled.effective
+		declaration = reconciled.declaration
+	} else {
+		release = cloneRegisteredRelease(*matched)
+		data, _, fetchErr := s.fetch(ctx, actor, release.Backend, "GET", release.Backend.DeclarationPath, nil, 64<<10, "application/json")
+		if fetchErr != nil {
+			return Binding{}, fetchErr
 		}
 		if sum(data) != release.DeclarationDigest {
 			for i := len(registry.Releases) - 1; i >= 0; i-- {
 				candidate := &registry.Releases[i]
-				if candidate.AppID == installed.AppID && candidate.DeclarationDigest == sum(data) {
-					release = *candidate
+				if candidate.AppID == installed.AppID && !isInClusterAppOrigin(candidate.Backend.Origin) && candidate.DeclarationDigest == sum(data) {
+					release = cloneRegisteredRelease(*candidate)
 					break
 				}
 			}
@@ -379,44 +701,53 @@ func (s *RegisteredSource) Lookup(ctx context.Context, actor Actor, id string) (
 		if sum(data) != release.DeclarationDigest {
 			return Binding{}, ErrInvalid
 		}
-		declaration, err := DecodeDeclaration(bytes.NewReader(data))
+		declaration, err = DecodeDeclaration(bytes.NewReader(data))
 		if err != nil {
 			return Binding{}, err
-		}
-		if release.AppVersion != installed.AppVersion && strings.Contains(release.Backend.Origin, ".verdantflare-app.svc.cluster.local") {
-			declaration.AppVersion = installed.AppVersion
 		}
 		if declaration.Dashboard == nil || declaration.Dashboard.AppAPIPolicyRef != release.AppAPIPolicyRef || !strings.HasPrefix(declaration.Dashboard.EntryRef, release.Backend.AssetPrefix) {
 			return Binding{}, ErrInvalid
 		}
-		rules := []Rule{}
-		for _, rule := range release.Rules {
-			if installed.CanManage || (rule.Method == "GET" && !rule.RequireManage) || contentBusinessRule(installed.AppID, rule) {
-				rules = append(rules, rule)
-			}
+	}
+
+	rules := []Rule{}
+	for _, rule := range release.Rules {
+		if installed.CanManage || (rule.Method == "GET" && !rule.RequireManage) || contentBusinessRule(installed.AppID, rule) {
+			rules = append(rules, rule)
 		}
-		binding := Binding{InstallationID: id, AppID: installed.AppID, AppVersion: installed.AppVersion, StationID: actor.StationID,
-			OrganizationID: actor.OrganizationID, ArtifactDigest: release.ArtifactDigest, Revision: revision,
-			Declaration: declaration, Trusted: true, Grants: slices.Clone(release.Grants), Rules: rules, Backend: &release.Backend}
-		binding.InstallationRevision = installed.Revision
-		binding.ReleaseRevision = releaseRevision(release)
-		// Editing workspaces require the current manage permission. Removing it
-		// changes the binding and retires any previously opened workspace.
-		if installed.CanManage {
-			binding.InstanceEntries = release.InstanceEntries
+	}
+	backendCopy := release.Backend
+	binding := Binding{
+		InstallationID: id, AppID: installed.AppID, AppVersion: installed.AppVersion,
+		StationID: actor.StationID, OrganizationID: actor.OrganizationID,
+		ArtifactDigest: release.ArtifactDigest, Revision: revision,
+		Declaration: declaration, Trusted: true,
+		Grants: slices.Clone(release.Grants), Rules: rules, Backend: &backendCopy,
+	}
+	binding.InstallationRevision = installed.Revision
+	binding.ReleaseRevision = releaseRevision(release)
+	// Editing workspaces require the current manage permission. Removing it
+	// changes the binding and retires any previously opened workspace.
+	if installed.CanManage && len(release.InstanceEntries) > 0 {
+		entries := make([]InstanceEntry, len(release.InstanceEntries))
+		for i, e := range release.InstanceEntries {
+			e.Rules = slices.Clone(e.Rules)
+			entries[i] = e
 		}
-		// The full installation revision also invalidates sessions after an accepted
-		// management operation, even if the release declaration is unchanged.
-		binding.Revision = sum([]byte(revision + ":" + fmtRevision(installed.Revision)))
-		if _, err = validate(actor, binding, id); err != nil {
-			return Binding{}, err
-		}
+		binding.InstanceEntries = entries
+	}
+	// The full installation revision and reconciled release revision invalidate
+	// sessions after management operations or rolling package updates.
+	binding.Revision = sum([]byte(revision + ":" + binding.ReleaseRevision + ":" + fmtRevision(installed.Revision)))
+	if _, err = validate(actor, binding, id); err != nil {
+		return Binding{}, err
+	}
+	if !inCluster {
 		if _, err = s.readIndex(ctx, actor, binding); err != nil {
 			return Binding{}, err
 		}
-		return binding, nil
 	}
-	return Binding{}, ErrDenied
+	return binding, nil
 }
 
 func fmtRevision(revision int64) string {
@@ -428,7 +759,7 @@ func (s *RegisteredSource) internalRequest(ctx context.Context, actor Actor, bac
 	if !validBackend(backend) || !validPath(path) {
 		return nil, ErrInvalid
 	}
-	token := s.credential(backend.TokenEnv)
+	token := s.readCredential(backend.TokenEnv)
 	if len(token) < 32 || strings.ContainsAny(token, " \t\r\n") {
 		return nil, ErrUnavailable
 	}
@@ -457,12 +788,51 @@ func (s *RegisteredSource) internalRequest(ctx context.Context, actor Actor, bac
 	return req, nil
 }
 
+func (s *RegisteredSource) httpClientNoRedirect() *http.Client {
+	s.mu.RLock()
+	base := s.client
+	s.mu.RUnlock()
+	copied := *base
+	copied.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &copied
+}
+
+func (s *RegisteredSource) fetchProbe(ctx context.Context, actor Actor, backend Backend, method, path string, body []byte, maximum int64, mime string) ([]byte, int, error) {
+	req, err := s.internalRequest(ctx, actor, backend, method, path, body, mime)
+	if err != nil {
+		return nil, 0, err
+	}
+	client := s.httpClientNoRedirect()
+	if client.Timeout <= 0 || client.Timeout > inClusterProbeTimeout {
+		client.Timeout = inClusterProbeTimeout
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, 0, ErrUnavailable
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 404 {
+		return nil, resp.StatusCode, ErrDenied
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, resp.StatusCode, ErrUnavailable
+	}
+	if strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]) != mime {
+		return nil, 0, ErrInvalid
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maximum+1))
+	if err != nil || int64(len(data)) > maximum {
+		return nil, 0, ErrInvalid
+	}
+	return data, resp.StatusCode, nil
+}
+
 func (s *RegisteredSource) fetch(ctx context.Context, actor Actor, backend Backend, method, path string, body []byte, maximum int64, mime string) ([]byte, int, error) {
 	req, err := s.internalRequest(ctx, actor, backend, method, path, body, mime)
 	if err != nil {
 		return nil, 0, err
 	}
-	resp, err := s.client.Do(req)
+	resp, err := s.httpClientNoRedirect().Do(req)
 	if err != nil {
 		return nil, 0, ErrUnavailable
 	}

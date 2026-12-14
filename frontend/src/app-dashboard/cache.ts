@@ -5,6 +5,9 @@ export interface CachedDashboard {
   dispose(): Promise<void>
 }
 
+export const DEFAULT_DASHBOARD_CACHE_CAPACITY = 8
+export const MAX_DASHBOARD_CACHE_CAPACITY = 16
+
 /** Serialized, bounded LRU cache; instance lifecycle is deliberately absent. */
 export class DashboardCache<T extends CachedDashboard> {
   private entries = new Map<string, T>()
@@ -13,8 +16,14 @@ export class DashboardCache<T extends CachedDashboard> {
   private generation = 0
   private creating = new Set<AbortController>()
 
-  constructor(readonly capacity = 3) {
-    if (!Number.isInteger(capacity) || capacity < 1 || capacity > 10) throw new Error('INVALID_CACHE_CAPACITY')
+  constructor(readonly capacity = DEFAULT_DASHBOARD_CACHE_CAPACITY) {
+    if (!Number.isInteger(capacity) || capacity < 1 || capacity > MAX_DASHBOARD_CACHE_CAPACITY) {
+      throw new Error('INVALID_CACHE_CAPACITY')
+    }
+  }
+
+  has(key: string): boolean {
+    return this.entries.has(key)
   }
 
   private serialize<R>(operation: () => Promise<R>): Promise<R> {

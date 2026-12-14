@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AppCenterError, SNAPSHOT_TTL_MS, createAppCenterController, decodeView, selectCards } from '../src/app-center/controller.ts'
+import { createScopedNoticeController, openDashboardWithSingleBindingRetry } from '../src/app-center/open-ux.ts'
 import { createAppCenterTransport } from '../src/app-center/transport.ts'
 import { validAppCenterView } from '../src/app-center/schema.generated.ts'
 import type { AppCenterCard, AppCenterView, V2CommandRequest } from '../src/app-center/schema.generated.ts'
@@ -460,4 +462,153 @@ test('stopped dashboard App routes to StoppedAppInterstitial while uninstalled A
   card.openBinding = null
   card.actions = [{ kind: 'install', enabled: true, reasonCode: null, placement: 'primary', variant: 'default' }]
   assert.equal(openIntentV2(card, false), 'unavailable')
+})
+
+test('S1: directoryMessage and runtimeMessage stay strictly isolated across routes, filters, detail selection and late async errors', () => {
+  const notices = createScopedNoticeController({
+    viewMode: 'directory',
+    appId: '',
+    selectedKey: '',
+    filter: 'installed',
+    group: 'all',
+  })
+
+  // Directory 409 error appears in directory and never bleeds into opened app workspace.
+  notices.setDirectoryMessage('请等待当前操作结束')
+  assert.equal(notices.directoryMessage, '请等待当前操作结束')
+  assert.equal(notices.visibleRuntimeMessage('speech-mcp', false), '')
+
+  // Leaving /market to /apps/speech-mcp/ clears directoryMessage immediately (0 residual banner).
+  notices.syncScope({ viewMode: 'runtime', appId: 'speech-mcp', selectedKey: '', filter: 'installed', group: 'all' })
+  assert.equal(notices.directoryMessage, '')
+  assert.equal(notices.visibleRuntimeMessage('speech-mcp', true), '')
+
+  // Target app runtime error binds exclusively to speech-mcp and clears on app switch or directory return.
+  notices.setRuntimeMessage('speech-mcp', '启动超时，请重试')
+  assert.equal(notices.visibleRuntimeMessage('speech-mcp', true), '启动超时，请重试')
+  assert.equal(notices.visibleRuntimeMessage('music-mcp', true), '')
+
+  notices.syncScope({ viewMode: 'runtime', appId: 'music-mcp', selectedKey: '', filter: 'installed', group: 'all' })
+  assert.equal(notices.runtimeMessage, null)
+  assert.equal(notices.visibleRuntimeMessage('music-mcp', true), '')
+
+  // Returning to directory and changing filter / group / selectedKey clears directoryMessage.
+  notices.syncScope({ viewMode: 'directory', appId: '', selectedKey: '', filter: 'installed', group: 'all' })
+  notices.setDirectoryMessage('操作冲突')
+  notices.syncScope({ viewMode: 'directory', appId: '', selectedKey: '', filter: 'all', group: 'all' })
+  assert.equal(notices.directoryMessage, '')
+
+  notices.setDirectoryMessage('分类切换测试')
+  notices.syncScope({ viewMode: 'directory', appId: '', selectedKey: '', filter: 'all', group: 'image' })
+  assert.equal(notices.directoryMessage, '')
+
+  notices.setDirectoryMessage('详情抽屉切换测试')
+  notices.syncScope({ viewMode: 'directory', appId: '', selectedKey: 'image-moss', filter: 'all', group: 'image' })
+  assert.equal(notices.directoryMessage, '')
+
+  // Async command generation guard: late failure from an earlier view never injects into current app.
+  const staleDirectoryToken = notices.captureOrigin('directory', 'image-moss')
+  notices.syncScope({ viewMode: 'runtime', appId: 'speech-mcp', selectedKey: '', filter: 'all', group: 'image' })
+  notices.applyAsyncOutcome(staleDirectoryToken, '迟到的目录错误')
+  assert.equal(notices.directoryMessage, '')
+  assert.equal(notices.runtimeMessage, null)
+  assert.equal(notices.visibleRuntimeMessage('speech-mcp', true), '')
+})
+
+test('openDashboard retries at most once on 409 APPCENTER_BINDING_CHANGED and stops on persistent conflict', async () => {
+  let currentView = view()
+  const freshRevision = `sha256:${'e'.repeat(64)}`
+  let refreshCount = 0
+  let openAttempts: string[] = []
+
+  const makeOpened = (appVersion: string) => ({
+    context: {
+      userId: currentView.scope.userId,
+      organizationId: currentView.scope.organizationId,
+      stationId: currentView.scope.stationId,
+      projectId: null,
+      appId: 'sample',
+      installationId: currentView.items[0].openBinding!.installationId,
+      contextRevision: currentView.scope.authorizationEpoch,
+    },
+    launch: {
+      dashboardSessionId: '01980000-0000-4000-8000-000000000001',
+      installationId: currentView.items[0].openBinding!.installationId,
+      appId: 'sample',
+      appVersion,
+      artifactDigest: currentView.items[0].openBinding!.artifactDigest,
+      adapter: 'wujie' as const,
+      entryUrl: '/studio/dashboards/01980000-0000-4000-8000-000000000001/assets/dashboard/index.html',
+      sdkVersion: '1.2.0',
+      grantedCapabilities: ['app.request'],
+      contextRevision: currentView.scope.authorizationEpoch,
+      expiresAt: '2099-01-01T00:00:00Z',
+    },
+    policy: {
+      assetBaseUrl: 'https://studio.example/assets/',
+      context: {} as any,
+      installationId: currentView.items[0].openBinding!.installationId,
+      appId: 'sample',
+      appVersion,
+      artifactDigest: currentView.items[0].openBinding!.artifactDigest,
+      requiredCapabilities: [],
+      allowedCapabilities: ['app.request'],
+      trusted: true,
+    },
+  })
+
+  const opened = await openDashboardWithSingleBindingRetry('sample', {
+    getView: () => currentView,
+    isStale: () => false,
+    canExecute: (_key, _kind, rev) => currentView.items[0].openBinding?.bindingRevision === rev,
+    async refreshForce() {
+      refreshCount++
+      currentView = structuredClone(currentView)
+      currentView.items[0].installedVersion = '1.0.1'
+      currentView.items[0].openBinding!.appVersion = '1.0.1'
+      currentView.items[0].openBinding!.bindingRevision = freshRevision
+    },
+    async openAppCenterV2(input) {
+      openAttempts.push(input.expectedBindingRevision)
+      if (openAttempts.length === 1) throw new Error('APPCENTER_BINDING_CHANGED')
+      return makeOpened('1.0.1')
+    },
+    closeSession: async () => {},
+  })
+
+  assert.equal(refreshCount, 1)
+  assert.deepEqual(openAttempts, [digest, freshRevision])
+  assert.equal(opened.launch.appVersion, '1.0.1')
+
+  // Persistent 409 conflict stops after 1 retry (2 open attempts total, 1 refresh).
+  refreshCount = 0
+  openAttempts = []
+  await assert.rejects(
+    openDashboardWithSingleBindingRetry('sample', {
+      getView: () => currentView,
+      isStale: () => false,
+      canExecute: () => true,
+      async refreshForce() { refreshCount++ },
+      async openAppCenterV2(input) {
+        openAttempts.push(input.expectedBindingRevision)
+        throw new Error('APPCENTER_BINDING_CHANGED')
+      },
+      closeSession: async () => {},
+    }),
+    { message: 'APPCENTER_BINDING_CHANGED' },
+  )
+  assert.equal(refreshCount, 1)
+  assert.equal(openAttempts.length, 2)
+})
+
+test('D1 & template guard: AppCenterPage never passes directoryMessage into AppDashboardWorkspace #notice and renders zero Pod statistics', () => {
+  const pageSource = readFileSync(new URL('../src/app-center/AppCenterPage.vue', import.meta.url), 'utf8')
+  const cardSource = readFileSync(new URL('../src/app-center/AppCard.vue', import.meta.url), 'utf8')
+  const workspaceBlock = pageSource.split('<AppDashboardWorkspace')[1]?.split('</AppDashboardWorkspace>')[0] ?? ''
+  assert.ok(!workspaceBlock.includes('directoryMessage'), 'directoryMessage must not be passed to AppDashboardWorkspace #notice')
+  assert.ok(pageSource.includes('AppForceUpgradeConfirm'), 'force_upgrade confirmation dialog flow must remain intact')
+  assert.ok(pageSource.includes('aria-label="关闭提示"'), 'directoryMessage banner must expose a manual close button')
+  for (const src of [pageSource, cardSource]) {
+    assert.doesNotMatch(src, /\bpods?\b|副本数|容器数/i)
+  }
 })

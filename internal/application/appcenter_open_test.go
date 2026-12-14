@@ -100,14 +100,14 @@ func TestAppCenterOpenPinsTargetAndReauthorizes(t *testing.T) {
 			a := NewAppCenter(station, "").WithDashboards(d, dir)
 			if strings.HasPrefix(scenario, "legacy-") {
 				fact := facts.Items[0]
-				backend := appcenter.LegacyBackendRevision("image-iframe-v1", "http://sample.invalid:8000")
-				binding := appcenter.LegacyBinding{BindingID: "original", AppID: fact.AppID, OrganizationID: facts.Scope.OrganizationID, StationID: facts.Scope.StationID, ObservationKey: *fact.Service.ObservationKey, WorkloadUID: *fact.Service.WorkloadUID, AdapterID: "image-iframe-v1", BackendRevision: backend, Route: "/market?image=%2Fdashboard%23tasks"}
+				backend := appcenter.LegacyBackendRevision("blender-host-v1", "http://blender.invalid:8000")
+				binding := appcenter.LegacyBinding{BindingID: "original", AppID: fact.AppID, OrganizationID: facts.Scope.OrganizationID, StationID: facts.Scope.StationID, ObservationKey: *fact.Service.ObservationKey, WorkloadUID: *fact.Service.WorkloadUID, AdapterID: "blender-host-v1", BackendRevision: backend, Route: "/market?blender=instances"}
 				data, _ := json.Marshal(appcenter.LegacyRegistry{SchemaVersion: 1, Revision: digest, Records: []appcenter.LegacyBinding{binding}})
 				legacyPath := filepath.Join(dir, "legacy.json")
 				if err := os.WriteFile(legacyPath, data, 0600); err != nil {
 					t.Fatal(err)
 				}
-				a.WithLegacy(legacyPath, func() map[string]string { return map[string]string{"image-iframe-v1": backend} })
+				a.WithLegacy(legacyPath, func() map[string]string { return map[string]string{"blender-host-v1": backend} })
 			}
 			view, _, out := a.read(context.Background(), "test-session")
 			if out.Status != 200 {

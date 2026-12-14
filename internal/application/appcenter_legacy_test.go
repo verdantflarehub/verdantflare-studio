@@ -16,7 +16,7 @@ import (
 )
 
 func TestAppCenterLegacyOpenRechecksIdentityWorkloadAndBackend(t *testing.T) {
-	for _, name := range []string{"valid", "renamed", "unrelated", "workload-race", "backend-race", "identity-race", "service-race", "blocked", "wrong-uid", "missing-backend", "stale-click", "tampered-entry", "adopted-after-click", "installed-valid", "installed-workload-race", "installed-backend-race", "installed-identity-race", "installed-service-race", "installed-revision-race", "installed-version-race", "installed-blocked"} {
+	for _, name := range []string{"valid", "renamed", "unrelated", "workload-race", "backend-race", "identity-race", "service-race", "blocked", "wrong-uid", "missing-backend", "stale-click", "tampered-entry", "retired-image-entry", "retired-video-entry", "adopted-after-click", "installed-valid", "installed-workload-race", "installed-backend-race", "installed-identity-race", "installed-service-race", "installed-revision-race", "installed-version-race", "installed-blocked"} {
 		t.Run(name, func(t *testing.T) {
 			installed := strings.HasPrefix(name, "installed-")
 			scenario := strings.TrimPrefix(name, "installed-")
@@ -43,8 +43,8 @@ func TestAppCenterLegacyOpenRechecksIdentityWorkloadAndBackend(t *testing.T) {
 			}
 			identity := identityContext{UserID: facts.Scope.UserID, OrganizationID: facts.Scope.OrganizationID, StationID: facts.Scope.StationID, SessionID: "00000000-0000-7000-8000-000000000009", Username: "test-user", OrganizationName: "test-org", Roles: []string{"admin"}, Scopes: []string{"identity:read", "app:read"}, IssuedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Hour), PolicyVersion: 1}
 			facts.Scope.AuthorizationEpoch = dashboardActorFromIdentity(identity).AuthorizationEpoch
-			backend := appcenter.LegacyBackendRevision("image-iframe-v1", "http://sample.invalid:8000")
-			binding := appcenter.LegacyBinding{BindingID: "original-deployment", AppID: fact.AppID, OrganizationID: identity.OrganizationID, StationID: identity.StationID, ObservationKey: fact.CardKey, WorkloadUID: *fact.Service.WorkloadUID, AdapterID: "image-iframe-v1", BackendRevision: backend, Route: "/market?image=%2Fdashboard%23tasks"}
+			backend := appcenter.LegacyBackendRevision("blender-host-v1", "http://blender.invalid:8000")
+			binding := appcenter.LegacyBinding{BindingID: "original-deployment", AppID: fact.AppID, OrganizationID: identity.OrganizationID, StationID: identity.StationID, ObservationKey: fact.CardKey, WorkloadUID: *fact.Service.WorkloadUID, AdapterID: "blender-host-v1", BackendRevision: backend, Route: "/market?blender=instances"}
 			registry := appcenter.LegacyRegistry{SchemaVersion: 1, Revision: "sha256:" + strings.Repeat("a", 64), Records: []appcenter.LegacyBinding{binding}}
 			data, _ := json.Marshal(registry)
 			path := filepath.Join(t.TempDir(), "legacy.json")
@@ -79,7 +79,7 @@ func TestAppCenterLegacyOpenRechecksIdentityWorkloadAndBackend(t *testing.T) {
 						case "workload-race":
 							facts.Items[0].Service.WorkloadUID = appcenter.Text("00000000-0000-7000-8000-000000000099")
 						case "backend-race":
-							backend = appcenter.LegacyBackendRevision("image-iframe-v1", "http://replacement.invalid:8000")
+							backend = appcenter.LegacyBackendRevision("blender-host-v1", "http://replacement.invalid:8000")
 						case "service-race":
 							facts.Items[0].Service.State = "stopped"
 						case "revision-race":
@@ -95,12 +95,12 @@ func TestAppCenterLegacyOpenRechecksIdentityWorkloadAndBackend(t *testing.T) {
 				}
 				return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
 			})}}
-			a := NewAppCenter(station, "").WithLegacy(path, func() map[string]string { return map[string]string{"image-iframe-v1": backend} })
+			a := NewAppCenter(station, "").WithLegacy(path, func() map[string]string { return map[string]string{"blender-host-v1": backend} })
 			view, _, out := a.read(context.Background(), "test-session")
 			if out.Status != 200 || len(view.Items) != 1 || view.Items[0].PrimaryActionID != "open" || (view.Items[0].Installation != nil) != installed {
 				t.Fatal("invalid preview", out.Status, string(out.Data))
 			}
-			request := appcenter.OpenRequest{SchemaVersion: 1, CardKey: view.Items[0].CardKey, EntryID: "image-iframe-v1", ExpectedViewRevision: view.Revision, ExpectedBindingRevision: view.Items[0].BindingRevision}
+			request := appcenter.OpenRequest{SchemaVersion: 1, CardKey: view.Items[0].CardKey, EntryID: "blender-host-v1", ExpectedViewRevision: view.Revision, ExpectedBindingRevision: view.Items[0].BindingRevision}
 			switch scenario {
 			case "adopted-after-click":
 				adopt()
@@ -112,8 +112,11 @@ func TestAppCenterLegacyOpenRechecksIdentityWorkloadAndBackend(t *testing.T) {
 				backend = ""
 			case "stale-click":
 				request.ExpectedBindingRevision = "sha256:" + strings.Repeat("f", 64)
-			case "tampered-entry":
+			case "tampered-entry", "retired-video-entry":
 				request.EntryID = "video-iframe-v1"
+			case "retired-image-entry":
+				request.EntryID = "image-iframe-v1"
+				request.CardKey = "obs:268a8998456da6fd3cd75dcac81a935c24ab7638cc8b4102bdab81937630988f"
 			case "unrelated":
 				other := facts.Items[0]
 				other.CardKey = "obs:" + strings.Repeat("c", 64)
@@ -122,6 +125,12 @@ func TestAppCenterLegacyOpenRechecksIdentityWorkloadAndBackend(t *testing.T) {
 				facts.Items = append(facts.Items, other)
 			}
 			out = a.Open(context.Background(), "test-session", request)
+			if scenario == "retired-image-entry" || scenario == "retired-video-entry" {
+				if out.Status != 409 || !strings.Contains(string(out.Data), "APPCENTER_BINDING_CHANGED") {
+					t.Fatalf("retired media open must be 409 APPCENTER_BINDING_CHANGED, got %d %s", out.Status, out.Data)
+				}
+				return
+			}
 			// Runtime state and pending operations no longer refuse entry; only
 			// identity, workload binding, backend and entry changes do.
 			opens := []string{"valid", "unrelated", "renamed", "stale-click", "revision-race", "service-race", "blocked", "installed-service-race", "installed-blocked"}
@@ -135,7 +144,7 @@ func TestAppCenterLegacyOpenRechecksIdentityWorkloadAndBackend(t *testing.T) {
 			if out.Status != 200 || json.Unmarshal(out.Data, &opened) != nil || opened.AdapterID != binding.AdapterID || opened.BindingID != binding.BindingID || (opened.BindingRevision != view.Items[0].BindingRevision && scenario != "revision-race") || opened.Route != binding.Route || factCalls != 2 {
 				t.Fatal("legacy open mismatch", out.Status, string(out.Data), factCalls)
 			}
-			if strings.Contains(string(out.Data), "sample.invalid") || strings.Contains(string(out.Data), "test-session") {
+			if strings.Contains(string(out.Data), "blender.invalid") || strings.Contains(string(out.Data), "test-session") {
 				t.Fatal("private backend leaked")
 			}
 		})

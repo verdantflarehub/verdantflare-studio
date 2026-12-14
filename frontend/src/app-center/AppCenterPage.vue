@@ -23,10 +23,45 @@ import AppRuntimeNotice from './AppRuntimeNotice.vue'
 import ComfyUIBookmarkWorkspace from './ComfyUIBookmarkWorkspace.vue'
 import { comfyuiBookmark } from './comfyui-bookmark'
 import { legacyTarget, selectLegacyCard } from './legacy'
+import {
+  createScopedNoticeController,
+  matchesRuntimeTarget,
+  openDashboardWithSingleBindingRetry,
+} from './open-ux'
+import type { NoticeOriginView, RuntimeNoticeMessage } from './open-ux'
 
 const host = useHostStore(), store = useAppCenterStore(), route = useRoute(), router = useRouter()
 store.setVisible('directory', true)
-const query = ref(typeof route.query.q === 'string' ? route.query.q : ''), group = ref('all'), filter = ref(directoryView(route.query.view)), message = ref(''), menuKey = ref('')
+const query = ref(typeof route.query.q === 'string' ? route.query.q : ''), group = ref('all'), filter = ref(directoryView(route.query.view)), menuKey = ref('')
+const directoryMessage = ref('')
+const runtimeMessage = ref<RuntimeNoticeMessage | null>(null)
+const noticeScope = createScopedNoticeController({
+  viewMode: 'directory',
+  appId: '',
+  selectedKey: typeof route.query.card === 'string' ? route.query.card : '',
+  filter: filter.value,
+  group: group.value,
+})
+function syncNoticesFromController() {
+  directoryMessage.value = noticeScope.directoryMessage
+  runtimeMessage.value = noticeScope.runtimeMessage ? { ...noticeScope.runtimeMessage } : null
+}
+function setDirectoryNotice(text: string) {
+  noticeScope.setDirectoryMessage(text)
+  syncNoticesFromController()
+}
+function clearDirectoryNotice() {
+  noticeScope.clearDirectoryMessage()
+  syncNoticesFromController()
+}
+function setRuntimeNotice(appId: string, text: string) {
+  noticeScope.setRuntimeMessage(appId, text)
+  syncNoticesFromController()
+}
+function clearRuntimeNotice() {
+  noticeScope.clearRuntimeMessage()
+  syncNoticesFromController()
+}
 watch(() => [route.path, route.query.view, route.query.q] as const, ([path, view, q]) => {
   if (path === '/market') {
     filter.value = directoryView(view)
@@ -41,6 +76,8 @@ const confirmation = ref<{
   title: string
   scope: string
   impact: string
+  originView: NoticeOriginView
+  originAppId: string
   purgeDataAvailable?: boolean
 } | null>(null)
 const confirmationForceTarget = computed(() =>
@@ -50,15 +87,21 @@ const submitting = ref(false)
 async function confirmCommand(options?: { purgeData?: boolean }) {
   const pending = confirmation.value
   if (!pending || submitting.value) return
+  const originToken = noticeScope.captureOrigin(pending.originView, pending.originAppId)
   if (pending.scope !== JSON.stringify(store.state.value?.scope) || !store.canExecute(pending.card.cardKey, pending.kind, pending.card.revision)) {
-    confirmation.value = null; message.value = reasonLabel('STALE_REVISION'); return
+    confirmation.value = null
+    noticeScope.applyAsyncOutcome(originToken, reasonLabel('STALE_REVISION'))
+    syncNoticesFromController()
+    return
   }
   submitting.value = true
   try {
     await store.execute(pending.card, pending.kind, options)
-    message.value = ''
+    noticeScope.applyAsyncOutcome(originToken, null)
+    syncNoticesFromController()
   } catch (error) {
-    message.value = reasonLabel(error instanceof Error ? error.message : 'APPCENTER_SUBMISSION_UNKNOWN')
+    noticeScope.applyAsyncOutcome(originToken, reasonLabel(error instanceof Error ? error.message : 'APPCENTER_SUBMISSION_UNKNOWN'))
+    syncNoticesFromController()
   } finally {
     submitting.value = false
     confirmation.value = null
@@ -93,11 +136,6 @@ const legacy = computed(() => {
 })
 const businessRoute = computed(() => ['app-dashboard', 'app-dashboard-legacy', 'app-instance'].includes(String(route.name)) && !legacy.value.target && !legacy.value.error)
 const installationId = computed(() => typeof route.params.appId === 'string' ? route.params.appId : typeof route.params.installationId === 'string' ? route.params.installationId : '')
-
-function matchesRuntimeTarget(card: AppCenterCard, id: string): boolean {
-  if (!id || card.state === 'not_installed' || card.installedVersion === null) return false
-  return card.openBinding?.installationId === id || card.appId === id
-}
 
 const runtimeCard = computed(() => {
   const view = store.state.value
@@ -141,17 +179,43 @@ watch(() => runtimeCard.value?.state, nextState => {
   }
 })
 
+const runtimeTargetAppId = computed(() => runtimeCard.value?.appId ?? (businessRoute.value ? installationId.value : ''))
+const activeRuntimeMessage = computed(() => {
+  if (!businessRoute.value || !runtimeCard.value || !runtimeMessage.value) return ''
+  return runtimeMessage.value.appId === runtimeCard.value.appId ? runtimeMessage.value.text : ''
+})
+
+watch(
+  () => [route.path, businessRoute.value, legacy.value.target, legacy.value.comfyui, legacy.value.error, runtimeTargetAppId.value, selectedKey.value, filter.value, group.value] as const,
+  ([path, inBusiness, legTarget, legComfy, legError, appId, selKey, curFilter, curGroup]) => {
+    const inDirectory = path === '/market' && !inBusiness && !legTarget && !legComfy && !legError
+    noticeScope.syncScope({
+      viewMode: inDirectory ? 'directory' : 'runtime',
+      appId: inBusiness ? appId : '',
+      selectedKey: selKey,
+      filter: curFilter,
+      group: curGroup,
+    })
+    syncNoticesFromController()
+  },
+  { immediate: true },
+)
+
 async function startAndOpenStoppedApp() {
   const card = runtimeCard.value
   if (!card || startingStoppedApp.value) return
+  const originToken = noticeScope.captureOrigin('runtime', card.appId)
   pendingStartOpenAppId.value = card.appId
   startingStoppedApp.value = true
-  message.value = ''
+  clearRuntimeNotice()
   try {
     await store.execute(card, 'start')
+    noticeScope.applyAsyncOutcome(originToken, null)
+    syncNoticesFromController()
   } catch (error) {
     pendingStartOpenAppId.value = ''
-    message.value = reasonLabel(error instanceof Error ? error.message : 'APPCENTER_SUBMISSION_UNKNOWN')
+    noticeScope.applyAsyncOutcome(originToken, reasonLabel(error instanceof Error ? error.message : 'APPCENTER_SUBMISSION_UNKNOWN'))
+    syncNoticesFromController()
   } finally {
     startingStoppedApp.value = false
   }
@@ -179,31 +243,15 @@ async function authorizeDashboard(target: string, signal: AbortSignal): Promise<
 }
 
 async function openDashboard(id: string, signal?: AbortSignal) {
-  const view = store.state.value
-  const card = view?.items.find(item => matchesRuntimeTarget(item, id))
-  if (!view || !card || openIntentV2(card, store.state.stale) !== 'open') {
-    throw new Error('APPCENTER_OPEN_UNAVAILABLE')
-  }
-  if (!card.openBinding) {
-    throw new Error('DASHBOARD_UNAVAILABLE')
-  }
-  if (!store.canExecute(card.cardKey, 'open', card.openBinding.bindingRevision)) {
-    throw new Error('APPCENTER_OPEN_UNAVAILABLE')
-  }
-  const opened = await dashboardClient.openAppCenterV2({
-    schemaVersion: 2,
-    cardKey: card.cardKey,
-    expectedBindingRevision: card.openBinding.bindingRevision,
-  }, card.openBinding.installationId, signal)
-  const current = store.state.value
-  if (signal?.aborted || !current || JSON.stringify(current.scope) !== JSON.stringify(view.scope)
-    || opened.context.contextRevision !== view.scope.authorizationEpoch || opened.context.userId !== view.scope.userId
-    || opened.context.organizationId !== view.scope.organizationId || opened.context.stationId !== view.scope.stationId
-    || opened.launch.appVersion !== card.installedVersion || opened.launch.appId !== card.appId) {
-    await dashboardClient.close(opened.launch.dashboardSessionId, AbortSignal.timeout(5000)).catch(() => undefined)
-    throw new Error('APPCENTER_BINDING_CHANGED')
-  }
-  return opened
+  return openDashboardWithSingleBindingRetry(id, {
+    getView: () => store.state.value,
+    isStale: () => store.state.stale,
+    canExecute: (cardKey, kind, expectedRevision) => store.canExecute(cardKey, kind, expectedRevision),
+    refreshForce: () => store.refresh(true),
+    openAppCenterV2: (input, targetInstallationId, reqSignal) =>
+      dashboardClient.openAppCenterV2(input, targetInstallationId, reqSignal),
+    closeSession: sessionId => dashboardClient.close(sessionId, AbortSignal.timeout(5000)),
+  }, signal)
 }
 
 const result = computed(() => selectCards(store.state.value, query.value, group.value, filter.value))
@@ -254,7 +302,11 @@ const visibleSections = computed(() => {
 let listScroll = 0
 function back() { void router.replace(returnLocation.value) }
 
-async function perform(card: AppCenterCard, actionKind: string) {
+async function perform(card: AppCenterCard, actionKind: string, originView: NoticeOriginView = 'directory') {
+  const reportNotice = (text: string) => {
+    if (originView === 'runtime') setRuntimeNotice(card.appId, text)
+    else setDirectoryNotice(text)
+  }
   if (actionKind === 'detail') {
     await router.push({ query: { ...route.query, card: card.cardKey } }); return
   }
@@ -268,13 +320,13 @@ async function perform(card: AppCenterCard, actionKind: string) {
     if (store.state.stale) {
       await store.refresh(true)
       const freshCard = store.state.value?.items.find(item => item.cardKey === card.cardKey)
-      if (!freshCard) { message.value = reasonLabel('APPCENTER_OPEN_UNAVAILABLE'); return }
+      if (!freshCard) { reportNotice(reasonLabel('APPCENTER_OPEN_UNAVAILABLE')); return }
       targetCard = freshCard
     }
     const intent = openIntentV2(targetCard, store.state.stale)
     if (intent === 'unavailable') {
       const openAction = targetCard.actions.find(item => item.kind === 'open')
-      message.value = reasonLabel(openAction?.reasonCode ?? targetCard.stateReason ?? 'APPCENTER_OPEN_UNAVAILABLE')
+      reportNotice(reasonLabel(openAction?.reasonCode ?? targetCard.stateReason ?? 'APPCENTER_OPEN_UNAVAILABLE'))
       return
     }
     if (targetCard.openBinding) {
@@ -289,15 +341,15 @@ async function perform(card: AppCenterCard, actionKind: string) {
     if (store.state.stale) {
       await store.refresh(true)
       const freshCard = store.state.value?.items.find(item => item.cardKey === card.cardKey)
-      if (!freshCard) { message.value = reasonLabel('APPCENTER_OPEN_UNAVAILABLE'); return }
+      if (!freshCard) { reportNotice(reasonLabel('APPCENTER_OPEN_UNAVAILABLE')); return }
       card = freshCard
       const freshAction = card.actions.find(item => item.kind === normalizedKind)
       if (!freshAction || !store.canExecute(card.cardKey, normalizedKind, card.revision)) {
-        message.value = reasonLabel(freshAction?.reasonCode ?? 'STALE_REVISION')
+        reportNotice(reasonLabel(freshAction?.reasonCode ?? 'STALE_REVISION'))
         return
       }
     } else {
-      if (action.reasonCode) message.value = reasonLabel(action.reasonCode)
+      if (action.reasonCode) reportNotice(reasonLabel(action.reasonCode))
       return
     }
   }
@@ -325,12 +377,14 @@ async function perform(card: AppCenterCard, actionKind: string) {
       title: kind === 'force_upgrade' ? actionLabels.force_upgrade : actionButtonLabel(action, Boolean(upgradeBlocked(card, store.state.stale))),
       scope: JSON.stringify(store.state.value?.scope),
       impact: impacts[kind] ?? '',
+      originView,
+      originAppId: card.appId,
       purgeDataAvailable: normalizedKind === 'remove' ? Boolean(action.options?.purgeDataAvailable) : false,
     }
     return
   }
 
-  message.value = '此操作暂不可用，请稍后重试。'
+  reportNotice('此操作暂不可用，请稍后重试。')
 }
 
 const directoryVisible = computed(() => !selectedKey.value && !businessRoute.value && !legacy.value.target && !legacy.value.comfyui && !legacy.value.error)
@@ -340,7 +394,7 @@ watch(directoryVisible, async (visible, previous) => {
   window.scrollTo({ top: visible ? listScroll : 0 })
 })
 watch(() => JSON.stringify([host.identity.user_id, host.identity.organization_id, host.identity.station_id]), () => {
-  query.value = ''; group.value = 'all'; message.value = ''; menuKey.value = ''; confirmation.value = null; listScroll = 0
+  query.value = ''; group.value = 'all'; clearDirectoryNotice(); clearRuntimeNotice(); menuKey.value = ''; confirmation.value = null; listScroll = 0
   pendingStartOpenAppId.value = ''; startingStoppedApp.value = false
 })
 watch(() => JSON.stringify(store.state.value?.scope), () => { confirmation.value = null; menuKey.value = '' })
@@ -360,7 +414,10 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
     </div>
     <template v-else>
       <p v-if="store.state.error" class="panel appcenter-message" role="alert">{{ reasonLabel(store.state.error) }}<span v-if="store.state.value"> 当前保留上次读取的信息，操作已暂停。</span></p>
-      <p v-if="message" class="appcenter-message" role="status">{{ message }}</p>
+      <div v-if="directoryMessage" class="panel appcenter-message appcenter-message-dismissible" role="status">
+        <span>{{ directoryMessage }}</span>
+        <button type="button" class="btn appcenter-message-close" aria-label="关闭提示" @click="clearDirectoryNotice">关闭</button>
+      </div>
       <template v-if="selectedKey">
         <AppInstallDetail v-if="selected" :card="selected" :stale="store.state.stale" @refresh-operation="store.refresh(true)" :group-label="groups.find(item => item.id === selected?.display.groupId)?.label ?? '未分类'" @back="back" @action="perform" />
         <div v-else class="panel appcenter-message"><p>此应用已不在当前列表中，请返回后刷新。</p><button class="btn" @click="back">返回应用中心</button></div>
@@ -399,7 +456,7 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
     </template>
   </div></main>
   <main v-if="stoppedInterstitialVisible && runtimeCard" class="main appcenter-page"><div class="workspace">
-    <p v-if="message" class="panel appcenter-message" role="alert">{{ message }}</p>
+    <p v-if="activeRuntimeMessage" class="panel appcenter-message" role="alert">{{ activeRuntimeMessage }}</p>
     <StoppedAppInterstitial
       :app-name="runtimeCard.display.name"
       :can-manage="Boolean(runtimeCard.actions.find(item => item.kind === 'start' && item.enabled))"
@@ -409,14 +466,15 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
     />
   </div></main>
   <AppDashboardWorkspace :active="dashboardActive" :installation-id="installationId" :titles="titles"
+    :authorization-epoch="store.state.value?.scope.authorizationEpoch ?? ''"
     :open-dashboard="openDashboard" :authorize-dashboard="authorizeDashboard" :return-location="returnLocation">
     <template #notice>
-      <p v-if="message" class="panel appcenter-message" role="alert">{{ message }}</p>
-      <AppRuntimeNotice :card="runtimeCard" @start="kind => runtimeCard && perform(runtimeCard, kind)" />
+      <p v-if="activeRuntimeMessage" class="panel appcenter-message" role="alert">{{ activeRuntimeMessage }}</p>
+      <AppRuntimeNotice :card="runtimeCard" @start="kind => runtimeCard && perform(runtimeCard, kind, 'runtime')" />
     </template>
   </AppDashboardWorkspace>
   <LegacyWorkspace :target="legacy.target" :route-error="legacy.error" :return-location="returnLocation">
-    <template #notice><AppRuntimeNotice :card="runtimeCard" @start="kind => runtimeCard && perform(runtimeCard, kind)" /></template>
+    <template #notice><AppRuntimeNotice :card="runtimeCard" @start="kind => runtimeCard && perform(runtimeCard, kind, 'runtime')" /></template>
   </LegacyWorkspace>
   <ComfyUIBookmarkWorkspace :target="legacy.comfyui" :return-location="returnLocation" />
   <AppForceUpgradeConfirm v-if="confirmation?.kind === 'force_upgrade' && confirmationForceTarget" :name="confirmation.card.display.name" :current-version="confirmationForceTarget.currentVersion" :target-version="confirmationForceTarget.targetVersion" :busy="submitting" @confirm="confirmCommand()" @cancel="confirmation = null" />
@@ -431,6 +489,8 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
 .section-title .line { height: 1px; background: var(--line); flex: 1; margin-left: 6px; }
 .appcenter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 18px; }
 .appcenter-message { padding: 20px; margin: 16px 0; color: var(--muted); }
+.appcenter-message-dismissible { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.appcenter-message-close { flex: none; }
 .appcenter-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
 .appcenter-toolbar .filters-bar { flex: 1 1 auto; margin-bottom: 0; }
 .appcenter-toolbar .search-box { flex: 0 1 260px; max-width: 100%; margin: 0 0 0 auto; }

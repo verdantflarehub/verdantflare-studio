@@ -35,13 +35,10 @@ type LegacyOpened struct {
 	Route           string `json:"route"`
 }
 
-var mediaRoute = regexp.MustCompile(`^/dashboard(?:/tasks/[a-zA-Z0-9_-]+)?(?:#(?:tasks|models|mcp))?$`)
-var srRoute = regexp.MustCompile(`^/sr(?:/new|/tasks/[a-zA-Z0-9_-]+)?$`)
-var videoRoute = regexp.MustCompile(`^/dashboard(?:/tasks/[a-zA-Z0-9_-]+)?(?:#(?:tasks|models|mcp|create|higgsfield|higgsfield-task-[a-zA-Z0-9_-]+))?$`)
 var legacyBlenderAlias = regexp.MustCompile(`^blender[A-Za-z0-9_-]{1,57}$`)
 
-// Only the compatibility adapter owns these historical bookmark keys. Neither
-// app names nor arbitrary module/URL values can select an implementation.
+// Only the compatibility adapter owns these historical Blender bookmark keys.
+// Retired image/video legacy iframe adapters are no longer accepted here.
 func LegacyRoute(route string) (string, string, error) {
 	if len(route) > 2048 || strings.ContainsAny(route, "\\#") || strings.IndexFunc(route, func(r rune) bool { return r < 32 || r == 127 }) >= 0 {
 		return "", "", ErrInvalid
@@ -57,15 +54,6 @@ func LegacyRoute(route string) (string, string, error) {
 	for _, values := range q {
 		if len(values) != 1 {
 			return "", "", ErrInvalid
-		}
-	}
-	for key, adapter := range map[string]string{"image": "image-iframe-v1", "video": "video-iframe-v1"} {
-		if value := q.Get(key); value != "" {
-			allowed := mediaRoute.MatchString(value) || key == "image" && srRoute.MatchString(value) || key == "video" && videoRoute.MatchString(value)
-			if len(q) != 1 || !allowed {
-				return "", "", ErrInvalid
-			}
-			return adapter, "/market?" + q.Encode(), nil
 		}
 	}
 	alias := q.Get("blender")
@@ -93,7 +81,7 @@ func LegacyRoute(route string) (string, string, error) {
 
 // BackendRevision binds only host configuration identity, never a credential.
 func LegacyBackendRevision(adapter, endpoint string) string {
-	if adapter != "image-iframe-v1" && adapter != "video-iframe-v1" && adapter != "blender-host-v1" {
+	if adapter != "blender-host-v1" {
 		return ""
 	}
 	u, err := url.Parse(endpoint)

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { DashboardSessions } from '../src/app-dashboard/sessions.ts'
+import { createOnceReleaseSession, DashboardSessions } from '../src/app-dashboard/sessions.ts'
 import { browserDashboardPath, canonicalAppPath, dashboardLocation, dashboardRoutePath, dashboardSdkRoute } from '../src/app-dashboard/routes.ts'
 import type { OpenedDashboard } from '../src/app-dashboard/web-client.ts'
 
@@ -122,4 +122,21 @@ test('overlapping opens retain only the latest selection and close the older res
 test('image category uses a pure host path while retaining fixed project and revision', () => {
   assert.deepEqual(dashboardLocation('project', '/projects?category=image&project=poster&revision=fixed'), { path: '/apps/project/image', query: { project: 'poster', revision: 'fixed' } })
   assert.equal(dashboardSdkRoute('project', '/image?project=poster&revision=fixed'), '/projects?category=image&project=poster&revision=fixed')
+})
+
+test('createOnceReleaseSession enforces single idempotent release and peek locates hot sessions by installationId or appId', async () => {
+  let count = 0
+  const once = createOnceReleaseSession(async () => { count++ })
+  await Promise.all([once(), once(), once()])
+  await once()
+  assert.equal(count, 1)
+
+  const value = opened()
+  const sessions = new DashboardSessions({ open: async () => value, inspect: async () => value, close: async () => {} })
+  await sessions.select(installation, new AbortController().signal)
+  assert.equal(sessions.peek(installation)?.launch.dashboardSessionId, value.launch.dashboardSessionId)
+  assert.equal(sessions.peek('sample')?.launch.dashboardSessionId, value.launch.dashboardSessionId)
+  await sessions.revoke()
+  assert.equal(sessions.peek(installation), undefined)
+  assert.equal(sessions.peek('sample'), undefined)
 })

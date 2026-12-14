@@ -121,21 +121,98 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 			d := NewDashboards(station, registryPath)
 			defer d.Shutdown()
 			lookupCalls := 0
-			d.resolver = dashboard.New(appCenterDashboardLookup(func(_ context.Context, actor dashboard.Actor, id string) (dashboard.Binding, error) {
-				lookupCalls++
-				i := facts.Items[0].Installation
-				binding := dashboard.Binding{InstallationID: id, AppID: appID, AppVersion: i.AppVersion, StationID: actor.StationID, OrganizationID: actor.OrganizationID, ArtifactDigest: digest, Revision: digest, Declaration: declaration, Trusted: true, Grants: []string{}, Rules: []dashboard.Rule{}, InstallationRevision: i.Revision, ReleaseRevision: appcenter.Digest(release)}
-				if scenario == "installation-race" {
-					binding.InstallationRevision++
-				}
-				if scenario == "release-race" {
-					binding.ReleaseRevision = "sha256:" + strings.Repeat("b", 64)
-				}
-				if scenario == "loader-denied" {
-					return dashboard.Binding{}, dashboard.ErrDenied
-				}
-				return binding, nil
-			}))
+			if scenario == "oci-version-fallback" {
+				liveHTML := []byte("<!doctype html><p>v2.0.0</p>")
+				liveIndex, _ := json.Marshal(map[string]any{
+					"schemaVersion": 1,
+					"files":         map[string]string{"index.html": func() string { h := sha256.Sum256(liveHTML); return hex.EncodeToString(h[:]) }()},
+				})
+				liveIdxHash := sha256.Sum256(liveIndex)
+				liveArtifactDigest := "sha256:" + hex.EncodeToString(liveIdxHash[:])
+				liveDecl, _ := json.Marshal(dashboard.Declaration{
+					SchemaVersion: 1,
+					AppID:         "sample",
+					AppVersion:    "2.0.0",
+					Dashboard: &dashboard.Dashboard{
+						EntryRef:             "dashboard/index.html",
+						ArtifactDigest:       liveArtifactDigest,
+						Adapter:              "wujie",
+						SDKMajor:             1,
+						MinimumSDKVersion:    "1.0.0",
+						RequiredCapabilities: []string{},
+						OptionalCapabilities: []string{},
+						AppAPIPolicyRef:      "sample-v1",
+					},
+				})
+				d.source.SetCredentialReader(func(name string) string {
+					if name == "STUDIO_APP_SAMPLE_TOKEN" {
+						return "unit-incluster-credential-0123456789abcdef"
+					}
+					return ""
+				})
+				d.source.SetHTTPClient(&http.Client{
+					Timeout: 1500 * time.Millisecond,
+					Transport: appCenterTransport(func(req *http.Request) (*http.Response, error) {
+						switch req.URL.Path {
+						case "/declaration":
+							return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(liveDecl)))}, nil
+						case "/index":
+							return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(liveIndex)))}, nil
+						default:
+							return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}}, nil
+						}
+					}),
+				})
+				d.resolver = dashboard.New(appCenterDashboardLookup(func(ctx context.Context, actor dashboard.Actor, id string) (dashboard.Binding, error) {
+					lookupCalls++
+					// Exercise real RegisteredSource reconciliation via a local reader backed by facts.
+					realSource := dashboard.NewRegisteredSource(registryPath, func(_ context.Context, got dashboard.Actor, gotID string) (dashboard.InstalledRelease, error) {
+						i := facts.Items[0].Installation
+						return dashboard.InstalledRelease{
+							InstallationID: gotID,
+							AppID:          "sample",
+							AppVersion:     i.AppVersion,
+							StationID:      got.StationID,
+							OrganizationID: got.OrganizationID,
+							State:          i.State,
+							Revision:       i.Revision,
+							CanManage:      true,
+						}, nil
+					})
+					defer realSource.Close()
+					realSource.SetCredentialReader(func(string) string { return "unit-incluster-credential-0123456789abcdef" })
+					realSource.SetHTTPClient(&http.Client{
+						Timeout: 1500 * time.Millisecond,
+						Transport: appCenterTransport(func(req *http.Request) (*http.Response, error) {
+							switch req.URL.Path {
+							case "/declaration":
+								return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(liveDecl)))}, nil
+							case "/index":
+								return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(liveIndex)))}, nil
+							default:
+								return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}}, nil
+							}
+						}),
+					})
+					return realSource.Lookup(ctx, actor, id)
+				}))
+			} else {
+				d.resolver = dashboard.New(appCenterDashboardLookup(func(_ context.Context, actor dashboard.Actor, id string) (dashboard.Binding, error) {
+					lookupCalls++
+					i := facts.Items[0].Installation
+					binding := dashboard.Binding{InstallationID: id, AppID: appID, AppVersion: i.AppVersion, StationID: actor.StationID, OrganizationID: actor.OrganizationID, ArtifactDigest: digest, Revision: digest, Declaration: declaration, Trusted: true, Grants: []string{}, Rules: []dashboard.Rule{}, InstallationRevision: i.Revision, ReleaseRevision: appcenter.Digest(release)}
+					if scenario == "installation-race" {
+						binding.InstallationRevision++
+					}
+					if scenario == "release-race" {
+						binding.ReleaseRevision = "sha256:" + strings.Repeat("b", 64)
+					}
+					if scenario == "loader-denied" {
+						return dashboard.Binding{}, dashboard.ErrDenied
+					}
+					return binding, nil
+				}))
+			}
 			a := NewAppCenter(station, "").WithDashboards(d, dir)
 
 			out := a.GetV2(context.Background(), "test-session")
@@ -188,7 +265,7 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 				}
 				return
 			}
-			if scenario == "valid" || scenario == "app-key" || scenario == "abnormal" {
+			if scenario == "valid" || scenario == "app-key" || scenario == "abnormal" || scenario == "oci-version-fallback" {
 				if opened.Status != 200 || lookupCalls == 0 {
 					t.Fatalf("open: %d %s", opened.Status, opened.Data)
 				}

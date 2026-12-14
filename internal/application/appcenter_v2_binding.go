@@ -104,14 +104,17 @@ func (a *AppCenter) bindV2(ctx context.Context, token string, out Result) Result
 			continue
 		}
 		fact := matches[0]
+		if fact.AppID != appID || fact.Installation == nil || fact.Installation.State != "installed" || fact.Installation.AppVersion != version {
+			continue
+		}
 		var entry dashboard.RegisteredEntry
 		var exists bool
 		if a.dashboards != nil && a.dashboards.source != nil {
-			entry, exists = a.dashboards.source.ResolveInstalledEntry(ctx, registered, appID, version, hasCatalogOCIRef(fact.Catalog))
+			entry, exists = a.dashboards.source.ResolveInstalledEntry(ctx, registered, appID, version, true)
 		} else {
 			entry, exists = registered[appID+"@"+version]
 		}
-		if fact.AppID != appID || fact.Installation == nil || fact.Installation.State != "installed" || fact.Installation.AppVersion != version || !exists || entry.Availability != "available" || entry.Revision == "" {
+		if !exists || entry.Availability != "available" || entry.Revision == "" {
 			continue
 		}
 		binding := appCenterV2Binding{InstallationID: fact.Installation.InstallationID, AppVersion: version, EntryID: "dashboard", Transport: "dashboard", InstallationRevision: fact.Installation.Revision, ReleaseRevision: entry.Revision, ArtifactDigest: entry.ArtifactDigest}

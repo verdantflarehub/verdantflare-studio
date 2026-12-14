@@ -4,6 +4,7 @@ import type { CachedDashboard } from './cache'
 import { installDashboardRuntime } from './runtime'
 import { createDashboardScrollBridge } from './scroll'
 import { createDashboardLayoutBridge } from './layout'
+import { createOnceReleaseSession } from './sessions'
 
 export interface DashboardMountOptions {
   container: HTMLElement
@@ -24,9 +25,18 @@ export interface WujieDashboard extends CachedDashboard {
 /** Trusted Dashboards only. Wujie is a loader, not a security boundary. */
 export async function mountWujieDashboard(options: DashboardMountOptions): Promise<WujieDashboard> {
   const { container, launch, session, signal } = options
-  if (launch.adapter !== 'wujie') throw new Error('ADAPTER_UNSUPPORTED')
+  const onceReleaseSession = createOnceReleaseSession(options.releaseSession)
+  if (launch.adapter !== 'wujie') {
+    session.dispose()
+    await onceReleaseSession()
+    throw new Error('ADAPTER_UNSUPPORTED')
+  }
   const { startApp, destroyApp } = await import('wujie')
-  if (signal.aborted) { session.dispose(); throw new Error('LOAD_CANCELLED') }
+  if (signal.aborted) {
+    session.dispose()
+    await onceReleaseSession()
+    throw new Error('LOAD_CANCELLED')
+  }
   // Opaque per-load identity prevents Wujie from reusing an old authorized sandbox.
   const name = `dashboard-${crypto.randomUUID()}`
   const element = document.createElement('div')
@@ -81,7 +91,7 @@ export async function mountWujieDashboard(options: DashboardMountOptions): Promi
     controller.abort()
     rejectReady(new Error('LOAD_CANCELLED'))
     element.remove()
-    cleanup = Promise.allSettled([destroyApp(name), options.releaseSession?.()]).then(results => {
+    cleanup = Promise.allSettled([destroyApp(name), onceReleaseSession()]).then(results => {
       const failed = results.find(result => result.status === 'rejected')
       if (failed?.status === 'rejected') throw failed.reason
     })
