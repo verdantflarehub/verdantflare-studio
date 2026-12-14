@@ -27,8 +27,8 @@ func (g *Gateway) OperatorCapabilities(domain string) []OperatorCapability {
 	if g == nil || !mediaDomain(domain) {
 		return out
 	}
-	g.mu.RLock()
-	defer g.mu.RUnlock()
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	routes := g.resolveToolTableLocked()
 	for appID, fact := range g.installedFacts {
 		if fact.State != "installed" || fact.DesiredState == "stopped" || g.stoppedApps[appID] {

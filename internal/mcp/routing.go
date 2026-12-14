@@ -230,6 +230,7 @@ func validRegistrationForKey(key string, r ServiceRegistration, releaseDeclared 
 	return true
 }
 
+// Caller must hold g.mu exclusively: this also remembers explicit app identities.
 // resolveToolTableLocked computes the deterministic tool routing table from the
 // intersection of (1) Core installed facts, (2) Control release MCP declarations,
 // and (3) etcd runtime registrations.

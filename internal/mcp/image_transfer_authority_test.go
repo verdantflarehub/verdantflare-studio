@@ -52,7 +52,7 @@ func TestImageTransferClientBoundary(t *testing.T) {
 func TestImageTransferClientTLSClosedRepliesAndNoCache(t *testing.T) {
 	p, input := imageTransferFixture()
 	var calls atomic.Int64
-	fault := ""
+	var fault atomic.Value
 	peer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if r.Method != "POST" || r.URL.Path != "/internal/v1/image/authorize_transfer" || r.URL.RawQuery != "" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("i", 32) || r.Header.Get("X-User-Id") != p.SubjectID || r.Header.Get("X-Organization-Id") != p.OrganizationID || r.Header.Get("X-Request-Id") != p.RequestID || r.Header.Get("Accept-Encoding") != "identity" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Project-Id") != "" {
@@ -64,7 +64,7 @@ func TestImageTransferClientTLSClosedRepliesAndNoCache(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		out := map[string]any{"allowed": true, "action": "read", "target": input.Target, "content_ref": input.ContentRef, "authorization_revision": strings.Repeat("a", 64)}
-		switch fault {
+		switch fault.Load() {
 		case "denied":
 			w.WriteHeader(403)
 			io.WriteString(w, `{"code":"forbidden"}`)
@@ -150,7 +150,7 @@ func TestImageTransferClientTLSClosedRepliesAndNoCache(t *testing.T) {
 	}
 	for _, mode := range []string{"denied", "invalid", "dependency", "wrong-error", "error-extra", "redirect", "timeout", "duplicate", "trailing", "null", "allowed", "action", "task", "native-version", "ref", "revision", "extra", "oversize", "type", "duplicate-type", "encoding"} {
 		t.Run(mode, func(t *testing.T) {
-			fault = mode
+			fault.Store(mode)
 			before := calls.Load()
 			revision, e := g.AuthorizeImageTransfer(t.Context(), p, input)
 			if e == nil || revision != "" || calls.Load() != before+1 {
@@ -164,7 +164,7 @@ func TestImageTransferClientTLSClosedRepliesAndNoCache(t *testing.T) {
 			}
 		})
 	}
-	fault = ""
+	fault.Store("")
 	before := calls.Load()
 	t.Setenv("STUDIO_IMAGE_TOKEN", "short")
 	if _, e := g.AuthorizeImageTransfer(t.Context(), p, input); e == nil || calls.Load() != before {

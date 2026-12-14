@@ -228,7 +228,7 @@ func Managed(name string) bool {
 	return domain == "project" || domain == "world" || domain == "artifact" || domain == "speech"
 }
 func (g *Gateway) ListTools() []ToolDefinition {
-	g.mu.RLock()
+	g.mu.Lock()
 	routes := g.resolveToolTableLocked()
 	out := make([]ToolDefinition, 0, len(routes))
 	for _, route := range routes {
@@ -239,7 +239,7 @@ func (g *Gateway) ListTools() []ToolDefinition {
 		}
 		out = append(out, tool)
 	}
-	g.mu.RUnlock()
+	g.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
@@ -445,7 +445,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		return nil, 400, errors.New("invalid tool name")
 	}
 	domain := strings.SplitN(name, ".", 2)[0]
-	g.mu.RLock()
+	g.mu.Lock()
 	routes := g.resolveToolTableLocked()
 	route, ok := routes[name]
 	ownerAppID := ""
@@ -464,7 +464,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		ownerAppID = g.knownDeclaredOwners[name]
 	}
 	stopped := ownerAppID != "" && (g.stoppedApps[ownerAppID] || g.installedFacts[ownerAppID].DesiredState == "stopped")
-	g.mu.RUnlock()
+	g.mu.Unlock()
 	if stopped {
 		return nil, 409, ErrAppStopped
 	}
