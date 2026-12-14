@@ -18,7 +18,7 @@ import (
 )
 
 func TestAppCenterV2BindingAndOpen(t *testing.T) {
-	for _, scenario := range []string{"valid", "app-key", "oci-version-fallback", "abnormal", "abnormal-install-incomplete", "stopped", "not-installed", "wrong-version", "stale", "stale-binding", "installation-race", "release-race", "scope-race", "open-denied", "loader-denied", "member-stopped", "member-running", "member-abnormal"} {
+	for _, scenario := range []string{"valid", "app-key", "oci-version-fallback", "abnormal", "abnormal-install-incomplete", "stopped", "not-installed", "wrong-version", "stale", "stale-binding", "installation-race", "release-race", "scope-race", "open-denied", "loader-denied", "member-stopped", "member-running", "member-abnormal", "member-viewer", "member-world", "member-project"} {
 		t.Run(scenario, func(t *testing.T) {
 			raw, err := os.ReadFile("../appcenter/testdata/rules.generated.json")
 			if err != nil {
@@ -31,6 +31,11 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 				t.Fatal("fixture")
 			}
 			facts := fixtures[0].Facts
+			appID := "sample"
+			if scenario == "member-viewer" || scenario == "member-world" || scenario == "member-project" {
+				appID = strings.TrimPrefix(scenario, "member-")
+				facts.Items[0].AppID = appID
+			}
 			now := time.Now().UTC()
 			facts.GeneratedAt = now
 			facts.Items[0].Service.ObservedAt = &now
@@ -85,7 +90,7 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 						cardKey = "sample"
 					}
 					openEnabled := scenario != "open-denied" && scenario != "abnormal-install-incomplete"
-					data, _ = json.Marshal(map[string]any{"schemaVersion": 2, "requestId": r.Header.Get("X-Request-ID"), "scope": facts.Scope, "stale": scenario == "stale", "items": []any{map[string]any{"cardKey": cardKey, "appId": "sample", "state": state, "installedVersion": version, "actions": []any{map[string]any{"kind": "open", "enabled": openEnabled}}}}})
+					data, _ = json.Marshal(map[string]any{"schemaVersion": 2, "requestId": r.Header.Get("X-Request-ID"), "scope": facts.Scope, "stale": scenario == "stale", "items": []any{map[string]any{"cardKey": cardKey, "appId": appID, "state": state, "installedVersion": version, "actions": []any{map[string]any{"kind": "open", "enabled": openEnabled}}}}})
 				case "/appcenter/v1/facts":
 					facts.RequestID = r.Header.Get("X-Request-ID")
 					data, _ = json.Marshal(facts)
@@ -95,7 +100,7 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
 			})}}
 			digest := "sha256:" + strings.Repeat("a", 64)
-			declaration := dashboard.Declaration{SchemaVersion: 1, AppID: "sample", AppVersion: "1.0.0", Dashboard: &dashboard.Dashboard{EntryRef: "dashboard/index.html", ArtifactDigest: digest, Adapter: "wujie", SDKMajor: 1, MinimumSDKVersion: "1.0.0", RequiredCapabilities: []string{}, OptionalCapabilities: []string{}, AppAPIPolicyRef: "sample-v1"}}
+			declaration := dashboard.Declaration{SchemaVersion: 1, AppID: appID, AppVersion: "1.0.0", Dashboard: &dashboard.Dashboard{EntryRef: "dashboard/index.html", ArtifactDigest: digest, Adapter: "wujie", SDKMajor: 1, MinimumSDKVersion: "1.0.0", RequiredCapabilities: []string{}, OptionalCapabilities: []string{}, AppAPIPolicyRef: "sample-v1"}}
 			data, _ := json.Marshal(declaration)
 			hash := sha256.Sum256(data)
 			declarationDigest := "sha256:" + hex.EncodeToString(hash[:])
@@ -108,7 +113,7 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 			if scenario == "oci-version-fallback" {
 				origin = "http://sample.verdantflare-app.svc.cluster.local"
 			}
-			release := dashboard.RegisteredRelease{AppID: "sample", AppVersion: "1.0.0", DeclarationDigest: declarationDigest, ArtifactDigest: digest, AppAPIPolicyRef: "sample-v1", Grants: []string{}, Rules: []dashboard.Rule{}, Backend: dashboard.Backend{Origin: origin, TokenEnv: "STUDIO_APP_SAMPLE_TOKEN", DeclarationPath: "/declaration", IndexPath: "/index", AssetPath: "/assets/", AssetPrefix: "dashboard/"}}
+			release := dashboard.RegisteredRelease{AppID: appID, AppVersion: "1.0.0", DeclarationDigest: declarationDigest, ArtifactDigest: digest, AppAPIPolicyRef: "sample-v1", Grants: []string{}, Rules: []dashboard.Rule{}, Backend: dashboard.Backend{Origin: origin, TokenEnv: "STUDIO_APP_SAMPLE_TOKEN", DeclarationPath: "/declaration", IndexPath: "/index", AssetPath: "/assets/", AssetPrefix: "dashboard/"}}
 			data, _ = json.Marshal(dashboard.Registry{SchemaVersion: 1, Releases: []dashboard.RegisteredRelease{release}})
 			if err := os.WriteFile(registryPath, data, 0600); err != nil {
 				t.Fatal(err)
@@ -119,7 +124,7 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 			d.resolver = dashboard.New(appCenterDashboardLookup(func(_ context.Context, actor dashboard.Actor, id string) (dashboard.Binding, error) {
 				lookupCalls++
 				i := facts.Items[0].Installation
-				binding := dashboard.Binding{InstallationID: id, AppID: "sample", AppVersion: i.AppVersion, StationID: actor.StationID, OrganizationID: actor.OrganizationID, ArtifactDigest: digest, Revision: digest, Declaration: declaration, Trusted: true, Grants: []string{}, Rules: []dashboard.Rule{}, InstallationRevision: i.Revision, ReleaseRevision: appcenter.Digest(release)}
+				binding := dashboard.Binding{InstallationID: id, AppID: appID, AppVersion: i.AppVersion, StationID: actor.StationID, OrganizationID: actor.OrganizationID, ArtifactDigest: digest, Revision: digest, Declaration: declaration, Trusted: true, Grants: []string{}, Rules: []dashboard.Rule{}, InstallationRevision: i.Revision, ReleaseRevision: appcenter.Digest(release)}
 				if scenario == "installation-race" {
 					binding.InstallationRevision++
 				}
@@ -162,6 +167,12 @@ func TestAppCenterV2BindingAndOpen(t *testing.T) {
 			}
 			raw, _ = json.Marshal(appCenterV2OpenRequest{SchemaVersion: 2, CardKey: view.Items[0].CardKey, ExpectedBindingRevision: expected})
 			opened := a.OpenV2(context.Background(), "test-session", raw)
+			if member && appID != "sample" {
+				if opened.Status != 200 || lookupCalls == 0 {
+					t.Fatalf("member content open failed: status %d lookups %d", opened.Status, lookupCalls)
+				}
+				return
+			}
 			if member {
 				// B5: members resolve the view and binding read-only; a stopped
 				// app stays on the host interstitial and never opens or starts,

@@ -33,6 +33,24 @@ var desktopProjectNames = []string{
 	"project.thumbnail", "project.use_asset",
 }
 
+// A separate exact pin is required to enable production collaboration.
+// Never replace the old name sets or expand them based on discovery alone.
+func productionNames(extra ...string) []string {
+	names := append([]string(nil), desktopProjectNames...)
+	names = append(names, "project.crew_task", "project.crew_task_list", "project.crew_task_opinions")
+	names = append(names, extra...)
+	sort.Strings(names)
+	return names
+}
+
+// Keep the previous rewrite-only extension independently pinned. A studio
+// without a text provider can still import fixed character references.
+var (
+	desktopProductionNames     = productionNames("project.drama_rewrite")
+	desktopCharacterNames      = productionNames("project.character_import")
+	desktopFullProductionNames = productionNames("project.character_import", "project.drama_rewrite")
+)
+
 // DesktopDomainPolicy is controlled release configuration, never host input.
 type DesktopDomainPolicy struct{ Version, ToolsSHA256 string }
 type DesktopPolicy struct{ Project, World, Artifact DesktopDomainPolicy }
@@ -96,9 +114,11 @@ func desktopPinnedDefinitions(r ServiceRegistration, domain string, pin DesktopD
 		return tools, hash, nil
 	}
 	if domain == "project" {
-		tools, hash, err = desktopNamedDefinitions(r, domain, desktopProjectNames)
-		if err == nil && hash == pin.ToolsSHA256 {
-			return tools, hash, nil
+		for _, names := range [][]string{desktopProjectNames, desktopProductionNames, desktopCharacterNames, desktopFullProductionNames} {
+			tools, hash, err = desktopNamedDefinitions(r, domain, names)
+			if err == nil && hash == pin.ToolsSHA256 {
+				return tools, hash, nil
+			}
 		}
 	}
 	return nil, "", project.ErrDependency

@@ -1,4 +1,4 @@
-export const STUDIO_FRONTEND_VERSION = '0.5.272'
+export const STUDIO_FRONTEND_VERSION = import.meta.env?.VITE_STUDIO_VERSION || 'dev'
 const reloadGuardKey = 'vf.studio.reloadedBuild.v1'
 
 let remoteBuildVersion: string | null = null
@@ -14,17 +14,19 @@ export function hasServerBuildSkew(localVersion = STUDIO_FRONTEND_VERSION, serve
 
 export function consumeBuildReloadTicket(
   serverVersion: string | null = remoteBuildVersion,
-  storage: Pick<Storage, 'getItem' | 'setItem'> | undefined = globalThis.sessionStorage,
+  storage?: Pick<Storage, 'getItem' | 'setItem'>,
+  localVersion = STUDIO_FRONTEND_VERSION,
 ): boolean {
-  if (!hasServerBuildSkew(STUDIO_FRONTEND_VERSION, serverVersion) || !serverVersion) return false
+  if (!hasServerBuildSkew(localVersion, serverVersion) || !serverVersion) return false
   try {
-    if (storage?.getItem(reloadGuardKey) === serverVersion) return false
-    storage?.setItem(reloadGuardKey, serverVersion)
+    const store = storage ?? globalThis.sessionStorage
+    if (!store || store.getItem(reloadGuardKey) === serverVersion) return false
+    store.setItem(reloadGuardKey, serverVersion)
+    return store.getItem(reloadGuardKey) === serverVersion
   } catch {
-    // Storage may be disabled in strict privacy contexts; still allow a single reload per runtime.
-    remoteBuildVersion = STUDIO_FRONTEND_VERSION
+    // Reloading without a persistent ticket can trap the user in a reload loop.
+    return false
   }
-  return true
 }
 
 export function probeServerBuild(fetcher: typeof fetch = fetch): Promise<boolean> {
@@ -38,7 +40,7 @@ export function probeServerBuild(fetcher: typeof fetch = fetch): Promise<boolean
       if (!res.ok) return false
       const data: unknown = await res.json()
       if (data && typeof data === 'object' && 'service' in data && data.service === 'verdantflare-studio'
-        && 'version' in data && typeof data.version === 'string' && /^[0-9A-Za-z._-]{1,64}$/.test(data.version)) {
+        && 'version' in data && typeof data.version === 'string' && /^[0-9A-Za-z._+-]{1,64}$/.test(data.version)) {
         remoteBuildVersion = data.version
       }
       return hasServerBuildSkew()

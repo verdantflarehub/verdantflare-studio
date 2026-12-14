@@ -1,6 +1,6 @@
 import type { HostIdentity } from './session.ts'
 
-export const settingsDomains = ['account', 'preferences', 'server', 'clients', 'members'] as const
+export const settingsDomains = ['account', 'preferences', 'server', 'clients', 'members', 'organizations'] as const
 export type SettingsDomain = typeof settingsDomains[number]
 
 export interface SettingsTabMeta {
@@ -16,6 +16,7 @@ export const settingsTabs: readonly SettingsTabMeta[] = Object.freeze([
   { domain: 'server', label: '服务器设置', path: '/settings/server' },
   { domain: 'clients', label: '客户端接入', path: '/settings/clients' },
   { domain: 'members', label: '团队成员', path: '/settings/members', adminOnly: true },
+  { domain: 'organizations', label: '组织权限管理', path: '/settings/organizations' },
 ])
 
 /**
@@ -27,7 +28,7 @@ export function isSettingsPath(path: string): boolean {
 }
 
 export function visibleSettingsTabs(isAdmin: boolean): readonly SettingsTabMeta[] {
-  return isAdmin ? settingsTabs : settingsTabs.filter(tab => !tab.adminOnly)
+  return isAdmin ? settingsTabs : settingsTabs.filter(tab => !tab.adminOnly).map(tab => tab.domain === 'organizations' ? {...tab,label:'我的组织'} : tab)
 }
 
 export function resolveSettingsDomain(

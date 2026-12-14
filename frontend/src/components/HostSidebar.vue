@@ -22,13 +22,19 @@ import type { ThemeMode } from '../theme/preference'
 import { hostContentPreferences } from '../platform/contentPreferences'
 import NavigationIcon from './NavigationIcon.vue'
 
+const props = defineProps<{ rail?: 'compact' | 'hidden' | 'expanded' }>()
 const host = useHostStore(), navigation = useNavigationStore(), router = useRouter(), route = useRoute()
 const appcenter = import.meta.env.VITE_APPCENTER_MODE === 'unified' ? useAppCenterStore() : null
 // /market also hosts legacy application routes; directory ancestry stops at the directory.
 const appCenterActive = computed(() => isDirectoryRoute(route))
 const expanded = ref(new Set<string>(['directory']))
 const branchKey = (entry: NavigationEntry) => entry.installationId + '/' + entry.entryId
-function toggleBranch(key: string) { const next = new Set(expanded.value); next.has(key) ? next.delete(key) : next.add(key); expanded.value = next }
+function toggleBranch(key: string) {
+  if (props.rail === 'compact' && key === 'directory') {
+    void router.push(directoryLocation('installed'))
+    return
+  }
+  const next = new Set(expanded.value); next.has(key) ? next.delete(key) : next.add(key); expanded.value = next }
 const directoryMenus = [{ view: 'installed', label: '我的应用' }, { view: 'all', label: '所有应用' }] as const
 const directoryCounts = computed(() => selectCards(appcenter?.state.value ?? null, '', 'all', 'all', !appcenter?.state.stale).counts)
 watch(() => expanded.value.has('directory'), value => appcenter?.setVisible('directory-menu', value), { immediate: true })
@@ -146,7 +152,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <aside ref="sidebar" class="host-sidebar" :class="{ sticky }" aria-label="Studio 全局导航">
+  <aside id="studio-sidebar" :popover="rail === 'hidden' ? 'auto' : undefined" ref="sidebar" class="host-sidebar" :class="{ sticky }" aria-label="Studio 全局导航">
     <a class="brand" :href="router.resolve(directoryLocation('installed')).href" aria-label="青焰 VerdantFlare Studio，回到我的应用" @click.prevent="router.push(directoryLocation('installed'))">
       <img :src="vfLogo" alt="" width="30" height="37"><span class="brand-copy"><span class="brand-name">青焰 · VerdantFlare</span><small>STUDIO OS</small></span>
     </a>
@@ -204,7 +210,7 @@ onBeforeUnmount(() => {
       <div class="dialog-head"><h2 id="navigation-dialog-title">帮助</h2><button class="small-button" aria-label="关闭" @click="dialog?.close()">关闭</button></div>
       <h3>找到你的工作</h3><p>应用中心提供“我的应用”和“所有应用”。侧栏应用可直接打开，有子菜单时点击箭头展开或收起。</p>
       <h3>管理侧栏</h3><p>在已安装应用的详情中使用“在侧栏显示”。隐藏入口不会停止应用。</p>
-      <h3>账号与服务器</h3><p>点击底部账号行可进入五大设置分区；点击服务器行可查看或修改当前服务器显示名称。</p>
+      <h3>账号与服务器</h3><p>点击底部账号行可进入账号设置和组织权限；点击服务器行可查看或修改当前服务器显示名称。</p>
       <h3>调整外观</h3><p>使用侧栏主题入口选择浅色、深色或跟随系统。业务页面统一跟随。</p>
       <h3>键盘操作</h3><p>Tab 移动焦点，Enter 打开入口。主题选项可用方向键选择，Escape 关闭浮层。</p>
     </dialog>

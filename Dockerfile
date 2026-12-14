@@ -5,6 +5,7 @@ ENV VITE_APPCENTER_MODE=$VITE_APPCENTER_MODE
 WORKDIR /src/frontend
 COPY frontend/ ./
 COPY scripts/build.sh /src/scripts/build.sh
+ARG STUDIO_VERSION=
 RUN bash /src/scripts/build.sh frontend
 
 FROM golang:1.26-bookworm AS backend

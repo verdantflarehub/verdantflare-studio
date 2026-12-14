@@ -68,6 +68,7 @@ type dashboardCredentials struct {
 	token, requestID string
 	actor            dashboard.Actor
 	canManage        bool
+	admin            bool
 	mediaScope       string
 }
 
@@ -86,11 +87,13 @@ func (d *Dashboards) begin(ctx context.Context, token string) (context.Context, 
 		}
 		return ctx, dashboard.Actor{}, Error(status, code)
 	}
-	if !slices.Contains(identity.Roles, "admin") || !slices.Contains(identity.Scopes, "app:read") {
+	admin := slices.Contains(identity.Roles, "admin")
+	member := isDashboardMember(identity)
+	if !member && !(admin && slices.Contains(identity.Scopes, "app:read")) {
 		return ctx, dashboard.Actor{}, Error(403, "DASHBOARD_DENIED")
 	}
 	actor := dashboardActorFromIdentity(identity)
-	credentials := dashboardCredentials{mediaScope: mediaIdentityScope(identity), service: d, token: token, requestID: id, actor: actor, canManage: slices.Contains(identity.Scopes, "app:manage")}
+	credentials := dashboardCredentials{admin: admin, mediaScope: mediaIdentityScope(identity), service: d, token: token, requestID: id, actor: actor, canManage: slices.Contains(identity.Scopes, "app:manage")}
 	return context.WithValue(ctx, dashboardCredentialsKey{}, credentials), actor, Result{Status: 200, RequestID: id}
 }
 
@@ -114,6 +117,18 @@ var dashboardAppVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\
 func (d *Dashboards) readInstallation(ctx context.Context, actor dashboard.Actor, id string) (dashboard.InstalledRelease, error) {
 	credentials, ok := ctx.Value(dashboardCredentialsKey{}).(dashboardCredentials)
 	if !ok || credentials.service != d || credentials.actor != actor || !installationPath.MatchString("installations/"+id) {
+		return dashboard.InstalledRelease{}, dashboard.ErrDenied
+	}
+	if !credentials.admin {
+		releases, err := d.station.memberReleases(ctx, credentials.token, credentials.requestID, actor)
+		if err != nil {
+			return dashboard.InstalledRelease{}, err
+		}
+		for _, r := range releases {
+			if r.InstallationID == id {
+				return r, nil
+			}
+		}
 		return dashboard.InstalledRelease{}, dashboard.ErrDenied
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.station.base+"/app-installations/"+id, nil)
@@ -226,6 +241,22 @@ func (d *Dashboards) Installations(ctx context.Context, token string) Result {
 	if err != nil {
 		return dashboardError(err, result.RequestID)
 	}
+	if !ctx.Value(dashboardCredentialsKey{}).(dashboardCredentials).admin {
+		releases, err := d.station.memberReleases(ctx, token, result.RequestID, actor)
+		if err != nil {
+			return dashboardError(err, result.RequestID)
+		}
+		items := []DashboardInstallation{}
+		for _, i := range releases {
+			if versions[i.AppID+"@"+i.AppVersion] || versions[i.AppID] {
+				items = append(items, DashboardInstallation{i.InstallationID, i.AppID, i.AppVersion})
+			}
+		}
+		result.Data, _ = json.Marshal(struct {
+			Items []DashboardInstallation `json:"items"`
+		}{items})
+		return result
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.station.base+"/app-installations", nil)
 	if err != nil {
 		return dashboardError(dashboard.ErrUnavailable, result.RequestID)
@@ -326,9 +357,64 @@ func (d *Dashboards) Request(ctx context.Context, token, sessionID string, in da
 	if err != nil {
 		return dashboardError(err, result.RequestID)
 	}
+	switch in.Path {
+	case "/api/v1/project/list", "/api/v1/project/open", "/api/v1/project/delete", "/api/v1/project/restore", "/api/v1/project/lifecycle_status":
+		if binding.AppID != "project" || in.Method != "POST" {
+			return Error(403, "DASHBOARD_DENIED")
+		}
+		ctx = dashboard.WithVerifiedGroupAdmin(ctx, ctx.Value(dashboardCredentialsKey{}).(dashboardCredentials).admin)
+	}
+	if in.Path == "/api/v1/project/create" {
+		admin := ctx.Value(dashboardCredentialsKey{}).(dashboardCredentials).admin
+		ctx = dashboard.WithVerifiedGroupAdmin(ctx, admin)
+		var target struct {
+			Group string `json:"group_id"`
+		}
+		if binding.AppID != "project" || json.Unmarshal(in.Body, &target) != nil || (!admin && !project.ValidID(target.Group)) {
+			return Error(403, "DASHBOARD_DENIED")
+		}
+	}
+	if in.Path == "/api/v1/project/collaboration" {
+		if binding.AppID != "project" {
+			return Error(403, "DASHBOARD_DENIED")
+		}
+		who, admin, code := d.station.PrincipalWithAdmin(ctx, token, result.RequestID)
+		if code != 200 || who.SubjectID != actor.UserID || who.OrganizationID != actor.OrganizationID {
+			return Error(403, "DASHBOARD_DENIED")
+		}
+		var inGroup struct {
+			Action string `json:"action"`
+			Member string `json:"member_id"`
+			Role   string `json:"role"`
+		}
+		if json.Unmarshal(in.Body, &inGroup) != nil {
+			return Error(400, "INVALID_ARGUMENT")
+		}
+		if inGroup.Action != "list" && !admin {
+			return Error(403, "DASHBOARD_DENIED")
+		}
+		if (inGroup.Action == "member" || inGroup.Action == "direct") && inGroup.Role != "none" && !d.activeMember(ctx, token, inGroup.Member) {
+			return Error(403, "DASHBOARD_DENIED")
+		}
+		ctx = dashboard.WithVerifiedGroupAdmin(ctx, admin)
+	}
 	data, status, err := d.source.Request(ctx, actor, binding, in, result.RequestID)
 	if err != nil {
 		return dashboardError(err, result.RequestID)
+	}
+	if status == 200 && in.Method == "POST" && (in.Path == "/api/v1/project/run_status" || in.Path == "/api/v1/project/shot_input") {
+		if binding.AppID != "project" {
+			return Error(403, "DASHBOARD_DENIED")
+		}
+		gateway, _ := ctx.Value(runStatusKey{}).(DashboardContentGateway)
+		inspect := readRunStatus
+		if in.Path == "/api/v1/project/shot_input" {
+			inspect = inspectImageInput
+		}
+		data, err = inspect(ctx, gateway, project.Principal{SubjectID: actor.UserID, OrganizationID: actor.OrganizationID, RequestID: result.RequestID}, in.Body, data)
+		if err != nil {
+			return Error(503, "DASHBOARD_UNAVAILABLE")
+		}
 	}
 	if status == 200 && in.Method == "GET" && (in.Path == "/instances" || in.Path == "/internal/instances") {
 		if enriched, ok := d.instanceResourceView(ctx, token, data); ok {
@@ -338,4 +424,33 @@ func (d *Dashboards) Request(ctx context.Context, token, sessionID string, in da
 	result.Status = status
 	result.Data = data
 	return result
+}
+
+func (d *Dashboards) activeMember(ctx context.Context, token, id string) bool {
+	if !project.ValidID(id) {
+		return false
+	}
+	after := ""
+	for {
+		res := d.station.LocalMembers(ctx, token, http.MethodGet, "", "", "", "", after, nil)
+		var page struct {
+			Items []struct {
+				ID     string `json:"user_id"`
+				Status string `json:"status"`
+			} `json:"items"`
+			Next string `json:"next"`
+		}
+		if res.Status != 200 || json.Unmarshal(res.Data, &page) != nil {
+			return false
+		}
+		for _, m := range page.Items {
+			if m.ID == id {
+				return m.Status == "active"
+			}
+		}
+		if !project.ValidID(page.Next) || page.Next <= after {
+			return false
+		}
+		after = page.Next
+	}
 }

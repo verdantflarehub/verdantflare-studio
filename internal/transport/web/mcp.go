@@ -106,7 +106,8 @@ func (s *Server) mcpHandler(c *gin.Context) {
 				return
 			}
 		}
-		result, status, e := gateway.CallVerified(c.Request.Context(), name, args, principal, c.GetHeader("X-Project-Id"))
+		ctx := mcp.WithProjectAuthority(c.Request.Context(), principal, c.GetBool("verifiedOrgAdmin"))
+		result, status, e := gateway.CallVerified(ctx, name, args, principal, c.GetHeader("X-Project-Id"))
 		if e != nil {
 			mcprpc.Reject(c.Writer, c.Request, request, status, -32603, e.Error())
 			return

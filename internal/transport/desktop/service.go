@@ -101,14 +101,14 @@ func (s *Service) MCPCall(in MCPRequest) MCPResult {
 	if gateway == nil {
 		return mcpFailure(503, id, "Service discovery unavailable")
 	}
-	principal, status := s.station.Principal(context.Background(), token, id)
+	principal, admin, status := s.station.PrincipalWithAdmin(context.Background(), token, id)
 	if status != 200 {
 		return mcpFailure(status, id, "Session verification failed")
 	}
 	if in.Name == "" || in.Arguments == nil {
 		in.Arguments = map[string]any{}
 	}
-	result, status, err := gateway.CallVerified(context.Background(), in.Name, in.Arguments, principal, in.ProjectID)
+	result, status, err := gateway.CallVerified(mcp.WithProjectAuthority(context.Background(), principal, admin), in.Name, in.Arguments, principal, in.ProjectID)
 	if err != nil {
 		if status < 400 {
 			status = 503

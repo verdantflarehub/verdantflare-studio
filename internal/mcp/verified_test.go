@@ -89,3 +89,76 @@ func TestUserBearerIsNeverADownstreamCredential(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectAuthorityIsBoundToVerifiedRequest(t *testing.T) {
+	id := func() string { return uuid.Must(uuid.NewV7()).String() }
+	p := project.Principal{OrganizationID: id(), SubjectID: id(), RequestID: id()}
+	observed := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		observed <- r.Header.Get("X-VF-Group-Admin")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": r.Header.Get("X-Request-Id"), "result": map[string]any{"content": []any{}, "structuredContent": map[string]any{"ok": true}}})
+	}))
+	defer server.Close()
+	t.Setenv("STUDIO_PROJECT_SERVICE_TOKEN", strings.Repeat("s", 32))
+	g := NewGatewayWithClient(nil)
+	g.services["project"] = ServiceRegistration{Domain: "project", Endpoint: server.URL, Tools: []ToolDefinition{{Name: "project.create"}, {Name: "project.list"}, {Name: "project.delete"}, {Name: "project.restore"}, {Name: "project.lifecycle_status"}, {Name: "project.open"}}}
+	ctx := WithProjectAuthority(t.Context(), p, true)
+	other := p
+	other.RequestID = id()
+	for _, op := range []string{"project.delete", "project.restore", "project.lifecycle_status", "project.open"} {
+		for _, caller := range []project.Principal{p, other} {
+			if _, status, err := g.CallVerified(ctx, op, map[string]any{"project_id": id()}, caller, ""); err != nil || status != 200 {
+				t.Fatal(op, status, err)
+			}
+			if (<-observed == "1") != (caller == p) {
+				t.Fatal("cross-request projection", op)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		ctx        context.Context
+		caller     project.Principal
+		tool, want string
+	}{
+		{ctx, p, "project.create", "1"},
+		{ctx, p, "project.list", "1"},
+		{ctx, other, "project.create", ""},
+		{WithProjectAuthority(ctx, p, false), p, "project.create", ""},
+		{t.Context(), p, "project.create", ""},
+	} {
+		if _, status, err := g.CallVerified(tc.ctx, tc.tool, map[string]any{}, tc.caller, ""); err != nil || status != 200 {
+			t.Fatal("request failed", status, err)
+		}
+		if got := <-observed; got != tc.want {
+			t.Fatal("administrative decision not scoped to the request")
+		}
+	}
+	for _, tc := range []struct {
+		caller project.Principal
+		want   string
+	}{
+		{p, "1"}, {other, ""},
+	} {
+		_, status, err := g.CallVerified(ctx, "project.list", map[string]any{"include_creation_groups": true, "limit": 1}, tc.caller, "")
+		if err != nil || status != 200 {
+			t.Fatal(status, err)
+		}
+		if got := <-observed; got != tc.want {
+			t.Fatal("creation groups returned the wrong caller authority")
+		}
+	}
+
+}
+
+func TestProjectAuthorityIsRestrictedToProjectAccessOperations(t *testing.T) {
+	for _, name := range []string{"project.list", "project.open", "project.create", "project.delete", "project.restore", "project.lifecycle_status"} {
+		if !needsProjectAuthority(name) {
+			t.Fatal(name)
+		}
+	}
+	for _, name := range []string{"project.commit", "project.crew_task", "world.delete", "world.list", "project.delete_all", "project.review_append"} {
+		if needsProjectAuthority(name) {
+			t.Fatal(name)
+		}
+	}
+}

@@ -8,6 +8,7 @@ import StudioAccountTab from '../components/settings/StudioAccountTab.vue'
 import StudioPreferencesTab from '../components/settings/StudioPreferencesTab.vue'
 import StudioServerTab from '../components/settings/StudioServerTab.vue'
 import StudioClientsTab from '../components/settings/StudioClientsTab.vue'
+import StudioOrganizations from '../components/settings/StudioOrganizations.vue'
 import StudioMembers from '../components/StudioMembers.vue'
 
 const host = useHostStore()
@@ -39,7 +40,7 @@ watch(
       <header class="page-heading">
         <div>
           <h1>账号与设置</h1>
-          <p>管理个人身份安全、本机内容显示偏好、Station 服务器信息、MCP 客户端密钥与团队成员。</p>
+          <p>管理个人身份安全、本机内容显示偏好、Station 服务器信息、客户端密钥、成员与项目授权。</p>
         </div>
       </header>
 
@@ -64,6 +65,9 @@ watch(
         <StudioServerTab v-else-if="activeDomain === 'server'" />
         <StudioClientsTab v-else-if="activeDomain === 'clients'" />
         <StudioMembers v-else-if="activeDomain === 'members' && isAdmin" />
+        <StudioOrganizations v-else-if="activeDomain === 'organizations' && host.connected && host.identity.user_id"
+          :key="JSON.stringify([host.identity.user_id,host.identity.organization_id,host.identity.roles])" :admin="isAdmin" :user="host.identity.user_id" />
+        <p v-else-if="activeDomain === 'organizations'">登录后查看组织。</p>
       </section>
     </div>
 

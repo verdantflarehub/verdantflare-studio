@@ -66,7 +66,11 @@ func (a *AppCenter) bindV2(ctx context.Context, token string, out Result) Result
 	if scope != view.Scope || !canReadAppCenterV2(identity) {
 		return appCenterError(403, "PERMISSION_DENIED", out.RequestID)
 	}
-	installationFacts, result := a.loadV2BindingFacts(ctx, token, out.RequestID, scope)
+	load := a.loadV2BindingFacts
+	if isDashboardMember(identity) {
+		load = a.station.fetchBindingFacts
+	}
+	installationFacts, result := load(ctx, token, out.RequestID, scope)
 	if result.Status != 200 {
 		return result
 	}
@@ -288,12 +292,12 @@ func (a *AppCenter) presentV2(ctx context.Context, all appcenter.Facts, byKey, b
 // canReadAppCenterV2 admits administrators with app:read and same-organization
 // native members to the read-only v2 view, events and open resolution. Members
 // never gain lifecycle authority: Core projects canManage=false and rejects
-// their commands, and Dashboard sessions keep their own administrator gate.
+// their commands. Dashboard sessions additionally check the content app list.
 func canReadAppCenterV2(identity identityContext) bool {
 	if slices.Contains(identity.Roles, "admin") {
 		return slices.Contains(identity.Scopes, "app:read")
 	}
-	return len(identity.Roles) == 1 && identity.Roles[0] == "member"
+	return isDashboardMember(identity)
 }
 
 func hasCatalogOCIRef(raw json.RawMessage) bool {
@@ -334,18 +338,25 @@ func firstValid(values []string, valid func(string) bool) string {
 // Installation/registration facts are read directly, without invoking the old
 // v1 card projection, presentation registry or legacy-adapter policy.
 func (a *AppCenter) loadV2BindingFacts(ctx context.Context, token, id string, scope appcenter.Scope) (appcenter.Facts, Result) {
+	facts, result := a.station.fetchBindingFacts(ctx, token, id, scope)
+	if result.Status == 200 {
+		a.syncDynamicRegistries(facts)
+	}
+	return facts, result
+}
+func (s *Station) fetchBindingFacts(ctx context.Context, token, id string, scope appcenter.Scope) (appcenter.Facts, Result) {
 	var facts appcenter.Facts
 	fail := func(status int, code string) (appcenter.Facts, Result) {
 		return facts, appCenterError(status, code, id)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.station.base+"/appcenter/v1/facts", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.base+"/appcenter/v1/facts", nil)
 	if err != nil {
 		return fail(503, "APPCENTER_DEPENDENCY_UNAVAILABLE")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("X-Request-ID", id)
 	req.Header.Set("Accept", "application/json")
-	resp, err := a.station.client.Do(req)
+	resp, err := s.client.Do(req)
 	if err != nil {
 		return fail(503, "APPCENTER_DEPENDENCY_UNAVAILABLE")
 	}
@@ -362,7 +373,7 @@ func (a *AppCenter) loadV2BindingFacts(ctx context.Context, token, id string, sc
 	if appcenter.Decode(resp.Body, "facts", 4<<20, &facts) != nil || facts.Scope != scope || facts.RequestID != id {
 		return fail(502, "APPCENTER_INVALID_FACTS")
 	}
-	a.syncDynamicRegistries(facts)
+
 	return facts, Result{Status: 200, RequestID: id}
 }
 
@@ -421,6 +432,9 @@ func (a *AppCenter) OpenV2(ctx context.Context, token string, raw []byte) Result
 		ctx, actor, auth := a.dashboards.begin(ctx, token)
 		if auth.Status != 200 {
 			return auth
+		}
+		if !ctx.Value(dashboardCredentialsKey{}).(dashboardCredentials).admin && !memberContentApp(card.AppID) {
+			return fail(403, "DASHBOARD_DENIED")
 		}
 		if (appcenter.Scope{UserID: actor.UserID, OrganizationID: actor.OrganizationID, StationID: actor.StationID, AuthorizationEpoch: actor.AuthorizationEpoch}) != view.Scope {
 			return fail(409, "APPCENTER_BINDING_CHANGED")

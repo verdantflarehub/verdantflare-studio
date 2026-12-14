@@ -51,7 +51,7 @@ if [[ "$backend_only" == false && "$target" != project && "$target" != workspace
     actual="$("${package_runner[@]}" --version)"
     [[ "$actual" == "$expected" ]] || fail "需要 pnpm $expected，当前为 $actual。"
     "${package_runner[@]}" install --frozen-lockfile
-    "${package_runner[@]}" build
+    VITE_STUDIO_VERSION="${STUDIO_VERSION:-dev}" "${package_runner[@]}" build
   )
 fi
 [[ "$target" != frontend ]] || exit 0

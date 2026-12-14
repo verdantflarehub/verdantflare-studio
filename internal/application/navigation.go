@@ -208,13 +208,23 @@ func (n *Navigation) input(ctx context.Context, token string) (navigationInput, 
 	if in.Mode != "preinstalled" || n.preferences == nil {
 		return in, "", navigationError(navigation.ErrUnavailable, requestID)
 	}
-	// Core's installation reader currently requires this platform permission.
-	if !slices.Contains(identity.Roles, "admin") || !slices.Contains(identity.Scopes, "app:read") {
+	if !canReadAppCenterV2(identity) {
 		out := Error(403, "NAVIGATION_DENIED")
 		out.RequestID = requestID
 		return in, "", out
 	}
-	if n.appCenter != nil {
+	if isDashboardMember(identity) {
+		releases, err := n.station.memberReleases(ctx, token, requestID, actor)
+		if err != nil {
+			if errors.Is(err, dashboard.ErrDenied) {
+				out := Error(403, "NAVIGATION_DENIED")
+				out.RequestID = requestID
+				return in, "", out
+			}
+			return in, "", navigationError(navigation.ErrUnavailable, requestID)
+		}
+		in.Bindings = memberNavigation(catalog, releases)
+	} else if n.appCenter != nil {
 		view, metadata, result := n.appCenter.read(ctx, token)
 		if result.Status != 200 {
 			return in, "", result

@@ -34,11 +34,23 @@ type dashboardUpload struct {
 	ContentPath string `json:"content_path"`
 }
 
+func uploadApp(source project.Source) string {
+	if source.Kind != "user_import" {
+		return ""
+	}
+	if project.ValidID(source.ProjectID) && source == (project.Source{Kind: "user_import", ProjectID: source.ProjectID}) {
+		return "project"
+	}
+	if project.ValidID(source.WorldDraftID) && source == (project.Source{Kind: "user_import", WorldDraftID: source.WorldDraftID}) {
+		return "world"
+	}
+	return ""
+}
+
 func DecodeDashboardUpload(body io.Reader) (DashboardUploadRequest, error) {
 	var in DashboardUploadRequest
 	if strictjson.Decode(body, 4096, &in) != nil || in.Mode != "prepare" || !project.ValidID(in.WriteID) ||
-		in.Source.Kind != "user_import" || !project.ValidID(in.Source.WorldDraftID) ||
-		in.Source != (project.Source{Kind: "user_import", WorldDraftID: in.Source.WorldDraftID}) ||
+		uploadApp(in.Source) == "" ||
 		in.Size < 0 || in.Size > DashboardUploadLimit || !contentHash.MatchString(in.SHA256) {
 		return in, dashboard.ErrDenied
 	}
@@ -95,7 +107,7 @@ func (d *Dashboards) prepareUpload(ctx context.Context, token, sessionID string,
 	if out.Status != 200 {
 		return upload, principal, out
 	}
-	if launch.AppID != "world" {
+	if launch.AppID != uploadApp(in.Source) {
 		return upload, principal, contentFailure(403, out.RequestID)
 	}
 	principal = project.Principal{OrganizationID: actor.OrganizationID, SubjectID: actor.UserID, RequestID: out.RequestID}
@@ -155,11 +167,11 @@ func (d *Dashboards) UploadContent(ctx context.Context, token, sessionID string,
 			return contentFailure(status, out.RequestID)
 		}
 	}
-	ctx, actor, _, check := d.contentBeginCapability(ctx, token, sessionID, "artifact.write")
+	ctx, actor, launch, check := d.contentBeginCapability(ctx, token, sessionID, "artifact.write")
 	if check.Status != 200 {
 		return check
 	}
-	if actor.OrganizationID != p.OrganizationID || actor.UserID != p.SubjectID {
+	if actor.OrganizationID != p.OrganizationID || actor.UserID != p.SubjectID || launch.AppID != uploadApp(in.Source) {
 		return contentFailure(403, out.RequestID)
 	}
 	data, status := uploadCall(ctx, g, p, map[string]any{"mode": "commit", "upload_id": u.UploadID})
@@ -173,7 +185,7 @@ func (d *Dashboards) UploadContent(ctx context.Context, token, sessionID string,
 		return contentFailure(503, out.RequestID)
 	}
 	v := reply.Version
-	if !v.ContentRef.Valid() || v.SchemaVersion != 2 || v.OrganizationID != p.OrganizationID || v.Source != in.Source ||
+	if !v.ContentRef.Valid() || v.SchemaVersion != 2 || v.OrganizationID != p.OrganizationID || v.CreatedBy != p.SubjectID || v.Source != in.Source ||
 		v.Size != in.Size || v.SHA256 != in.SHA256 || v.MIME != in.MIME || v.ArtifactID != u.ArtifactID || v.VersionID != u.VersionID {
 		return contentFailure(503, out.RequestID)
 	}

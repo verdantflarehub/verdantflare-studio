@@ -113,11 +113,16 @@ func TestDashboardInstallationReaderUsesVerifiedRequestCredentials(t *testing.T)
 
 func dashboardListFixture(t *testing.T) *dashboardServiceFixture {
 	t.Helper()
+	return dashboardListFixtureForApp(t, "sample")
+}
+func dashboardListFixtureForApp(t *testing.T, app string) *dashboardServiceFixture {
+	t.Helper()
 	f := newDashboardServiceFixture(t)
+	f.installation.AppID = app
 	registration := dashboard.Registry{SchemaVersion: 1, Releases: []dashboard.RegisteredRelease{{
 		AppID: f.installation.AppID, AppVersion: f.installation.AppVersion, DeclarationDigest: "sha256:" + strings.Repeat("a", 64), ArtifactDigest: "sha256:" + strings.Repeat("b", 64),
-		AppAPIPolicyRef: "sample-v1", Grants: []string{"app.request"}, Rules: []dashboard.Rule{},
-		Backend: dashboard.Backend{Origin: "http://sample.apps.svc.cluster.local", TokenEnv: "STUDIO_APP_SAMPLE_TOKEN", DeclarationPath: "/declaration", IndexPath: "/index", AssetPath: "/assets/", AssetPrefix: "dashboard/"},
+		AppAPIPolicyRef: app + "-v1", Grants: []string{"app.request"}, Rules: []dashboard.Rule{},
+		Backend: dashboard.Backend{Origin: "http://" + app + ".apps.svc.cluster.local", TokenEnv: "STUDIO_APP_" + strings.ToUpper(app) + "_TOKEN", DeclarationPath: "/declaration", IndexPath: "/index", AssetPath: "/assets/", AssetPrefix: "dashboard/"},
 	}}}
 	data, err := json.Marshal(registration)
 	if err != nil {
@@ -530,5 +535,16 @@ func TestDashboardOpenSessionReturnsAppStoppedAfterStopAcrossInspectAndRequests(
 	}
 }
 
-
-
+func TestNativeMemberDashboardDoesNotRequireInstallationManagement(t *testing.T) {
+	f := newDashboardServiceFixture(t)
+	f.identity.Roles = []string{"member"}
+	f.identity.Scopes = []string{"identity:read"}
+	ctx, _, res := f.service.begin(context.Background(), "test-session")
+	if res.Status != 200 {
+		t.Fatalf("member identity rejected %d", res.Status)
+	}
+	cred := ctx.Value(dashboardCredentialsKey{}).(dashboardCredentials)
+	if cred.admin || cred.canManage {
+		t.Fatal("member became administrator")
+	}
+}

@@ -440,6 +440,12 @@ func (s *RegisteredSource) internalRequest(ctx context.Context, actor Actor, bac
 	req.Header.Set("X-User-Id", actor.UserID)
 	req.Header.Set("X-Organization-Id", actor.OrganizationID)
 	req.Header.Set("X-Station-Id", actor.StationID)
+	switch path {
+	case "/api/v1/project/collaboration", "/api/v1/project/create", "/api/v1/project/list", "/api/v1/project/open", "/api/v1/project/delete", "/api/v1/project/restore", "/api/v1/project/lifecycle_status":
+		if method == "POST" && ctx.Value(groupAdminKey{}) == true {
+			req.Header.Set("X-VF-Group-Admin", "1")
+		}
+	}
 	req.Header.Set("X-Request-Id", uuid.Must(uuid.NewV7()).String())
 	req.Header.Set("Accept", mime)
 	if IncludeNSFW(ctx) {
@@ -547,3 +553,9 @@ func (s *RegisteredSource) Asset(ctx context.Context, actor Actor, binding Bindi
 }
 
 var _ Source = (*RegisteredSource)(nil)
+
+type groupAdminKey struct{}
+
+func WithVerifiedGroupAdmin(ctx context.Context, admin bool) context.Context {
+	return context.WithValue(ctx, groupAdminKey{}, admin)
+}

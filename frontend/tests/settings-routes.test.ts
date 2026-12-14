@@ -27,11 +27,11 @@ test('isSettingsPath enforces exact /settings or /settings/ segment boundary', (
 test('visibleSettingsTabs hides members tab for non-admin sessions', () => {
   assert.deepEqual(
     visibleSettingsTabs(true).map(t => t.domain),
-    ['account', 'preferences', 'server', 'clients', 'members'],
+    ['account', 'preferences', 'server', 'clients', 'members', 'organizations'],
   )
   assert.deepEqual(
     visibleSettingsTabs(false).map(t => t.domain),
-    ['account', 'preferences', 'server', 'clients'],
+    ['account', 'preferences', 'server', 'clients', 'organizations'],
   )
 })
 

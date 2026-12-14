@@ -52,6 +52,7 @@ func (g *uploadGatewayStub) CallVerified(_ context.Context, name string, args ma
 	g.u.State = "committed"
 	v := g.version
 	v.OrganizationID = p.OrganizationID
+	v.CreatedBy = p.SubjectID
 	if g.mutate != nil {
 		g.mutate(&v)
 	}
@@ -133,7 +134,7 @@ func TestDashboardUploadRejectsInvalidBytesAndRevocation(t *testing.T) {
 }
 
 func TestDashboardUploadRejectsWrongReceiptAndDestination(t *testing.T) {
-	for _, mutate := range []func(*project.ContentVersion){func(v *project.ContentVersion) { v.Size++ }, func(v *project.ContentVersion) { v.SHA256 = strings.Repeat("0", 64) }, func(v *project.ContentVersion) { v.Source.WorldDraftID = uuid.Must(uuid.NewV7()).String() }, func(v *project.ContentVersion) { v.OrganizationID = uuid.Must(uuid.NewV7()).String() }, func(v *project.ContentVersion) { v.VersionID = uuid.Must(uuid.NewV7()).String() }} {
+	for _, mutate := range []func(*project.ContentVersion){func(v *project.ContentVersion) { v.CreatedBy = uuid.Must(uuid.NewV7()).String() }, func(v *project.ContentVersion) { v.Size++ }, func(v *project.ContentVersion) { v.SHA256 = strings.Repeat("0", 64) }, func(v *project.ContentVersion) { v.Source.WorldDraftID = uuid.Must(uuid.NewV7()).String() }, func(v *project.ContentVersion) { v.OrganizationID = uuid.Must(uuid.NewV7()).String() }, func(v *project.ContentVersion) { v.VersionID = uuid.Must(uuid.NewV7()).String() }} {
 		f, s, _, g, b := uploadFixture(t)
 		g.mutate = mutate
 		if out := f.service.UploadContent(context.Background(), "test-session", s, g.in, bytes.NewReader(b), int64(len(b)), g); out.Status == 200 {
@@ -182,5 +183,34 @@ func TestDashboardUploadRequiresWorldAndWriteGrant(t *testing.T) {
 				t.Fatal("unauthorized prepare reached Artifact")
 			}
 		})
+	}
+}
+
+func TestProjectImportUsesOriginalProjectOnly(t *testing.T) {
+	for _, app := range []string{"world", "project"} {
+		f, _, source, g, data := uploadFixture(t)
+		source.binding.AppID, source.binding.Declaration.AppID = app, app
+		g.in.Source = project.Source{Kind: "user_import", ProjectID: uuid.Must(uuid.NewV7()).String()}
+		g.version.Source = g.in.Source
+		ctx, actor, _ := f.service.begin(context.Background(), "test-session")
+		launch, err := f.service.resolver.Open(ctx, actor, f.installation.InstallationID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := f.service.UploadContent(ctx, "test-session", launch.DashboardSessionID, g.in, bytes.NewReader(data), int64(len(data)), g)
+		if app == "world" {
+			if out.Status != 403 || g.prepares != 0 {
+				t.Fatal("mixed project and world scopes")
+			}
+			continue
+		}
+		if out.Status != 200 || g.commits != 1 {
+			t.Fatal("project upload", out.Status)
+		}
+		g.mutate = func(v *project.ContentVersion) { v.Source.ProjectID = uuid.Must(uuid.NewV7()).String() }
+		out = f.service.UploadContent(ctx, "test-session", launch.DashboardSessionID, g.in, bytes.NewReader(data), int64(len(data)), g)
+		if out.Status == 200 {
+			t.Fatal("wrong project receipt")
+		}
 	}
 }

@@ -9,7 +9,8 @@ import { after, test } from 'node:test'
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const compiled = mkdtempSync(join(tmpdir(), 'vf-project-reads-test-'))
 after(() => rmSync(compiled, { recursive: true, force: true }))
-execFileSync(process.execPath, [join(frontend, 'node_modules/typescript/bin/tsc'), join(frontend, 'src/platform/project-reads.ts'), '--outDir', compiled, '--target', 'es2022', '--module', 'commonjs', '--strict'], { stdio: 'pipe' })
+// Match tsconfig.json so unrelated ancestor @types packages cannot change this browser-only test.
+execFileSync(process.execPath, [join(frontend, 'node_modules/typescript/bin/tsc'), join(frontend, 'src/platform/project-reads.ts'), '--outDir', compiled, '--target', 'es2022', '--module', 'commonjs', '--strict', '--types', 'vite/client'], { stdio: 'pipe' })
 const { ProjectReads } = createRequire(import.meta.url)(join(compiled, 'project-reads.js'))
 const tick = () => new Promise(resolve => setImmediate(resolve))
 test('many material reads remain bounded, drain in order, and return every result', async () => {

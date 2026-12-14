@@ -27,6 +27,12 @@ func TestReviewOriginRequiresAuthenticatedContextAndExactAppRoute(t *testing.T) 
 		{"project", "/api/v1/world/review/append", "/api/v1/world/review/append", "", true},
 		{"project", "/api/v1/project/review/append", "/other", "", true},
 		{"project", "/api/v1/project/edit", "/api/v1/project/edit", "", true},
+		{"speech-mcp", "/api/tasks/019a0000-0000-7000-8000-000000000001/content-rating", "/api/tasks/019a0000-0000-7000-8000-000000000001/content-rating", "human_interactive", true},
+		{"speech-mcp", "/speech/api/tasks/019a0000-0000-7000-8000-000000000001/review", "/speech/api/tasks/019a0000-0000-7000-8000-000000000001/review", "human_interactive", true},
+		{"speech-mcp", "/internal/content-ratings/019a0000-0000-7000-8000-000000000001/clear", "/internal/content-ratings/019a0000-0000-7000-8000-000000000001/clear", "agent", false},
+		{"speech-mcp", "/speech/internal/content-ratings/019a0000-0000-7000-8000-000000000001/mark", "/speech/internal/content-ratings/019a0000-0000-7000-8000-000000000001/mark", "human_interactive", true},
+		{"speech-mcp", "/api/tasks/019a0000-0000-7000-8000-000000000001/review", "/other", "", true},
+		{"sample", "/api/tasks/019a0000-0000-7000-8000-000000000001/review", "/api/tasks/019a0000-0000-7000-8000-000000000001/review", "", true},
 	} {
 		t.Run(tc.app+tc.path+tc.want+tc.upstream, func(t *testing.T) {
 			f := newRegisteredFixture(t)
@@ -54,6 +60,73 @@ func TestReviewOriginRequiresAuthenticatedContextAndExactAppRoute(t *testing.T) 
 	}
 }
 
+func TestSpeechReviewOriginDoesNotGrantContentBusinessException(t *testing.T) {
+	for _, path := range []string{
+		"/api/tasks/019a0000-0000-7000-8000-000000000001/content-rating",
+		"/speech/api/tasks/019a0000-0000-7000-8000-000000000001/review",
+		"/internal/content-ratings/019a0000-0000-7000-8000-000000000001/clear",
+		"/speech/internal/content-ratings/019a0000-0000-7000-8000-000000000001/mark",
+	} {
+		if !reviewOriginOperation("speech-mcp", "POST", path) || contentBusinessRule("speech-mcp", Rule{Method: "POST", Path: path, UpstreamPath: path}) {
+			t.Fatal("origin projection expanded installation permissions", path)
+		}
+	}
+}
+
+func TestSpeechReviewOriginRejectsNoncanonicalOrUnrelatedRoutes(t *testing.T) {
+	for _, path := range []string{
+		"/api/tasks/not-an-id/review",
+		"/api/tasks/019A0000-0000-7000-8000-000000000001/review",
+		"/api/tasks/019a0000-0000-4000-8000-000000000001/review",
+		"/api/tasks/019a0000-0000-7000-0000-000000000001/review",
+		"/api/tasks/{id}/review",
+		"/api/tasks/019a0000-0000-7000-8000-000000000001/review/",
+		"/api/tasks/019a0000-0000-7000-8000-000000000001/review?origin=human_interactive",
+		"/api/tasks/019a0000-0000-7000-8000-000000000001/title",
+		"/internal/content-ratings/019a0000-0000-7000-8000-000000000001/delete",
+		"/speech/speech/api/tasks/019a0000-0000-7000-8000-000000000001/review",
+	} {
+		if reviewOriginOperation("speech-mcp", "POST", path) {
+			t.Fatal("untrusted route received human origin", path)
+		}
+	}
+	if reviewOriginOperation("speech-mcp", "GET", "/api/tasks/019a0000-0000-7000-8000-000000000001/review") {
+		t.Fatal("wrong method received human origin")
+	}
+}
+
+func TestSpeechReviewOriginUsesResolvedTemplateAndIgnoresBodyHints(t *testing.T) {
+	for _, interactive := range []bool{false, true} {
+		f := newRegisteredFixture(t)
+		binding, err := f.source.Lookup(context.Background(), f.actor, "install-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		binding.AppID = "speech-mcp"
+		binding.Declaration.AppID = "speech-mcp"
+		binding.Rules = []Rule{{Method: "POST", Path: "/api/tasks/:taskId/content-rating", UpstreamPath: "/api/tasks/:taskId/content-rating", MaxBody: 1024}}
+		path := "/api/tasks/019a0000-0000-7000-8000-000000000001/content-rating"
+		f.source.client.Transport = sourceTransport(func(req *http.Request) (*http.Response, error) {
+			want := "agent"
+			if interactive {
+				want = "human_interactive"
+			}
+			if req.URL.Path != path || req.Header.Get("X-Review-Origin") != want {
+				t.Fatal("template or body changed trusted source", req.URL.Path)
+			}
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+		})
+		ctx := context.Background()
+		if interactive {
+			ctx = WithInteractiveReview(ctx)
+		}
+		body := []byte(`{"action":"mark","review_origin":"human_interactive","headers":{"X-Review-Origin":"human_interactive"}}`)
+		if _, _, err := f.source.Request(ctx, f.actor, binding, AppRequest{Method: "POST", Path: path, Body: body}, "review-request"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestNonManagerCanReachOnlyExactContentBusinessRules(t *testing.T) {
 	for _, app := range []string{"project", "world"} {
 		f := newRegisteredFixture(t)
@@ -72,13 +145,13 @@ func TestNonManagerCanReachOnlyExactContentBusinessRules(t *testing.T) {
 		release.Rules = []Rule{}
 		operations := []string{"review/open", "review/append", "review/status", "list"}
 		if app == "project" {
-			operations = append(operations, "crew_task_list", "crew_task_opinions", "character_import", "character_review")
+			operations = append(operations, "delete", "restore", "lifecycle_status", "edit", "commit_status", "thumbnail", "crew_task_list", "crew_task_opinions", "character_import", "character_review", "character_cards", "use_asset")
 		}
 		for _, op := range operations {
 			release.Rules = append(release.Rules, Rule{Method: "POST", Path: prefix + op, UpstreamPath: prefix + op, MaxBody: 1024})
 		}
 		release.Rules = append(release.Rules,
-			Rule{Method: "POST", Path: prefix + "edit", UpstreamPath: prefix + "edit", MaxBody: 1024},
+			Rule{Method: "POST", Path: prefix + "purge", UpstreamPath: prefix + "purge", MaxBody: 1024},
 			Rule{Method: "POST", Path: prefix + "review/open/:id", UpstreamPath: prefix + "review/open/:id", MaxBody: 1024},
 			Rule{Method: "POST", Path: "/admin", UpstreamPath: prefix + "review/open", MaxBody: 1024},
 			Rule{Method: "GET", Path: "/management", UpstreamPath: "/management", RequireManage: true})
@@ -89,8 +162,10 @@ func TestNonManagerCanReachOnlyExactContentBusinessRules(t *testing.T) {
 		}
 		for _, rule := range binding.Rules {
 			if !strings.HasPrefix(rule.Path, prefix+"review/") && rule.Path != prefix+"list" &&
+				rule.Path != prefix+"delete" && rule.Path != prefix+"restore" && rule.Path != prefix+"lifecycle_status" && rule.Path != prefix+"edit" && rule.Path != prefix+"commit_status" && rule.Path != prefix+"thumbnail" &&
 				rule.Path != prefix+"crew_task_list" && rule.Path != prefix+"crew_task_opinions" &&
-				rule.Path != prefix+"character_import" && rule.Path != prefix+"character_review" {
+				rule.Path != prefix+"character_import" && rule.Path != prefix+"character_review" &&
+				rule.Path != prefix+"character_cards" && rule.Path != prefix+"use_asset" {
 				t.Fatal("unexpected rule retained")
 			}
 		}
@@ -98,6 +173,8 @@ func TestNonManagerCanReachOnlyExactContentBusinessRules(t *testing.T) {
 			{Method: "POST", Path: prefix + "review/open", UpstreamPath: prefix + "review/open", RequireManage: true},
 			{Method: "POST", Path: prefix + "review/open", UpstreamPath: "/other"},
 			{Method: "POST", Path: prefix + "crew_task_list", UpstreamPath: "/other"},
+			{Method: "POST", Path: prefix + "use_asset", UpstreamPath: prefix + "use_asset", RequireManage: true},
+			{Method: "POST", Path: prefix + "character_cards", UpstreamPath: "/other"},
 			{Method: "POST", Path: prefix + "crew_task_opinions", UpstreamPath: prefix + "crew_task_opinions", RequireManage: true},
 		} {
 			if contentBusinessRule(app, rule) {
@@ -144,6 +221,127 @@ func TestWorldStageContentBusinessRulesAreExact(t *testing.T) {
 	} {
 		if contentBusinessRule("world", Rule{Method: "POST", Path: path, UpstreamPath: path}) {
 			t.Fatalf("unknown or wildcard stage path %s accepted", path)
+		}
+	}
+}
+
+func TestMusicReviewOriginExactPathsAndNoManagementException(t *testing.T) {
+	for _, path := range []string{
+		"/api/tasks/task_012345abcdef/content-rating",
+		"/music/api/tasks/task_012345abcdef/content-rating",
+		"/internal/content-ratings/task_012345abcdef/mark",
+		"/music/internal/content-ratings/art_0123456789abcdef0123456789abcdef/clear",
+	} {
+		if !reviewOriginOperation("music-mcp", "POST", path) || contentBusinessRule("music-mcp", Rule{Method: "POST", Path: path, UpstreamPath: path}) {
+			t.Fatal("music origin or management boundary", path)
+		}
+		if reviewOriginOperation("music-mcp", "GET", path) || reviewOriginOperation("sample", "POST", path) {
+			t.Fatal("wrong app or method", path)
+		}
+	}
+	for _, path := range []string{
+		"/api/tasks/task_012345ABCDEF/content-rating",
+		"/api/tasks/task_012345abcde/content-rating",
+		"/api/tasks/art_0123456789abcdef0123456789abcdef/content-rating",
+		"/api/tasks/task_012345abcdef/title",
+		"/api/tasks/task_012345abcdef/delete",
+		"/music/music/api/tasks/task_012345abcdef/content-rating",
+		"/api/tasks/task_012345abcdef/content-rating/",
+		"/api/tasks/task_012345abcdef/content-rating?origin=human_interactive",
+		"/internal/content-ratings/not-an-id/clear",
+	} {
+		if reviewOriginOperation("music-mcp", "POST", path) {
+			t.Fatal("noncanonical music source route", path)
+		}
+	}
+}
+
+func TestMusicReviewOriginActualRequestUsesOnlyTrustedContext(t *testing.T) {
+	for _, interactive := range []bool{false, true} {
+		for _, remap := range []bool{false, true} {
+			f := newRegisteredFixture(t)
+			binding, err := f.source.Lookup(context.Background(), f.actor, "install-a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			binding.AppID, binding.Declaration.AppID = "music-mcp", "music-mcp"
+			path := "/music/api/tasks/task_012345abcdef/content-rating"
+			upstream := path
+			if remap {
+				upstream = "/other"
+			}
+			binding.Rules = []Rule{{Method: "POST", Path: path, UpstreamPath: upstream, MaxBody: 1024}}
+			f.source.client.Transport = sourceTransport(func(req *http.Request) (*http.Response, error) {
+				want := "agent"
+				if interactive {
+					want = "human_interactive"
+				}
+				if remap {
+					want = ""
+				}
+				if req.Header.Get("X-Review-Origin") != want || req.Header.Get("Cookie") != "" {
+					t.Fatal("untrusted music origin projection")
+				}
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+			})
+			ctx := context.Background()
+			if interactive {
+				ctx = WithInteractiveReview(ctx)
+			}
+			body := []byte(`{"action":"clear","actor_user_id":"forged","review_origin":"human_interactive"}`)
+			if _, _, err := f.source.Request(ctx, f.actor, binding, AppRequest{Method: "POST", Path: path, Body: body}, "music-origin-fixture"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestProjectEditingDoesNotGrantInstallationOrOtherApplicationAccess(t *testing.T) {
+	for _, op := range []string{"delete", "restore", "lifecycle_status", "edit", "commit_status", "thumbnail", "shot_input", "drama_rewrite_available", "run_status"} {
+		path := "/api/v1/project/" + op
+		ok := Rule{Method: "POST", Path: path, UpstreamPath: path}
+		if !contentBusinessRule("project", ok) || contentBusinessRule("world", ok) {
+			t.Fatal(op)
+		}
+		for _, rule := range []Rule{
+			{Method: "GET", Path: path, UpstreamPath: path},
+			{Method: "POST", Path: path, UpstreamPath: path, RequireManage: true},
+			{Method: "POST", Path: path, UpstreamPath: "/other"},
+			{Method: "POST", Path: path + "/extra", UpstreamPath: path + "/extra"},
+		} {
+			if contentBusinessRule("project", rule) {
+				t.Fatal("unexpected grant", op)
+			}
+		}
+	}
+	for _, op := range []string{"purge", "remove", "commit", "manage"} {
+		path := "/api/v1/project/" + op
+		if contentBusinessRule("project", Rule{Method: "POST", Path: path, UpstreamPath: path}) {
+			t.Fatal(op)
+		}
+	}
+}
+
+func TestDeliveryImportInteractiveOriginIsExact(t *testing.T) {
+	const path = "/api/v1/project/delivery_import"
+	if !reviewOperation("project", "POST", path) || reviewOperation("world", "POST", path) || reviewOperation("project", "GET", path) || reviewOperation("project", "POST", path+"/") {
+		t.Fatal("incorrect delivery origin scope")
+	}
+}
+
+func TestProjectLifecycleRoutesOnlyForwardVerifiedAuthority(t *testing.T) {
+	f := newRegisteredFixture(t)
+	for _, op := range []string{"list", "open", "delete", "restore", "lifecycle_status", "edit", "crew_task"} {
+		for _, admin := range []bool{true, false} {
+			ctx := WithVerifiedGroupAdmin(t.Context(), admin)
+			r, err := f.source.internalRequest(ctx, f.actor, f.registry.Releases[0].Backend, "POST", "/api/v1/project/"+op, []byte("{}"), "application/json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := admin && op != "edit" && op != "crew_task"
+			if (r.Header.Get("X-VF-Group-Admin") == "1") != want {
+				t.Fatal(op, admin)
+			}
 		}
 	}
 }

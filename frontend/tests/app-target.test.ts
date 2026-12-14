@@ -127,19 +127,32 @@ test('appcenter return navigation supports plain root and ?app=<appId> filter wh
   }
 })
 
-test('frontend version guard stays aligned with package.json and buildinfo and reloads at most once per target build', () => {
-  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
+test('frontend and server use the same injected release version, local builds default to dev', () => {
   const buildInfo = readFileSync(new URL('../../internal/buildinfo/version.go', import.meta.url), 'utf8')
-  assert.equal(STUDIO_FRONTEND_VERSION, pkg.version)
-  assert.match(buildInfo, new RegExp(`Version\\s*=\\s*"${STUDIO_FRONTEND_VERSION.replaceAll('.', '\\.')}"`))
+  const script = readFileSync(new URL('../../scripts/build.sh', import.meta.url), 'utf8')
+  const stages = readFileSync(new URL('../../Dockerfile', import.meta.url), 'utf8')
+  assert.equal(STUDIO_FRONTEND_VERSION, 'dev')
+  assert.match(buildInfo, /Version\s*=\s*"dev"/)
+  assert.ok(script.includes('VITE_STUDIO_VERSION="${STUDIO_VERSION:-dev}"'))
+  assert.ok(script.includes('$buildinfo.Version=$STUDIO_VERSION'))
+  for (const name of ['frontend', 'backend']) {
+    const stage = stages.split(/^FROM /m).find(s => s.includes(' AS '+name+'\n'))!
+    assert.match(stage, /ARG STUDIO_VERSION=\s*[^]*RUN bash .*build.sh/)
+  }
+  assert.equal(hasServerBuildSkew('dev', '0.5.999'), false)
+  assert.equal(hasServerBuildSkew('0.5.998', 'dev'), false)
+  assert.equal(hasServerBuildSkew('0.5.999', '0.5.999'), false)
+  assert.equal(hasServerBuildSkew('0.5.998', '0.5.999'), true)
+})
 
-  assert.equal(hasServerBuildSkew(STUDIO_FRONTEND_VERSION, STUDIO_FRONTEND_VERSION), false)
-  assert.equal(hasServerBuildSkew(STUDIO_FRONTEND_VERSION, '0.5.999'), true)
-  assert.equal(hasServerBuildSkew(STUDIO_FRONTEND_VERSION, 'dev'), false)
-
+test('reload at most once per target build and only with a durable ticket', () => {
   const store = new Map<string, string>()
   const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v) } }
-  assert.equal(consumeBuildReloadTicket('0.5.999', storage), true)
-  assert.equal(consumeBuildReloadTicket('0.5.999', storage), false)
-  assert.equal(consumeBuildReloadTicket('0.6.000', storage), true)
+  const take = (version: string) => consumeBuildReloadTicket(version, storage, '0.5.998')
+  assert.equal(take('0.5.999'), true)
+  assert.equal(take('0.5.999'), false)
+  assert.equal(take('0.6.000'), true)
+  for (const setItem of [() => {}, () => { throw Error('storage denied') }]) {
+    assert.equal(consumeBuildReloadTicket('0.6.001', { getItem: () => null, setItem }, '0.5.998'), false)
+  }
 })

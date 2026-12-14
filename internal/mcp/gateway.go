@@ -308,6 +308,25 @@ func (g *Gateway) videoOperatorProject(ctx context.Context, name string, args ma
 	return snapshot.ProjectID, http.StatusOK, nil
 }
 
+type projectAdminKey struct{}
+
+func needsProjectAuthority(name string) bool {
+	switch name {
+	case "project.list", "project.open", "project.create", "project.delete", "project.restore", "project.lifecycle_status":
+		return true
+	}
+	return false
+}
+
+// Bind an administrator decision to a single freshly verified caller and request.
+// Opaque device credentials never carry administrative roles.
+func WithProjectAuthority(ctx context.Context, p project.Principal, admin bool) context.Context {
+	if !admin {
+		p = project.Principal{}
+	}
+	return context.WithValue(ctx, projectAdminKey{}, p)
+}
+
 func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string]any, p project.Principal, projectHeader string) (any, int, error) {
 	if !p.Valid() {
 		return nil, 403, errors.New("verified identity required")
@@ -401,7 +420,11 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	} else if projectID == "" {
 		projectID = "prj_studio_default"
 	}
-	return g.call(ctx, name, args, map[string]string{"X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID, "X-Project-Id": projectID})
+	headers := map[string]string{"X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID, "X-Project-Id": projectID}
+	if needsProjectAuthority(name) && ctx.Value(projectAdminKey{}) == p {
+		headers["X-VF-Group-Admin"] = "1"
+	}
+	return g.call(ctx, name, args, headers)
 }
 func (g *Gateway) call(ctx context.Context, name string, args map[string]any, headers map[string]string) (any, int, error) {
 	return g.callVersion(ctx, name, args, headers, "")
@@ -482,6 +505,9 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	// MCP calls must never expose or forward X-VF-Include-NSFW.
 	req.Header.Del("X-VF-Include-NSFW")
+	if needsProjectAuthority(name) && headers["X-VF-Group-Admin"] == "1" {
+		req.Header.Set("X-VF-Group-Admin", "1")
+	}
 	for _, key := range []string{"X-User-Id", "X-Organization-Id", "X-Project-Id", "X-Request-Id"} {
 		if headers[key] != "" {
 			req.Header.Set(key, headers[key])
