@@ -59,8 +59,10 @@ type Gateway struct {
 	mu                  sync.RWMutex
 	services            map[string]ServiceRegistration
 	installedFacts      map[string]InstalledAppFact
-	knownReleaseApps    map[string]bool
-	knownDeclaredOwners map[string]string
+	knownReleaseApps     map[string]bool
+	knownReleaseServices map[string]string
+	knownDeclaredOwners  map[string]string
+	knownExplicitApps    map[string]bool
 	stoppedApps         map[string]bool
 	toolTombstones      map[string]string
 	watchLostAt         time.Time

@@ -88,12 +88,16 @@ func (g *Gateway) UpdateInstalledFacts(facts []InstalledAppFact) {
 	if g.knownReleaseApps == nil {
 		g.knownReleaseApps = make(map[string]bool)
 	}
+	if g.knownReleaseServices == nil {
+		g.knownReleaseServices = make(map[string]string)
+	}
 	if g.knownDeclaredOwners == nil {
 		g.knownDeclaredOwners = make(map[string]string)
 	}
 	for appID, f := range next {
-		if strings.TrimSpace(f.MCPService) != "" {
+		if svc := strings.TrimSpace(f.MCPService); svc != "" {
 			g.knownReleaseApps[appID] = true
+			g.knownReleaseServices[svc] = appID
 			for _, toolName := range f.MCPTools {
 				g.knownDeclaredOwners[toolName] = appID
 			}
@@ -145,6 +149,29 @@ func endpointMatchesDeclaredService(rawEndpoint, declaredService string) bool {
 		return false
 	}
 	return host == svc+".verdantflare-app.svc.cluster.local" || host == svc
+}
+
+func inClusterServiceEndpointMatches(rawEndpoint, declaredService string) bool {
+	if strings.Contains(declaredService, "://") {
+		return false
+	}
+	u, err := url.Parse(rawEndpoint)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	svc := strings.ToLower(strings.TrimSpace(declaredService))
+	if host == "" || svc == "" {
+		return false
+	}
+	return host == svc+".verdantflare-app.svc.cluster.local"
+}
+
+func (r ServiceRegistration) hasExplicitIdentity() bool {
+	return strings.TrimSpace(r.AppID) != "" ||
+		strings.TrimSpace(r.AppIDCamel) != "" ||
+		strings.TrimSpace(r.InstallationID) != "" ||
+		strings.TrimSpace(r.InstallationIDCamel) != ""
 }
 
 func (r ServiceRegistration) resolvedAppID() string {
@@ -227,6 +254,15 @@ func (g *Gateway) resolveToolTableLocked() map[string]resolvedToolRoute {
 		}
 	}
 
+	if g.knownExplicitApps == nil {
+		g.knownExplicitApps = make(map[string]bool)
+	}
+	for _, reg := range g.services {
+		if strings.TrimSpace(reg.AppID) != "" || strings.TrimSpace(reg.AppIDCamel) != "" {
+			g.knownExplicitApps[reg.resolvedAppID()] = true
+		}
+	}
+
 	keys := make([]string, 0, len(g.services))
 	for k := range g.services {
 		keys = append(keys, k)
@@ -238,6 +274,39 @@ func (g *Gateway) resolveToolTableLocked() map[string]resolvedToolRoute {
 		reg := g.services[key]
 		fact, hasFact := g.installedFacts[key]
 		hasRelease := hasFact && strings.TrimSpace(fact.MCPService) != ""
+		boundByInClusterService := false
+		if !hasRelease && !reg.hasExplicitIdentity() {
+			var matchedFact InstalledAppFact
+			matchCount := 0
+			for _, candidate := range g.installedFacts {
+				if candidate.State != "installed" || strings.TrimSpace(candidate.MCPService) == "" || g.knownExplicitApps[candidate.AppID] {
+					continue
+				}
+				if inClusterServiceEndpointMatches(reg.Endpoint, candidate.MCPService) {
+					matchedFact = candidate
+					matchCount++
+				}
+			}
+			if matchCount == 1 {
+				fact = matchedFact
+				hasFact = true
+				hasRelease = true
+				boundByInClusterService = true
+			} else if matchCount == 0 {
+				revoked := false
+				for knownSvc, knownApp := range g.knownReleaseServices {
+					if inClusterServiceEndpointMatches(reg.Endpoint, knownSvc) {
+						if cur, ok := g.installedFacts[knownApp]; !ok || cur.State != "installed" {
+							revoked = true
+							break
+						}
+					}
+				}
+				if revoked {
+					continue
+				}
+			}
+		}
 
 		// If this app was previously managed by a release declaration and is now
 		// uninstalled/removed, reject its runtime registration immediately.
@@ -249,7 +318,7 @@ func (g *Gateway) resolveToolTableLocked() map[string]resolvedToolRoute {
 			if fact.State != "installed" {
 				continue
 			}
-			if reg.resolvedAppID() != fact.AppID || reg.resolvedInstallationID() != fact.InstallationID {
+			if !boundByInClusterService && (reg.resolvedAppID() != fact.AppID || reg.resolvedInstallationID() != fact.InstallationID) {
 				g.logWarning("mcp registration identity mismatch", "key", key, "regAppId", reg.resolvedAppID(), "factAppId", fact.AppID, "regInstallationId", reg.resolvedInstallationID(), "factInstallationId", fact.InstallationID)
 				continue
 			}
@@ -261,6 +330,10 @@ func (g *Gateway) resolveToolTableLocked() map[string]resolvedToolRoute {
 			for _, t := range fact.MCPTools {
 				allowedTools[t] = true
 			}
+			ownerKey := key
+			if boundByInClusterService && strings.TrimSpace(fact.AppID) != "" {
+				ownerKey = fact.AppID
+			}
 			for _, tool := range reg.Tools {
 				if !allowedTools[tool.Name] {
 					g.logWarning("mcp registration reported undeclared tool; dropping", "key", key, "tool", tool.Name)
@@ -268,14 +341,16 @@ func (g *Gateway) resolveToolTableLocked() map[string]resolvedToolRoute {
 				}
 				if existing, dup := routes[tool.Name]; dup {
 					if existing.hasRelease {
-						g.logWarning("conflicting release-declared MCP tool; rejecting conflict", "tool", tool.Name, "ownerA", existing.ownerKey, "ownerB", key)
-						delete(routes, tool.Name)
+						if existing.ownerKey != ownerKey {
+							g.logWarning("conflicting release-declared MCP tool; rejecting conflict", "tool", tool.Name, "ownerA", existing.ownerKey, "ownerB", ownerKey)
+							delete(routes, tool.Name)
+						}
 						continue
 					}
-					g.logWarning("release-declared MCP tool overrides legacy registration", "tool", tool.Name, "legacy", existing.ownerKey, "owner", key)
+					g.logWarning("release-declared MCP tool overrides legacy registration", "tool", tool.Name, "legacy", existing.ownerKey, "owner", ownerKey)
 				}
 				routes[tool.Name] = resolvedToolRoute{
-					ownerKey:   key,
+					ownerKey:   ownerKey,
 					service:    reg,
 					tool:       tool,
 					hasRelease: true,

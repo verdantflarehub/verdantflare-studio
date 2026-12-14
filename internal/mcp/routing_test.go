@@ -537,3 +537,86 @@ func TestGatewayFullLoadVsWatchReconnectParity_S4(t *testing.T) {
 	close(stream2)
 	<-done
 }
+
+func TestGatewayBindsLegacyDomainKeyedInClusterMCPHubs(t *testing.T) {
+	gw := NewGatewayWithClient(nil)
+	gw.UpdateInstalledFacts([]InstalledAppFact{
+		{
+			AppID:          "speech-mcp",
+			InstallationID: "01a15ac5-f8e8-7689-8adc-4099335fddcf",
+			AppVersion:     "0.2.18",
+			State:          "installed",
+			MCPService:     "speech-mcp-server",
+			MCPTools:       []string{"speech.create", "speech.list"},
+		},
+		{
+			AppID:          "music-mcp",
+			InstallationID: "01a1628e-b77b-759e-9585-e7b31a5305c0",
+			AppVersion:     "0.12.15",
+			State:          "installed",
+			MCPService:     "music-mcp-server",
+			MCPTools:       []string{"music.generate", "duet.plan"},
+		},
+	})
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	gw.services["speech"] = ServiceRegistration{
+		Domain:         "speech",
+		Endpoint:       "http://speech-mcp-server.verdantflare-app.svc.cluster.local:8000/mcp",
+		HealthEndpoint: "http://speech-mcp-server.verdantflare-app.svc.cluster.local:8000/health",
+		Version:        "0.2.18",
+		UpdatedAt:      nowStr,
+		Tools: []ToolDefinition{
+			{Name: "speech.create", Description: "create", InputSchema: map[string]any{"type": "object"}},
+			{Name: "speech.list", Description: "list", InputSchema: map[string]any{"type": "object"}},
+			{Name: "speech.undeclared", Description: "drop me", InputSchema: map[string]any{"type": "object"}},
+		},
+	}
+	gw.services["music"] = ServiceRegistration{
+		Domain:         "music",
+		Endpoint:       "http://music-mcp-server.verdantflare-app.svc.cluster.local:8000/mcp",
+		HealthEndpoint: "http://music-mcp-server.verdantflare-app.svc.cluster.local:8000/health",
+		Version:        "0.12.15",
+		UpdatedAt:      nowStr,
+		Tools: []ToolDefinition{
+			{Name: "music.generate", Description: "generate", InputSchema: map[string]any{"type": "object"}},
+		},
+	}
+	gw.services["duet"] = ServiceRegistration{
+		Domain:         "duet",
+		Endpoint:       "http://music-mcp-server.verdantflare-app.svc.cluster.local:8000/mcp",
+		HealthEndpoint: "http://music-mcp-server.verdantflare-app.svc.cluster.local:8000/health",
+		Version:        "0.12.15",
+		UpdatedAt:      nowStr,
+		Tools: []ToolDefinition{
+			{Name: "duet.plan", Description: "plan", InputSchema: map[string]any{"type": "object"}},
+		},
+	}
+
+	got := make([]string, 0)
+	for _, td := range gw.ListTools() {
+		got = append(got, td.Name)
+	}
+	want := []string{"duet.plan", "music.generate", "speech.create", "speech.list"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("tools = %v, want %v", got, want)
+	}
+
+	// Uninstalling speech-mcp immediately revokes speech.* tools without touching music-mcp.
+	gw.UpdateInstalledFacts([]InstalledAppFact{
+		{
+			AppID:          "music-mcp",
+			InstallationID: "01a1628e-b77b-759e-9585-e7b31a5305c0",
+			AppVersion:     "0.12.15",
+			State:          "installed",
+			MCPService:     "music-mcp-server",
+			MCPTools:       []string{"music.generate", "duet.plan"},
+		},
+	})
+	gotAfter := make([]string, 0)
+	for _, td := range gw.ListTools() {
+		gotAfter = append(gotAfter, td.Name)
+	}
+	if !slices.Equal(gotAfter, []string{"duet.plan", "music.generate"}) {
+		t.Fatalf("after speech-mcp uninstall, tools = %v", gotAfter)
+	}
+}

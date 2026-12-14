@@ -252,6 +252,37 @@ func cloneDeclaration(in Declaration) Declaration {
 	return out
 }
 
+type probeActorKey struct{}
+
+type probeActorInfo struct {
+	actor          Actor
+	canCacheDenied bool
+}
+
+// WithProbeActor attaches the verified caller Actor to ctx so in-cluster
+// declaration/index reconciliation probes pass principal authorization on
+// strict management backends (e.g. comfyui, midjourney, network). Pure
+// artifact snapshots remain actor-independent; non-admin callers set
+// canCacheDenied=false so a 403 never poisons the negative cache for admins.
+func WithProbeActor(ctx context.Context, actor Actor, canCacheDenied bool) context.Context {
+	if ctx == nil || !validActor(actor) {
+		return ctx
+	}
+	return context.WithValue(ctx, probeActorKey{}, probeActorInfo{
+		actor:          actor,
+		canCacheDenied: canCacheDenied,
+	})
+}
+
+func probeActorFromContext(ctx context.Context) (Actor, bool) {
+	if ctx != nil {
+		if info, ok := ctx.Value(probeActorKey{}).(probeActorInfo); ok && validActor(info.actor) {
+			return info.actor, info.canCacheDenied
+		}
+	}
+	return internalDeclarationActor(), true
+}
+
 func internalDeclarationActor() Actor {
 	id := uuid.Must(uuid.NewV7()).String()
 	return Actor{UserID: id, OrganizationID: id, StationID: id}
@@ -311,7 +342,8 @@ func (s *RegisteredSource) FetchNavigationDeclaration(ctx context.Context, appID
 	if matched == nil {
 		return nil, ErrUnavailable
 	}
-	data, _, err := s.fetch(ctx, internalDeclarationActor(), matched.Backend, "GET", navigationPathForBackend(matched.Backend), nil, 64<<10, "application/json")
+	probeActor, _ := probeActorFromContext(ctx)
+	data, _, err := s.fetch(ctx, probeActor, matched.Backend, "GET", navigationPathForBackend(matched.Backend), nil, 64<<10, "application/json")
 	if err != nil {
 		return nil, err
 	}
@@ -329,7 +361,8 @@ func (s *RegisteredSource) fetchDynamicDashboardDeclaration(ctx context.Context,
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	data, _, err := s.fetch(fetchCtx, internalDeclarationActor(), release.Backend, "GET", release.Backend.DeclarationPath, nil, 64<<10, "application/json")
+	probeActor, _ := probeActorFromContext(ctx)
+	data, _, err := s.fetch(fetchCtx, probeActor, release.Backend, "GET", release.Backend.DeclarationPath, nil, 64<<10, "application/json")
 	if err != nil {
 		return nil, err
 	}
@@ -377,9 +410,14 @@ func (s *RegisteredSource) reconcileInClusterRelease(ctx context.Context, baseRe
 		return reconciledReleaseEntry{}, err
 	}
 
+	probeActor, canCacheDenied := probeActorFromContext(ctx)
+
 	recordFailure := func(err error) (reconciledReleaseEntry, error) {
 		if ctx.Err() != nil {
 			return reconciledReleaseEntry{}, ctx.Err()
+		}
+		if errors.Is(err, ErrDenied) && !canCacheDenied {
+			return reconciledReleaseEntry{}, err
 		}
 		at := s.currentTime()
 		s.mu.Lock()
@@ -413,7 +451,6 @@ func (s *RegisteredSource) reconcileInClusterRelease(ctx context.Context, baseRe
 
 	probeCtx, cancel := context.WithTimeout(ctx, inClusterProbeTimeout)
 	defer cancel()
-	probeActor := internalDeclarationActor()
 
 	// Gate 2: closed JSON shape & pinned policy anchors on live declaration.
 	rawDecl, _, err := s.fetchProbe(probeCtx, probeActor, baseRelease.Backend, "GET", baseRelease.Backend.DeclarationPath, nil, 64<<10, "application/json")
@@ -677,7 +714,7 @@ func (s *RegisteredSource) Lookup(ctx context.Context, actor Actor, id string) (
 	if inCluster {
 		// Both exact version hits and cross-version fallbacks in verdantflare-app
 		// pass through the unified 4-gate declaration & asset-index reconciliation.
-		reconciled, recErr := s.reconcileInClusterRelease(ctx, *matched, installed.AppVersion)
+		reconciled, recErr := s.reconcileInClusterRelease(WithProbeActor(ctx, actor, installed.CanManage), *matched, installed.AppVersion)
 		if recErr != nil {
 			return Binding{}, recErr
 		}

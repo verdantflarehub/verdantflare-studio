@@ -198,7 +198,13 @@ func (a *AppCenter) loadSnapshot(ctx context.Context, token, id string, scope ap
 		}
 	}
 	if a.dashboards != nil {
-		registered, err := a.dashboards.source.RegisteredEntries(ctx, a.declarationsDir)
+		probeCtx := dashboard.WithProbeActor(ctx, dashboard.Actor{
+			UserID:             scope.UserID,
+			OrganizationID:     scope.OrganizationID,
+			StationID:          scope.StationID,
+			AuthorizationEpoch: scope.AuthorizationEpoch,
+		}, true)
+		registered, err := a.dashboards.source.RegisteredEntries(probeCtx, a.declarationsDir)
 		if err != nil {
 			if errors.Is(err, dashboard.ErrInvalid) {
 				return fail(502, "APPCENTER_INVALID_ENTRIES")

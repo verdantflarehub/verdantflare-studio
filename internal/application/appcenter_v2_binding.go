@@ -74,10 +74,11 @@ func (a *AppCenter) bindV2(ctx context.Context, token string, out Result) Result
 	if result.Status != 200 {
 		return result
 	}
+	probeCtx := dashboard.WithProbeActor(ctx, actor, slices.Contains(identity.Roles, "admin"))
 	registered := map[string]dashboard.RegisteredEntry{}
 	if a.dashboards != nil {
 		var err error
-		registered, err = a.dashboards.source.RegisteredEntries(ctx, a.declarationsDir)
+		registered, err = a.dashboards.source.RegisteredEntries(probeCtx, a.declarationsDir)
 		if err != nil {
 			return appCenterError(503, "APPCENTER_DEPENDENCY_UNAVAILABLE", out.RequestID)
 		}
@@ -110,7 +111,7 @@ func (a *AppCenter) bindV2(ctx context.Context, token string, out Result) Result
 		var entry dashboard.RegisteredEntry
 		var exists bool
 		if a.dashboards != nil && a.dashboards.source != nil {
-			entry, exists = a.dashboards.source.ResolveInstalledEntry(ctx, registered, appID, version, true)
+			entry, exists = a.dashboards.source.ResolveInstalledEntry(probeCtx, registered, appID, version, true)
 		} else {
 			entry, exists = registered[appID+"@"+version]
 		}

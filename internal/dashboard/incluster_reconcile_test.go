@@ -598,3 +598,40 @@ func TestStationActiveRegistryConfigMapValidatesAllReleases(t *testing.T) {
 		}
 	}
 }
+
+func TestInClusterProbeForwardsVerifiedActorAndIsolatesMemberDenied(t *testing.T) {
+	f := newInClusterFixture(t, "0.1.7", "0.1.8", "0.1.8")
+	baseTransport := f.source.client.Transport
+	memberActor := Actor{
+		UserID:             "01980000-0000-7000-8000-000000000099",
+		OrganizationID:     f.actor.OrganizationID,
+		StationID:          f.actor.StationID,
+		AuthorizationEpoch: "epoch-member",
+	}
+	f.source.client.Transport = sourceTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Header.Get("X-User-Id") != f.actor.UserID ||
+			req.Header.Get("X-Organization-Id") != f.actor.OrganizationID ||
+			req.Header.Get("X-Station-Id") != f.actor.StationID {
+			return &http.Response{
+				StatusCode: http.StatusForbidden,
+				Body:       io.NopCloser(strings.NewReader(`{"code":"PERMISSION_DENIED"}`)),
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Request:    req,
+			}, nil
+		}
+		return baseTransport.RoundTrip(req)
+	})
+
+	// 1. Non-admin member probe fails 403 but must NOT poison negativeCache for admin.
+	memberCtx := WithProbeActor(context.Background(), memberActor, false)
+	if _, ok := f.source.ResolveInstalledEntry(memberCtx, nil, "apimart", "0.1.8", true); ok {
+		t.Fatal("expected non-admin probe on strict management backend to fail")
+	}
+
+	// 2. Immediate admin probe succeeds because verified actor headers are forwarded and negativeCache was not poisoned.
+	adminCtx := WithProbeActor(context.Background(), f.actor, true)
+	entry, ok := f.source.ResolveInstalledEntry(adminCtx, nil, "apimart", "0.1.8", true)
+	if !ok || entry.Availability != "available" || entry.Revision == "" {
+		t.Fatalf("expected admin probe to succeed immediately, got ok=%v entry=%+v", ok, entry)
+	}
+}
