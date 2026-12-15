@@ -40,7 +40,8 @@ watch(
       <header class="page-heading">
         <div>
           <h1>账号与设置</h1>
-          <p>管理个人身份安全、本机内容显示偏好、Station 服务器信息、客户端密钥、成员与项目授权。</p>
+          <p v-if="activeDomain === 'clients'">仅桌面助手需要连接，网页版登录即可使用。同一助手内的 VF 技能共用连接。</p>
+          <p v-else>管理个人账号、偏好、服务器和团队访问。</p>
         </div>
       </header>
 

@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import AssistantMark from './AssistantMark.vue'
+import {
+  assistants,
+  assistantNames,
+  checkPrompt,
+  clientSetup,
+  credentialClient,
+  type Assistant,
+} from '../../platform/clientSetup'
 import { useHostStore } from '../../platform/hostStore'
 import {
   MCPCredentialError,
@@ -10,7 +19,12 @@ import {
 import type { MCPCredential } from '../../platform/mcpCredentials'
 
 const host = useHostStore()
-const api = createMCPCredentialsClient()
+const api = createMCPCredentialsClient((url, init) =>
+  fetch(url, {
+    ...init,
+    signal: AbortSignal.any([...(init?.signal ? [init.signal] : []), AbortSignal.timeout(15000)]),
+  }),
+)
 
 const isWeb = new URLSearchParams(window.location.search).get('host') !== 'desktop'
 const canManage = computed(() => isWeb && host.connected && host.sessionStatus === 'authenticated')
@@ -24,8 +38,58 @@ const copyingId = ref('')
 const copiedId = ref('')
 
 const searchQuery = ref('')
-const showExamples = ref(false)
-const snippetKind = ref<'json' | 'curl'>('json')
+const selected = ref<Assistant>('codex')
+const guide = computed(() => clientSetup(selected.value, window.location.origin))
+const connections = computed(() => items.value.filter((item) => item.client_id !== 'mcp'))
+const managed = ref('')
+const showChoices = ref(false)
+const advanced = ref<HTMLDetailsElement>()
+const steps = ref<HTMLElement>()
+const keyList = ref<HTMLElement>()
+const listFailed = ref(false)
+const locked = computed(() => loading.value || busy.value || !!copyingId.value)
+const checking = ref('')
+const checked = ref('')
+const probeMessage = ref('')
+
+async function configure(app: Assistant) {
+  selected.value = app
+  if (advanced.value) advanced.value.open = true
+  await nextTick()
+  steps.value?.focus({ preventScroll: true })
+  steps.value?.scrollIntoView({ block: 'nearest' })
+}
+
+async function check(item: MCPCredential) {
+  if (locked.value || !canManage.value) return
+  const current = epoch
+  busy.value = true
+  checking.value = item.credential_id
+  checked.value = error.value = notice.value = ''
+  try {
+    const result = await api.probe(item, controller.signal)
+    if (current !== epoch) return
+    checked.value = item.credential_id
+    probeMessage.value =
+      result.tools_count > 0
+        ? '密钥有效，服务提供 ' + result.tools_count + ' 个工具。请在助手内查询项目，确认客户端已接入。'
+        : '密钥有效，暂未发现可用工具。请稍后重试。'
+  } catch (err) {
+    if (current !== epoch) return
+    if (err instanceof MCPCredentialError && err.code === 'conflict') {
+      error.value = '连接已失效，请重新配置。'
+      await loadAll(true)
+    } else {
+      checked.value = item.credential_id
+      probeMessage.value = mapError(err)
+    }
+  } finally {
+    if (current === epoch) {
+      checking.value = ''
+      busy.value = false
+    }
+  }
+}
 
 const manualCopySecret = ref('')
 const manualCopyLabel = ref('')
@@ -42,37 +106,11 @@ let controller = new AbortController()
 let copiedTimer: ReturnType<typeof setTimeout> | null = null
 let disposed = false
 
-const mcpEndpointUrl = computed(() => `${window.location.origin}/mcp`)
-const authHeaderTemplate = 'Authorization: Bearer <你的 MCP Key>'
-
-const exampleSnippet = computed(() => {
-  if (snippetKind.value === 'json') {
-    return JSON.stringify(
-      {
-        mcpServers: {
-          'verdantflare-studio': {
-            type: 'streamable-http',
-            url: mcpEndpointUrl.value,
-            headers: {
-              Authorization: 'Bearer <你的 MCP Key>',
-            },
-          },
-        },
-      },
-      null,
-      2,
-    )
-  }
-  return `curl -X POST "${mcpEndpointUrl.value}" \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer <你的 MCP Key>" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'`
-})
-
 const filteredItems = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   if (!q) return items.value
   return items.value.filter(
-    item =>
-      item.label.toLowerCase().includes(q) ||
-      formatCredentialMask(item).toLowerCase().includes(q),
+    (item) => item.label.toLowerCase().includes(q) || formatCredentialMask(item).toLowerCase().includes(q),
   )
 })
 
@@ -122,11 +160,17 @@ function invalidateAll() {
   controller = new AbortController()
   clearCopiedFeedback()
   wipeManualSecret()
+  selected.value = 'codex'
+  searchQuery.value = managed.value = draftLabel.value = ''
+  showChoices.value = false
+  if (advanced.value) advanced.value.open = false
   items.value = []
   loading.value = false
   busy.value = false
   copyingId.value = ''
   creationKey.value = ''
+  checked.value = checking.value = probeMessage.value = ''
+  listFailed.value = false
   actionTarget.value = null
   dialog.value?.close()
 }
@@ -137,6 +181,10 @@ async function loadAll(preserveMessages = false) {
   controller.abort()
   controller = new AbortController()
   const signal = controller.signal
+  checking.value = checked.value = ''
+  busy.value = false
+  copyingId.value = ''
+  listFailed.value = false
   loading.value = true
   error.value = ''
   if (!preserveMessages) {
@@ -156,6 +204,8 @@ async function loadAll(preserveMessages = false) {
     items.value = Object.freeze(collected)
   } catch (err) {
     if (current === epoch && !signal.aborted) {
+      listFailed.value = true
+      items.value = []
       error.value = mapError(err)
     }
   } finally {
@@ -166,7 +216,7 @@ async function loadAll(preserveMessages = false) {
 function openCreateModal() {
   if (!canManage.value || busy.value) return
   wipeManualSecret()
-  draftLabel.value = ''
+  draftLabel.value = selected.value === 'other' ? '' : assistantNames[selected.value]
   draftTTL.value = 90
   creationKey.value = crypto.randomUUID()
   dialogMode.value = 'create'
@@ -202,12 +252,20 @@ function closeModal() {
   dialog.value?.close()
 }
 
-async function writeSecretToClipboardOrFallback(credentialId: string, label: string, secret: string, prefixNotice: string) {
+async function writeSecretToClipboardOrFallback(
+  credentialId: string,
+  label: string,
+  secret: string,
+  prefixNotice: string,
+) {
+  const current = epoch
   try {
     await navigator.clipboard.writeText(secret)
+    if (current !== epoch || document.hidden) return
     markCopied(credentialId)
     notice.value = prefixNotice
   } catch {
+    if (current !== epoch || document.hidden) return
     notice.value = `浏览器限制自动写入剪贴板，请在弹窗内手动复制密钥「${label}」。`
     openManualCopyFallback(label, secret)
   }
@@ -225,24 +283,24 @@ async function submitCreate() {
   busy.value = true
   error.value = ''
   try {
-    const result = await api.createGeneric(cleanLabel, draftTTL.value, creationKey.value, signal)
+    const result = await api.create(
+      credentialClient(selected.value),
+      cleanLabel,
+      draftTTL.value,
+      creationKey.value,
+      signal,
+    )
     if (current !== epoch) return
     busy.value = false
     closeModal()
-    await loadAll(true)
-    if (current !== epoch && !items.value.length) return
-    if (result.created && result.secret) {
-      await writeSecretToClipboardOrFallback(
-        result.credential.credential_id,
-        result.credential.label,
-        result.secret,
-        `已创建并复制密钥「${result.credential.label}」到剪贴板；后续也可随时在列表中点击「复制 Key」。`,
-      )
-    } else if (result.credential.deleted_at || result.credential.revoked_at) {
-      notice.value = '该创建请求对应已失效的历史记录，未重复签发新密钥。'
+    searchQuery.value = ''
+    if (result.credential.deleted_at || result.credential.revoked_at) {
+      notice.value = '这条连接已失效，请重新创建。'
     } else {
-      notice.value = '该创建请求已处理，可直接在列表中点击「复制 Key」获取。'
+      managed.value = result.credential.credential_id
+      notice.value = '已签发。请复制密钥到客户端，再用第 4 步的指令验证。'
     }
+    await loadAll(true)
   } catch (err) {
     if (current === epoch && !signal.aborted) {
       error.value = mapError(err)
@@ -294,12 +352,15 @@ async function confirmRevoke() {
     if (current !== epoch) return
     busy.value = false
     closeModal()
-    notice.value = `密钥「${target.label}」已吊销并从有效列表移除，使用该 Key 的客户端已立即无法调用 MCP。`
+    managed.value = ''
+    notice.value = '已断开，使用这把密钥的客户端将无法继续调用 MCP。'
     await loadAll(true)
   } catch (err) {
     if (current === epoch && !signal.aborted) {
       error.value = mapError(err)
       if (err instanceof MCPCredentialError && err.code === 'conflict') {
+        closeModal()
+        notice.value = '这条连接已变更，请重新核对列表。'
         await loadAll(true)
       }
     }
@@ -310,10 +371,13 @@ async function confirmRevoke() {
 
 async function copyText(value: string, successText: string) {
   if (!value) return
+  const current = epoch
   try {
     await navigator.clipboard.writeText(value)
+    if (current !== epoch) return
     notice.value = successText
   } catch {
+    if (current !== epoch) return
     notice.value = '浏览器限制自动复制，请手动选中文本复制。'
   }
 }
@@ -334,7 +398,8 @@ function formatDateTime(iso: string | null): string {
 function onVisibilityChange() {
   if (document.hidden) {
     wipeManualSecret()
-  } else if (canManage.value) {
+    clearCopiedFeedback()
+  } else if (canManage.value && !busy.value && !copyingId.value && !dialog.value?.open) {
     void loadAll(true)
   }
 }
@@ -371,219 +436,228 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="tab-stack">
-    <section class="card" aria-labelledby="mcp-endpoint-heading">
-      <div class="card-head">
-        <div class="card-head-copy">
-          <h2 id="mcp-endpoint-heading">MCP 服务端点与接入协议</h2>
-          <p>支持任意兼容 Streamable HTTP 的 MCP 客户端；签发通用 Key 后填入 Authorization 请求头即可调用你在 Studio 内的授权工具。</p>
+  <div class="access">
+    <section class="card" aria-labelledby="connections-title">
+      <header class="bar">
+        <h2 id="connections-title">我的连接</h2>
+        <button
+          v-if="connections.length"
+          class="link"
+          :aria-expanded="showChoices"
+          @click="showChoices = !showChoices"
+        >
+          {{ showChoices ? '收起' : '＋ 添加' }}
+        </button>
+      </header>
+      <div v-if="!canManage" class="bar">
+        <span>{{ isWeb ? '登录后管理个人连接。' : '请通过浏览器打开 Studio 管理个人连接。' }}</span>
+        <button v-if="isWeb" class="btn primary" @click="host.loginOpen = true">登录 Studio</button>
+      </div>
+      <p v-else-if="loading && !items.length" class="bar" role="status">正在读取个人连接…</p>
+      <div v-if="error && !dialog?.open" class="bar feedback-banner error" role="alert">
+        {{ error }} <button class="btn" :disabled="locked" @click="loadAll()">重新读取</button>
+      </div>
+      <template v-for="item in connections" :key="item.credential_id">
+        <div v-if="item.client_id !== 'mcp'" class="bar live">
+          <AssistantMark :app="item.client_id" />
+          <div class="grow">
+            <strong>{{ assistantNames[item.client_id] }}</strong>
+            <span class="badge" :class="{ used: item.last_used_at }">{{
+              item.last_used_at ? '已使用' : '待验证'
+            }}</span>
+            <p>{{ item.label }} · 最近调用 {{ formatDateTime(item.last_used_at) }}</p>
+          </div>
+          <button
+            class="btn"
+            :aria-expanded="managed === item.credential_id"
+            @click="managed = managed === item.credential_id ? '' : item.credential_id"
+          >
+            管理
+          </button>
         </div>
-        <button type="button" class="btn" @click="showExamples = !showExamples">
-          {{ showExamples ? '收起配置示例' : '查看 mcp.json / cURL 示例' }}
+        <div v-if="managed === item.credential_id && item.client_id !== 'mcp'" class="controls">
+          <span>{{ formatDateTime(item.expires_at) }} 到期</span>
+          <button class="link" @click="configure(item.client_id)">手动配置</button>
+          <button v-if="item.can_copy" class="link" :disabled="locked" @click="copyKeySecret(item)">
+            {{ copiedId === item.credential_id ? '已复制 ✓' : '复制密钥' }}
+          </button>
+          <button class="link warn" :disabled="locked" @click="openRevokeModal(item)">断开连接</button>
+          <button class="btn" :disabled="locked" @click="check(item)">
+            {{ checking === item.credential_id ? '检查中…' : '检查连接' }}
+          </button>
+          <p v-if="checked === item.credential_id" role="status">{{ probeMessage }}</p>
+        </div>
+      </template>
+      <div v-if="canManage && !listFailed && ((!connections.length && !loading) || showChoices)" class="choices">
+        <button v-for="app in assistants.slice(0, 4)" :key="app" @click="configure(app)">
+          <AssistantMark :app="app" />{{ assistantNames[app] }}<span>›</span>
         </button>
       </div>
-      <div class="card-body">
-        <div class="endpoint-grid">
-          <div class="endpoint-box">
-            <div>
-              <small>MCP Server URL（Streamable HTTP）</small>
-              <code id="mcp-server-url">{{ mcpEndpointUrl }}</code>
-            </div>
-            <button type="button" class="btn small" @click="copyText(mcpEndpointUrl, '已复制 MCP Server 地址。')">
-              复制地址
+      <a class="bar row" href="https://hub.verdantflare.ai/skills" target="_blank" rel="noopener noreferrer">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M10 4Q11 12 18 13Q11 14 10 22Q9 14 2 13Q9 12 10 4ZM19 2v6m-3-3h6" />
+        </svg>
+        <strong>获取技能</strong><span>Hub ↗</span>
+      </a>
+      <details ref="advanced">
+        <summary class="bar row">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16" /></svg>
+          <strong>高级接入</strong><span>手动配置与密钥 <b>⌄</b></span>
+        </summary>
+        <div ref="steps" tabindex="-1" class="tools">
+          <div class="switches" aria-label="手动配置">
+            <button v-for="app in assistants" :key="app" :aria-pressed="app === selected" @click="selected = app">
+              {{ assistantNames[app] }}
             </button>
           </div>
-          <div class="endpoint-box">
-            <div>
-              <small>HTTP 鉴权请求头</small>
-              <code>{{ authHeaderTemplate }}</code>
-            </div>
-            <button type="button" class="btn small" @click="copyText(authHeaderTemplate, '已复制 HTTP 鉴权请求头格式。')">
-              复制格式
-            </button>
-          </div>
-        </div>
-
-        <div v-if="showExamples" class="snippet-bar">
-          <div class="snippet-head">
-            <div class="snippet-tabs" role="tablist" aria-label="接入配置示例">
-              <button
-                type="button"
-                role="tab"
-                class="snippet-tab"
-                :class="{ active: snippetKind === 'json' }"
-                :aria-selected="snippetKind === 'json'"
-                @click="snippetKind = 'json'"
+          <ol :key="selected">
+            <li>
+              {{ guide.instructions[0] }}
+              <div class="copy">
+                <code id="mcp-server-url">{{ guide.url }}</code
+                ><button class="link" @click="copyText(guide.url, '已复制服务地址。')">复制地址</button>
+              </div>
+            </li>
+            <li>
+              {{ guide.instructions[1] }}
+              <p>
+                已有 vf-studio 时请编辑原项，保留其他服务。密钥只填在客户端设置中。<button
+                  v-if="canManage && !listFailed"
+                  class="link"
+                  @click="keyList?.scrollIntoView({ block: 'center' })"
+                >
+                  查看访问密钥 ↓
+                </button>
+              </p>
+              <details
+                v-if="selected !== 'claude'"
+                class="sample"
+                :open="selected === 'antigravity' || selected === 'workbuddy'"
               >
-                通用 mcp.json
-              </button>
+                <summary>{{ selected === 'codex' ? '使用环境变量与 config.toml' : 'JSON 配置模板' }}</summary>
+                <p v-if="selected === 'codex'">
+                  让启动 Codex 的环境提供 STUDIO_MCP_BEARER_TOKEN，值只填密钥。合并到用户级
+                  config.toml，移除同一服务的静态鉴权请求头。
+                </p>
+                <div class="copy">
+                  <code>{{ selected === 'codex' ? guide.toml : guide.json }}</code>
+                  <button
+                    class="link"
+                    @click="copyText(selected === 'codex' ? guide.toml : guide.json, '已复制配置模板。')"
+                  >
+                    复制模板
+                  </button>
+                </div>
+              </details>
+              <details v-if="selected === 'other'" class="sample">
+                <summary>使用 cURL 检查工具目录</summary>
+                <p>先在本机设置 STUDIO_MCP_BEARER_TOKEN。</p>
+                <div class="copy">
+                  <code>{{ guide.curl }}</code
+                  ><button class="link" @click="copyText(guide.curl, '已复制命令。')">复制命令</button>
+                </div>
+              </details>
+            </li>
+            <li>{{ guide.instructions[2] }}</li>
+            <li>
+              新对话中验证
+              <div class="copy">
+                <code>{{ checkPrompt }}</code
+                ><button class="link" @click="copyText(checkPrompt, '已复制验证指令。')">复制指令</button>
+              </div>
+              <p>返回项目或空列表均表示已连通。缺少项目时请核对工作区与权限。未授权时请检查密钥及 Bearer 前缀。</p>
+            </li>
+          </ol>
+          <template v-if="canManage">
+            <div ref="keyList" class="controls keys">
+              <strong>访问密钥 · {{ items.length }} / 20</strong>
+              <input type="search" v-model="searchQuery" aria-label="查找密钥" placeholder="搜索名称或掩码" />
+              <button class="link" :disabled="locked" @click="loadAll()">刷新</button>
               <button
-                type="button"
-                role="tab"
-                class="snippet-tab"
-                :class="{ active: snippetKind === 'curl' }"
-                :aria-selected="snippetKind === 'curl'"
-                @click="snippetKind = 'curl'"
+                id="create-mcp-key-btn"
+                class="btn primary"
+                :disabled="locked || listFailed"
+                @click="openCreateModal"
               >
-                cURL 连通验证
+                ＋ 创建密钥
               </button>
             </div>
-            <button type="button" class="btn small" @click="copyText(exampleSnippet, '已复制示例配置。')">
-              复制代码
-            </button>
-          </div>
-          <pre class="snippet-pre"><code>{{ exampleSnippet }}</code></pre>
-        </div>
-      </div>
-    </section>
-
-    <section class="card" aria-labelledby="mcp-keys-table-heading">
-      <div class="card-head">
-        <div class="card-head-copy">
-          <h2 id="mcp-keys-table-heading">MCP 访问密钥 (Keys)</h2>
-          <p>管理个人名下的有效通用 MCP 访问密钥；支持随时一键复制 Key 明文或吊销停用。</p>
-        </div>
-        <div class="head-actions">
-          <input
-            v-if="canManage"
-            v-model="searchQuery"
-            type="search"
-            class="search-input"
-            placeholder="搜索名称或 Key 掩码…"
-            aria-label="搜索 MCP Key"
-          />
-          <button v-if="canManage" type="button" class="btn" :disabled="loading || busy" @click="loadAll()">
-            {{ loading ? '刷新中…' : '刷新' }}
-          </button>
-          <button
-            v-if="canManage"
-            id="create-mcp-key-btn"
-            type="button"
-            class="btn primary"
-            :disabled="busy"
-            @click="openCreateModal"
-          >
-            + 创建 Key
-          </button>
-          <button v-else-if="isWeb" type="button" class="btn primary" @click="host.loginOpen = true">
-            登录 Studio
-          </button>
-        </div>
-      </div>
-
-      <div class="card-body">
-        <p v-if="!isWeb" class="feedback-banner" role="status">请通过浏览器打开 Studio 网页管理 MCP 访问密钥。</p>
-        <p v-else-if="!host.connected" class="feedback-banner" role="status">
-          请先登录当前工作区账号，再创建或管理你自己的 MCP 访问密钥。
-        </p>
-        <template v-else>
-          <p v-if="error && !dialog?.open" class="feedback-banner error" role="alert">{{ error }}</p>
-          <p v-if="notice && !dialog?.open" class="feedback-banner ok" role="status">{{ notice }}</p>
-
-          <div v-if="loading && !items.length" class="empty-box" role="status">正在读取 MCP 访问密钥…</div>
-          <div v-else-if="!filteredItems.length" class="empty-box">
-            <strong>{{ searchQuery.trim() ? '没有匹配的密钥记录' : '当前没有有效的 MCP 访问密钥' }}</strong>
-            <p>
-              {{
-                searchQuery.trim()
-                  ? '请检查搜索关键词或清空搜索条件。'
-                  : '点击右上角「+ 创建 Key」签发一把通用访问密钥，随时复制填入任意 MCP 客户端即可调用。'
-              }}
+            <p v-if="selected === 'claude'">Claude 使用通用密钥，在此管理。</p>
+            <p v-if="listFailed">列表读取失败，请刷新后再操作。</p>
+            <p v-else-if="!filteredItems.length && !loading">
+              {{ searchQuery ? '未找到匹配的密钥。' : '暂无有效密钥，请创建个人密钥。' }}
             </p>
-          </div>
-          <div v-else class="table-wrap">
-            <table class="data-table" aria-label="MCP 访问密钥列表">
-              <thead>
-                <tr>
-                  <th>名称（备注）</th>
-                  <th>Key 掩码</th>
-                  <th>创建时间</th>
-                  <th>到期时间</th>
-                  <th>最近调用</th>
-                  <th class="col-actions">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="item in filteredItems" :key="item.credential_id" :data-credential-id="item.credential_id">
-                  <td class="cell-name">
-                    <strong>{{ item.label }}</strong>
-                  </td>
-                  <td>
-                    <code class="mask-pill tabular">{{ formatCredentialMask(item) }}</code>
-                  </td>
-                  <td class="tabular muted-cell">{{ formatDateTime(item.created_at) }}</td>
-                  <td class="tabular muted-cell">{{ formatDateTime(item.expires_at) }}</td>
-                  <td class="tabular muted-cell">{{ formatDateTime(item.last_used_at) }}</td>
-                  <td class="col-actions">
-                    <div class="row-actions">
-                      <button
-                        v-if="item.can_copy"
-                        type="button"
-                        class="btn small"
-                        :class="{ copied: copiedId === item.credential_id }"
-                        :disabled="busy || copyingId === item.credential_id"
-                        data-action="copy-mcp-key"
-                        @click="copyKeySecret(item)"
-                      >
-                        {{
-                          copyingId === item.credential_id
-                            ? '读取中…'
-                            : copiedId === item.credential_id
-                              ? '已复制 ✓'
-                              : '复制 Key'
-                        }}
-                      </button>
-                      <button
-                        v-else
-                        type="button"
-                        class="btn small"
-                        disabled
-                        data-action="legacy-no-copy"
-                        title="旧版仅保存不可逆摘要；如需随时复制，请吊销后重新创建"
-                      >
-                        旧版不可复制
-                      </button>
-                      <button
-                        type="button"
-                        class="btn small danger"
-                        :disabled="busy"
-                        data-action="revoke-mcp-key"
-                        @click="openRevokeModal(item)"
-                      >
-                        吊销
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </template>
-      </div>
-      <div class="card-foot">
-        <span class="tabular">有效配额：{{ items.length }} / 20 把</span>
-        <span>「最近调用」记录真实 MCP 业务鉴权时间（60 秒节流更新）；点击「复制 Key」或「吊销」均不会改写最近调用时间。</span>
-      </div>
+            <div
+              v-for="item in filteredItems"
+              :key="item.credential_id"
+              class="controls key"
+              :data-credential-id="item.credential_id"
+            >
+              <div class="grow">
+                {{ item.label }}
+                <p>
+                  {{ item.client_id === 'mcp' ? '通用' : assistantNames[item.client_id] }} ·
+                  {{ formatCredentialMask(item) }} · {{ formatDateTime(item.expires_at) }} 到期
+                </p>
+                <p>
+                  创建于 {{ formatDateTime(item.created_at) }} · 最近调用 {{ formatDateTime(item.last_used_at) }}
+                </p>
+              </div>
+              <button
+                v-if="item.can_copy"
+                class="link"
+                :disabled="locked"
+                data-action="copy-mcp-key"
+                @click="copyKeySecret(item)"
+              >
+                {{ copiedId === item.credential_id ? '已复制 ✓' : '复制密钥' }}
+              </button>
+              <span v-else>旧密钥不可复制，请新建</span>
+              <button class="link" :disabled="locked" @click="check(item)">
+                {{ checking === item.credential_id ? '检查中…' : '检查' }}
+              </button>
+              <button
+                class="link warn"
+                :disabled="locked"
+                data-action="revoke-mcp-key"
+                @click="openRevokeModal(item)"
+              >
+                吊销
+              </button>
+              <p v-if="checked === item.credential_id" role="status">{{ probeMessage }}</p>
+            </div>
+          </template>
+        </div>
+      </details>
     </section>
-
+    <p v-if="notice && !dialog?.open" class="feedback-banner ok" role="status">{{ notice }}</p>
     <Teleport to="body">
-      <dialog ref="dialog" class="modal-dialog" aria-labelledby="mcp-key-modal-title" @cancel="closeModal">
+      <dialog
+        ref="dialog"
+        class="modal-dialog"
+        aria-labelledby="mcp-key-modal-title"
+        @cancel.prevent="!busy && closeModal()"
+      >
         <div class="dialog-head">
           <h2 id="mcp-key-modal-title">
             {{
               {
                 create: '创建 MCP 访问密钥',
-                revoke: '吊销此 MCP 密钥？',
+                revoke: '断开连接并吊销密钥？',
                 manualCopy: '手动复制 MCP 密钥',
                 unknown: '请核对密钥列表',
               }[dialogMode]
             }}
           </h2>
-          <button type="button" class="btn small" aria-label="关闭" @click="closeModal">关闭</button>
+          <button type="button" class="btn small" aria-label="关闭" :disabled="busy" @click="closeModal">
+            关闭
+          </button>
         </div>
 
         <form v-if="dialogMode === 'create'" @submit.prevent="submitCreate">
-          <p class="modal-desc">签发通用 MCP 访问密钥，继承你当前账号在 Studio 中的业务权限；签发后可随时在有效列表中点击「复制 Key」。</p>
+          <p class="modal-desc">
+            用于 {{ assistantNames[selected] }}，沿用当前账号权限。仅粘贴到客户端设置，请勿发到聊天中。
+          </p>
           <div class="modal-field">
             <label for="mcp-key-label">名称（备注用途，1–80 字符）</label>
             <input
@@ -600,21 +674,24 @@ onBeforeUnmount(() => {
           <div class="modal-field">
             <label for="mcp-key-ttl">有效期</label>
             <select id="mcp-key-ttl" v-model.number="draftTTL" :disabled="busy">
-              <option v-for="d in uiTTLDays" :key="d" :value="d">{{ d }} 天{{ d === 90 ? '（推荐）' : '' }}</option>
+              <option v-for="d in uiTTLDays" :key="d" :value="d">
+                {{ d }} 天{{ d === 90 ? '（推荐）' : '' }}
+              </option>
             </select>
           </div>
           <p v-if="error" class="modal-error" role="alert">{{ error }}</p>
           <div class="dialog-actions">
             <button type="button" class="btn" :disabled="busy" @click="closeModal">取消</button>
             <button type="submit" class="btn primary" :disabled="busy">
-              {{ busy ? '正在签发…' : '签发 Key' }}
+              {{ busy ? '正在签发…' : '创建密钥' }}
             </button>
           </div>
         </form>
 
         <template v-else-if="dialogMode === 'manualCopy'">
           <p class="modal-desc">
-            当前浏览器环境阻止了自动剪贴板写入，请全选复制下方「<strong>{{ manualCopyLabel }}</strong>」的明文 Key（关闭弹窗、切换标签页或退出登录将立即清空）：
+            当前浏览器环境阻止了自动剪贴板写入，请全选复制下方「<strong>{{ manualCopyLabel }}</strong
+            >」的明文 Key（关闭弹窗、切换标签页或退出登录将立即清空）：
           </p>
           <div class="modal-field">
             <input
@@ -632,7 +709,9 @@ onBeforeUnmount(() => {
         </template>
 
         <template v-else-if="dialogMode === 'unknown'">
-          <p class="modal-desc">网络中断导致创建结果未能即时确认，系统已刷新有效密钥列表；如已签发成功，可直接点击该行「复制 Key」。</p>
+          <p class="modal-desc">
+            网络中断导致创建结果未能即时确认，系统已刷新有效密钥列表；如已签发成功，可直接点击该行「复制密钥」。
+          </p>
           <div class="dialog-actions">
             <button type="button" class="btn primary" @click="closeModal">查看密钥列表</button>
           </div>
@@ -640,7 +719,9 @@ onBeforeUnmount(() => {
 
         <template v-else>
           <p class="modal-desc">
-            吊销后，使用「<strong>{{ actionTarget?.label }}</strong>」（<code>{{ actionTarget ? formatCredentialMask(actionTarget) : '' }}</code>）的所有外部客户端将立即无法调用 Studio MCP，且该密钥将从有效列表中移除。
+            吊销后，使用「<strong>{{ actionTarget?.label }}</strong
+            >」（<code>{{ actionTarget ? formatCredentialMask(actionTarget) : '' }}</code
+            >）的所有外部客户端将立即无法调用 Studio MCP，且该密钥将从有效列表中移除。
           </p>
           <p v-if="error" class="modal-error" role="alert">{{ error }}</p>
           <div class="dialog-actions">
@@ -656,70 +737,376 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.tab-stack { display: flex; flex-direction: column; gap: 20px; }
-.tabular { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
-.card { border-radius: 13px; background: var(--shell-panel); box-shadow: var(--vf-shadow-card); overflow: hidden; }
-.card-head { padding: 16px 22px; border-bottom: 0.5px solid var(--line, var(--vf-hairline-outer)); display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
-.card-head-copy h2 { margin: 0; font-size: 15px; font-weight: 650; }
-.card-head-copy p { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); }
-.head-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.card-body { padding: 20px 22px; }
-.card-foot { padding: 12px 22px; border-top: 0.5px solid var(--line, var(--vf-hairline-outer)); font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.access {
+  container-type: inline-size;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.card {
+  background: var(--shell-panel);
+  box-shadow: var(--vf-shadow-card);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.bar,
+.controls,
+.copy,
+.choices button,
+.switches {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+.bar {
+  padding: 17px 24px;
+  justify-content: space-between;
+}
+h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+}
+p,
+.controls {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 0;
+}
+.grow,
+.row strong {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+}
+.live,
+.row,
+.key,
+.tools {
+  border-top: 1px solid var(--line, var(--vf-hairline-outer));
+}
+.live strong {
+  font-size: 17px;
+}
+.badge {
+  font-size: 12px;
+  margin-left: 10px;
+  border-radius: 20px;
+  padding: 3px 9px;
+  background: var(--shell-button);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.used,
+.access .switches [aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--accent);
+}
+.controls,
+.switches {
+  flex-wrap: wrap;
+}
+.controls {
+  padding: 0 24px 18px;
+  justify-content: flex-end;
+}
+.controls > p {
+  flex-basis: 100%;
+  text-align: right;
+  color: var(--ink);
+}
+.controls > span:first-child,
+.keys strong {
+  margin-right: auto;
+}
+.choices {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 6px 24px 24px;
+}
+.choices button,
+.copy,
+.switches,
+.keys input {
+  border-radius: 10px;
+  background: var(--shell-button);
+  padding: 12px;
+  color: var(--ink);
+}
+.choices button {
+  font-size: 14px;
+  font-weight: 600;
+  gap: 10px;
+}
+.choices span:last-child {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 20px;
+}
+.choices button:hover {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.row,
+summary {
+  cursor: pointer;
+  color: var(--ink);
+  text-decoration: none;
+}
+.row {
+  list-style: none;
+}
+.row::-webkit-details-marker {
+  display: none;
+}
+.row svg {
+  width: 38px;
+  height: 38px;
+  padding: 9px;
+  box-sizing: border-box;
+  background: var(--shell-button);
+  color: var(--muted);
+  border-radius: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.row span,
+.link,
+.sample summary {
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 550;
+}
+.row b {
+  display: inline-block;
+}
+details[open] > .row b {
+  transform: rotate(180deg);
+}
+.link,
+.switches button {
+  padding: 6px 9px;
+  border-radius: 7px;
+  min-height: 34px;
+}
+button {
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.row:hover,
+.link:hover {
+  background: var(--shell-button);
+}
+.warn {
+  color: var(--danger);
+}
+.tools {
+  padding: 20px 24px;
+  outline: none;
+  scroll-margin: 18px;
+}
+.switches {
+  padding: 5px;
+  gap: 4px;
+  width: fit-content;
+}
+.switches button {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 550;
+}
+.switches button:hover {
+  color: var(--ink);
+}
+ol {
+  padding-left: 22px;
+}
+li {
+  padding-left: 5px;
+  margin: 16px 0;
+  max-width: 86ch;
+}
+li::marker {
+  font-weight: 650;
+  color: var(--accent);
+}
+.copy {
+  margin-top: 8px;
+  justify-content: space-between;
+  padding: 7px 12px;
+}
+code {
+  white-space: pre-wrap;
+  font-size: 12.5px;
+  min-width: 0;
+}
+.sample {
+  margin-top: 8px;
+}
+.keys,
+.key {
+  padding: 14px 0;
+  gap: 8px;
+}
+.keys strong {
+  color: var(--ink);
+  font-size: 15px;
+}
+.keys input {
+  padding: 8px 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+.key .grow {
+  flex-basis: 240px;
+}
+.key p {
+  font-size: 12px;
+}
+@container (max-width:850px) {
+  .choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width:480px) {
+  .choices {
+    grid-template-columns: 1fr;
+  }
+  .bar,
+  .copy {
+    flex-wrap: wrap;
+  }
+  .grow {
+    flex-basis: 140px;
+  }
+}
+.feedback-banner {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  background: var(--shell-button);
+  color: var(--ink);
+}
+.feedback-banner.ok {
+  background: var(--selected, rgba(8, 126, 96, 0.1));
+  color: var(--accent);
+}
+.feedback-banner.error {
+  background: var(--danger-soft, rgba(201, 87, 67, 0.12));
+  color: var(--danger, #c95743);
+}
 
-.endpoint-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; }
-.endpoint-box { padding: 13px 15px; border-radius: 10px; background: var(--panel); box-shadow: inset 0 0 0 0.5px var(--vf-hairline-outer); display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.endpoint-box small { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 3px; }
-.endpoint-box code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.btn {
+  border: 1px solid var(--line-strong, var(--vf-hairline-outer));
+  border-radius: 7px;
+  padding: 7px 14px;
+  font-size: 12.5px;
+  font-weight: 550;
+  background: transparent;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.btn.small {
+  padding: 4.5px 10px;
+  font-size: 12px;
+}
+.btn.copied {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--selected, rgba(8, 126, 96, 0.1));
+}
+.btn:hover:not(:disabled) {
+  background: var(--shell-button);
+}
+.btn.primary {
+  background: var(--accent);
+  color: var(--button-ink, #fff);
+  border-color: var(--accent);
+}
+.btn.danger {
+  color: var(--danger, #c95743);
+  border-color: var(--danger, #c95743);
+}
+.btn.danger-solid {
+  background: var(--danger, #c95743);
+  color: #fff;
+  border-color: var(--danger, #c95743);
+}
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
 
-.snippet-bar { margin-top: 14px; border-radius: 10px; background: var(--panel); box-shadow: inset 0 0 0 0.5px var(--vf-hairline-outer); overflow: hidden; }
-.snippet-head { padding: 8px 14px; border-bottom: 0.5px solid var(--line, var(--vf-hairline-outer)); display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-.snippet-tabs { display: flex; gap: 6px; }
-.snippet-tab { padding: 4px 10px; border-radius: 5px; font-size: 11.5px; font-weight: 550; color: var(--muted); }
-.snippet-tab.active { background: var(--selected, rgba(8, 126, 96, .10)); color: var(--accent); font-weight: 650; }
-.snippet-pre { margin: 0; padding: 12px 14px; font: 12px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--ink); overflow-x: auto; }
-
-.search-input { width: 220px; padding: 6.5px 11px; border-radius: 7px; border: 1px solid var(--line-strong, var(--vf-hairline-outer)); background: var(--panel); color: var(--ink); font-size: 12.5px; }
-
-.table-wrap { overflow-x: auto; border-radius: 10px; border: 0.5px solid var(--vf-hairline-outer); background: var(--panel); }
-.data-table { width: 100%; border-collapse: collapse; font-size: 12.5px; text-align: left; }
-.data-table th { padding: 10px 14px; font-size: 11.5px; font-weight: 650; color: var(--muted); border-bottom: 0.5px solid var(--line, var(--vf-hairline-outer)); white-space: nowrap; }
-.data-table td { padding: 12px 14px; border-bottom: 0.5px solid var(--line, var(--vf-hairline-outer)); vertical-align: middle; }
-.data-table tbody tr:last-child td { border-bottom: 0; }
-.cell-name strong { font-weight: 620; color: var(--ink); overflow-wrap: anywhere; }
-.muted-cell { color: var(--muted); white-space: nowrap; }
-.mask-pill { padding: 2.5px 7px; border-radius: 5px; background: var(--shell-button); font: 12px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: nowrap; }
-.col-actions { text-align: right !important; white-space: nowrap; }
-.row-actions { display: inline-flex; gap: 6px; justify-content: flex-end; }
-
-.empty-box { padding: 28px 20px; border-radius: 10px; background: var(--panel); box-shadow: inset 0 0 0 0.5px var(--vf-hairline-outer); text-align: center; }
-.empty-box strong { display: block; font-size: 13.5px; margin-bottom: 5px; }
-.empty-box p { margin: 0; font-size: 12.5px; color: var(--muted); }
-
-.feedback-banner { margin: 0 0 14px; padding: 10px 14px; border-radius: 9px; font-size: 12.5px; background: var(--shell-button); color: var(--ink); }
-.feedback-banner.ok { background: var(--selected, rgba(8, 126, 96, .10)); color: var(--accent); }
-.feedback-banner.error { background: var(--danger-soft, rgba(201, 87, 67, .12)); color: var(--danger, #c95743); }
-
-.btn { border: 1px solid var(--line-strong, var(--vf-hairline-outer)); border-radius: 7px; padding: 7px 14px; font-size: 12.5px; font-weight: 550; background: transparent; color: var(--ink); white-space: nowrap; }
-.btn.small { padding: 4.5px 10px; font-size: 12px; }
-.btn.copied { color: var(--accent); border-color: var(--accent); background: var(--selected, rgba(8, 126, 96, .10)); }
-.btn:hover:not(:disabled) { background: var(--shell-button); }
-.btn.primary { background: var(--accent); color: var(--button-ink, #fff); border-color: var(--accent); }
-.btn.danger { color: var(--danger, #c95743); border-color: var(--danger, #c95743); }
-.btn.danger-solid { background: var(--danger, #c95743); color: #fff; border-color: var(--danger, #c95743); }
-.btn:disabled { opacity: 0.55; cursor: not-allowed; }
-
-.modal-dialog { box-sizing: border-box; width: min(480px, calc(100vw - 32px)); padding: 24px 26px; border: 0; border-radius: 14px; background: var(--panel); color: var(--ink); box-shadow: var(--vf-shadow-modal, var(--vf-shadow-popover)); }
-.modal-dialog::backdrop { background: rgba(17, 19, 16, .36); backdrop-filter: blur(3px); }
-.dialog-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 12px; }
-.dialog-head h2 { margin: 0; font-size: 18px; font-weight: 650; }
-.modal-desc { margin: 0 0 14px; font-size: 13px; line-height: 1.65; color: var(--muted); }
-.modal-field { margin-bottom: 14px; }
-.modal-field label { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 6px; }
-.modal-field input, .modal-field select { box-sizing: border-box; width: 100%; padding: 9px 11px; border-radius: 7.5px; border: 1px solid var(--line-strong, var(--vf-hairline-outer)); background: var(--subtle, var(--panel)); color: var(--ink); font-size: 13px; }
-.modal-error { margin: 8px 0 0; font-size: 12.5px; color: var(--danger, #c95743); }
-.dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
-
-@media (max-width: 900px) {
-  .endpoint-grid { grid-template-columns: 1fr; }
+.modal-dialog {
+  box-sizing: border-box;
+  width: min(480px, calc(100vw - 32px));
+  padding: 24px 26px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--vf-shadow-modal, var(--vf-shadow-popover));
+}
+.modal-dialog::backdrop {
+  background: rgba(17, 19, 16, 0.36);
+  backdrop-filter: blur(3px);
+}
+.dialog-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.dialog-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+}
+.modal-desc {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+.modal-field {
+  margin-bottom: 14px;
+}
+.modal-field label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.modal-field input,
+.modal-field select {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 7.5px;
+  border: 1px solid var(--line-strong, var(--vf-hairline-outer));
+  background: var(--subtle, var(--panel));
+  color: var(--ink);
+  font-size: 13px;
+}
+.modal-error {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: var(--danger, #c95743);
+}
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
 }
 </style>
