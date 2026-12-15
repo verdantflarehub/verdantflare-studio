@@ -58,3 +58,27 @@ export function clientSetup(app: Assistant, origin: string) {
   }
   return { url, instructions: instructions[app], json, toml, curl }
 }
+
+export function newConnectionName(app: Assistant, labels: readonly string[]) {
+  const base = assistantNames[app]
+  const used = new Set(labels.map((label) => label.trim().toLowerCase()))
+  if (!used.has(base.toLowerCase())) return base
+  let suffix = 2
+  while (used.has((base + ' ' + suffix).toLowerCase())) suffix++
+  return base + ' ' + suffix
+}
+
+export function connectionTitle(
+  item: { label: string; token_prefix: string; credential_id: string },
+  all: readonly { label: string; token_prefix: string; credential_id: string }[],
+) {
+  const same = all.filter((row) => row.label === item.label)
+  if (same.length === 1) return item.label
+  const mask = item.token_prefix.trim()
+  const unique = mask && same.filter((row) => row.token_prefix.trim() === mask).length === 1
+  return (
+    item.label +
+    ' · ' +
+    (unique ? mask : '连接 ' + (same.findIndex((row) => row.credential_id === item.credential_id) + 1))
+  )
+}
