@@ -37,7 +37,7 @@ def select(line, subject):
             return None
         message = fields.get("msg")
     else:
-        event = re.search(r'(?:^| )(?:msg=)?(studio\.skill\.call|studio\.project\.create\.unattributed) ', body)
+        event = re.search(r'(?:^| )(?:msg=)?(studio\.skill\.call|studio\.project\.(?:create|list)\.unattributed) ', body)
         if not event:
             return None
         message = event[1]
@@ -49,10 +49,17 @@ def select(line, subject):
     if message == "studio.skill.call" and fields.get("skill") == "verdantflare-director-local":
         allowed.update(version=r"[0-9]{1,6}(?:\.[0-9]{1,6}){2}", manifest_sha256=r"[0-9a-f]{64}",
                        source=r"meta|argument", run_id=r"[0-9a-f]{32}")
-    elif message != "studio.project.create.unattributed":
+    elif message not in ("studio.project.create.unattributed","studio.project.list.unattributed"):
         return None
     if not all(re.fullmatch(pattern, str(fields.get(key, ""))) for key, pattern in allowed.items()):
         return None
+    if "stage" in fields:
+        allowed.update(stage=r"listed|list_failed|groups_not_requested|invalid_locations|invalid_request|no_destination|choose_destination|destination_denied|created|create_failed|create_unknown|readback_failed|ready",
+                       group_count=r"-1|[0-9]{1,9}", include_groups=r"true|false", has_group_id=r"true|false",
+                       personal_allowed=r"true|false", **{key:r"0|[1-5][0-9]{2}" for key in ("list_status","create_status","open_status")})
+        for key in ("include_groups","has_group_id","personal_allowed"):
+            if type(fields.get(key)) is bool:
+                fields[key] = str(fields[key]).lower()
     try:
         ts = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
         if ts.tzinfo is None:

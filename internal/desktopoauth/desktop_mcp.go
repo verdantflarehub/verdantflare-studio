@@ -238,7 +238,16 @@ func (h *DesktopMCPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		result, status, e := h.desktop.Call(r.Context(), resolve, name, raw)
+		result, status, e := usage.DispatchProject(name, args, func(op string, data map[string]any) (any, int, error) {
+			if _, auto := args["vf_destination"]; auto && name == "project.create" {
+				b, err := json.Marshal(data)
+				if err != nil {
+					return nil, 400, project.ErrInvalid
+				}
+				return h.desktop.Call(r.Context(), resolve, op, b)
+			}
+			return h.desktop.Call(r.Context(), resolve, name, raw)
+		})
 		defer func() { usage.Record(r.Context(), first.Principal(), name, status) }()
 		if e != nil {
 			status = fail(request, e)

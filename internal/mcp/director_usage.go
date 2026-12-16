@@ -44,6 +44,9 @@ func WithDirectorMarker(tools []ToolDefinition) []ToolDefinition {
 		}
 		props = maps.Clone(props)
 		props[directorArg] = map[string]any{"type": "string", "pattern": markerPattern, "description": "Optional VF director marker from vf.py verify."}
+		if t.Name == "project.create" {
+			props["vf_destination"] = map[string]any{"type": "string", "enum": []string{"auto", "group", "personal"}, "description": "For new VF projects use auto to resolve eligible destinations and verify write access. Reuse commit_id on retry. Only group requires group_id."}
+		}
 		schema := maps.Clone(t.InputSchema)
 		schema["properties"] = props
 		out[i].InputSchema = schema
@@ -51,7 +54,10 @@ func WithDirectorMarker(tools []ToolDefinition) []ToolDefinition {
 	return out
 }
 
-type DirectorUsage struct{ marker, source string }
+type DirectorUsage struct {
+	marker, source string
+	trace          *projectTrace
+}
 
 // Extract only after authentication. Never use a caller-provided account,
 // tool path, timestamp, or arbitrary metadata as a log field.
@@ -93,7 +99,7 @@ func (d DirectorUsage) Record(ctx context.Context, p project.Principal, tool str
 	if !p.Valid() {
 		return
 	}
-	if d.marker == "" && tool != "project.create" {
+	if d.marker == "" && tool != "project.create" && d.trace == nil {
 		return
 	}
 	// Do not log arbitrary names, including rejected/unknown tools.
@@ -104,8 +110,11 @@ func (d DirectorUsage) Record(ctx context.Context, p project.Principal, tool str
 		return
 	}
 	fields := []any{"request_id", p.RequestID, "subject_ref", directorRef(p.SubjectID), "workspace_ref", directorRef(p.OrganizationID), "tool", tool, "status", status}
+	if t := d.trace; t != nil {
+		fields = append(fields, "stage", t.stage, "include_groups", t.requested, "group_count", t.groups, "personal_allowed", t.personal, "has_group_id", t.group, "list_status", t.list, "create_status", t.create, "open_status", t.open)
+	}
 	if d.marker == "" {
-		slog.InfoContext(ctx, "studio.project.create.unattributed", fields...)
+		slog.InfoContext(ctx, "studio."+tool+".unattributed", fields...)
 		return
 	}
 	parts := strings.Split(d.marker, ":")

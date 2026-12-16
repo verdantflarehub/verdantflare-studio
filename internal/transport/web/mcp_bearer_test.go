@@ -55,6 +55,8 @@ func TestProjectDiscoveryAndCallsNeedOnlyUserBearer(t *testing.T) {
 	t.Setenv("STUDIO_PROJECT_SERVICE_TOKEN", strings.Repeat("s", 32))
 	pid := uuid.Must(uuid.NewV7()).String()
 	calls := []string{}
+	group := uuid.Must(uuid.NewV7()).String()
+	rev := uuid.Must(uuid.NewV7()).String()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+strings.Repeat("s", 32) || r.Header.Get("X-User-Id") == "" || r.Header.Get("X-Organization-Id") == "" || r.Header.Get("Cookie") != "" {
 			t.Error("invalid trusted identity or external credential forwarded")
@@ -79,7 +81,17 @@ func TestProjectDiscoveryAndCallsNeedOnlyUserBearer(t *testing.T) {
 		} else if r.Header.Get("X-Project-Id") != "" {
 			t.Error("create/list used a fabricated project")
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"isError": false, "structuredContent": map[string]string{"project_id": pid}}})
+		if _, ok := req.Params.Args["vf_destination"]; ok {
+			t.Error("leaked selector")
+		}
+		data := map[string]any{"project_id": pid, "revision_id": rev, "can_write": true}
+		if req.Params.Name == "project.list" && req.Params.Args["include_creation_groups"] == true {
+			data = map[string]any{"can_create_personal": false, "creation_groups": []map[string]string{{"group_id": group, "name": "Test"}}}
+		}
+		if len(calls) > 5 && req.Params.Name == "project.create" && req.Params.Args["group_id"] != group {
+			t.Error("creator not selected")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"isError": false, "structuredContent": data}})
 	}))
 	defer upstream.Close()
 	toolNames := []string{"project.create", "project.list", "project.open"}
@@ -176,4 +188,9 @@ func TestProjectDiscoveryAndCallsNeedOnlyUserBearer(t *testing.T) {
 	if w.Code != 200 || len(calls) != 5 || calls[4] != "project.list" {
 		t.Fatal("fixed compatibility entry failed", w.Code)
 	}
+	w = call(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"project__create","arguments":{"vf_destination":"auto","commit_id":"` + uuid.Must(uuid.NewV7()).String() + `","category":"creative_video","entry_path":"brief.md","entry_text":"brief","name":"Test"}}}`)
+	if w.Code != 200 || strings.Join(calls[5:], ",") != "project.list,project.create,project.open" || !strings.Contains(w.Body.String(), `"state":"ready"`) {
+		t.Fatalf("auto dispatch %d %v %s", w.Code, calls, w.Body.String())
+	}
+
 }
