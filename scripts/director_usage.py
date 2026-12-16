@@ -5,6 +5,10 @@ reference used in project diagnostics. No account data goes to kubectl.
 """
 import argparse
 import hashlib
+import datetime
+import http.cookiejar
+import os
+import urllib.request
 import json
 import re
 import subprocess
@@ -49,15 +53,57 @@ def select(line, subject):
         return None
     if not all(re.fullmatch(pattern, str(fields.get(key, ""))) for key, pattern in allowed.items()):
         return None
-    return {"utc": stamp, "event": message, **{key: fields[key] for key in allowed}}
+    try:
+        ts = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        if ts.tzinfo is None:
+            return None
+    except ValueError:
+        return None
+    return {"utc": ts.astimezone(datetime.timezone.utc).isoformat(), "event": message, **{key: fields[key] for key in allowed}}
+
+
+def member_ref(username):
+    """Resolve one local username via the existing 5090 Studio admin API."""
+    origin = "https://studio.dev.verdantflare.ai"
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    client = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+    def request(path, payload=None):
+        req = urllib.request.Request(origin + path, data=json.dumps(payload).encode() if payload is not None else None,
+                                     headers={"Origin": origin, "Content-Type": "application/json"})
+        with client.open(req, timeout=30) as response:
+            return json.loads(response.read() or b"{}")
+
+    request("/api/login", {"username": os.environ["STUDIO_TEST_USERNAME"],
+                           "password": os.environ["STUDIO_TEST_PASSWORD"]})
+    try:
+        after = ""
+        while True:
+            page = request("/studio/local-members/v1" + ("?after=" + after if after else ""))
+            for item in page["items"]:
+                if item["username"] == username:
+                    return subject_ref(item["user_id"])
+            if not page.get("next") or page["next"] == after:
+                raise SystemExit("No matching local member")
+            after = str(uuid.UUID(page["next"]))
+    finally:
+        request("/api/logout", {})
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--context", required=True)
     parser.add_argument("--since", default="24h", type=lambda v: v if re.fullmatch(r"[1-9][0-9]{0,2}[hm]", v) else parser.error("expected e.g. 2h"))
+    parser.add_argument("--by-name", action="store_true", help="read a 5090 local username from stdin, requires Studio test admin environment")
     args = parser.parse_args()
-    subject = subject_ref(input().strip())
+    if args.by_name and args.context != "dev.verdantflare.ai":
+        parser.error("username lookup is limited to the 5090 dev context")
+    value = input().strip()
+    subject = member_ref(value) if args.by_name else subject_ref(value)
     proc = subprocess.Popen(["kubectl", "--context", args.context, "-n", "verdantflare-station",
                              "logs", "-l", "app.kubernetes.io/name=verdantflare-studio", "-c", "studio",
                              "--tail=-1", "--timestamps", "--since="+args.since],
