@@ -46,7 +46,7 @@ func (s *Server) mcpHandler(c *gin.Context) {
 	var meta map[string]any
 	instructions := mcp.ProjectArchiveInstructions
 	if portable {
-		directory, e = mcp.PortableTools(s.mcpToolDirectory(gateway))
+		directory, e = mcp.PortableTools(mcp.WithDirectorMarker(s.mcpToolDirectory(gateway)))
 		if e != nil {
 			mcprpc.Reject(c.Writer, c.Request, request, 503, -32001, "Tool-name profile unavailable")
 			return
@@ -63,7 +63,7 @@ func (s *Server) mcpHandler(c *gin.Context) {
 			mcprpc.Reject(c.Writer, c.Request, request, 400, -32600, "Request ID required")
 			return
 		}
-		tools := s.mcpToolDirectory(gateway)
+		tools := mcp.WithDirectorMarker(s.mcpToolDirectory(gateway))
 		if portable {
 			mcprpc.Result(c.Writer, request, map[string]any{"tools": directory.Tools, "_meta": map[string]any{mcp.ToolNameProfileKey: mcp.PortableToolNameProfile, mcp.ToolNameDigestKey: directory.Digest}})
 			return
@@ -83,6 +83,8 @@ func (s *Server) mcpHandler(c *gin.Context) {
 			}
 			name = canonical
 		}
+		usage := mcp.DirectorMarker(request.Params, name, args)
+		defer func() { usage.Record(c.Request.Context(), principal, name, c.Writer.Status()) }()
 		if mcp.BlenderBridgeTool(name) {
 			s.callBlenderBridge(c, request, principal, name, raw)
 			return

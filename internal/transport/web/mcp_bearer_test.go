@@ -62,10 +62,15 @@ func TestProjectDiscoveryAndCallsNeedOnlyUserBearer(t *testing.T) {
 		var req struct {
 			ID     string `json:"id"`
 			Params struct {
-				Name string `json:"name"`
+				Name string          `json:"name"`
+				Args map[string]any  `json:"arguments"`
+				Meta json.RawMessage `json:"_meta"`
 			} `json:"params"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		if _, found := req.Params.Args["vf_director"]; found || req.Params.Meta != nil {
+			t.Error("director marker leaked to upstream")
+		}
 		calls = append(calls, req.Params.Name)
 		if req.Params.Name == "project.open" {
 			if r.Header.Get("X-Project-Id") != pid {
@@ -129,6 +134,9 @@ func TestProjectDiscoveryAndCallsNeedOnlyUserBearer(t *testing.T) {
 			t.Fatal("project tool hidden", name)
 		}
 		args := `{}`
+		if name == "project.create" {
+			args = `{"vf_director":"0.1.4:` + strings.Repeat("b", 64) + `:` + strings.Repeat("a", 32) + `"}`
+		}
 		if name == "project.open" {
 			args = `{"project_id":"` + pid + `"}`
 		}

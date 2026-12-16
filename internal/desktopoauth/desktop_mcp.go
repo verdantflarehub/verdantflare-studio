@@ -2,6 +2,7 @@ package desktopoauth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"mime"
 	"net/http"
@@ -143,11 +144,11 @@ func (h *DesktopMCPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	challenge := `Bearer resource_metadata="` + h.boundary.origin + DesktopResourceMetadataRoot + connection + `", scope="vf:mcp"`
-	fail := func(request mcprpc.Request, e error) {
+	fail := func(request mcprpc.Request, e error) int {
 		if errors.Is(e, desktopconnection.ErrUnauthorized) {
 			w.Header().Set("WWW-Authenticate", challenge)
 		}
-		desktopMCPFailure(w, request, e)
+		return desktopMCPFailure(w, request, e)
 	}
 	token, ok := desktopMCPBearer(r)
 	if !ok {
@@ -221,16 +222,26 @@ func (h *DesktopMCPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(request, e)
 			return
 		}
-		mcprpc.Result(w, request, map[string]any{"tools": tools})
+		mcprpc.Result(w, request, map[string]any{"tools": mcp.WithDirectorMarker(tools)})
 	case "tools/call":
-		name, _, raw, e := request.Call()
+		name, args, raw, e := request.Call()
 		if e != nil {
 			mcprpc.Error(w, request, 400, -32602, "Invalid tool parameters")
 			return
 		}
+		size := len(args)
+		usage := mcp.DirectorMarker(request.Params, name, args)
+		if len(args) != size {
+			raw, e = json.Marshal(args)
+			if e != nil {
+				mcprpc.Error(w, request, 400, -32602, "Invalid tool parameters")
+				return
+			}
+		}
 		result, status, e := h.desktop.Call(r.Context(), resolve, name, raw)
+		defer func() { usage.Record(r.Context(), first.Principal(), name, status) }()
 		if e != nil {
-			fail(request, e)
+			status = fail(request, e)
 			return
 		}
 		if status != 200 {
@@ -243,7 +254,7 @@ func (h *DesktopMCPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func desktopMCPFailure(w http.ResponseWriter, r mcprpc.Request, e error) {
+func desktopMCPFailure(w http.ResponseWriter, r mcprpc.Request, e error) int {
 	status, code, message := 503, -32603, "Service unavailable"
 	switch {
 	case errors.Is(e, desktopconnection.ErrUnauthorized):
@@ -261,4 +272,5 @@ func desktopMCPFailure(w http.ResponseWriter, r mcprpc.Request, e error) {
 		w.Header().Set("Retry-After", "1")
 	}
 	mcprpc.Error(w, r, status, code, message)
+	return status
 }
