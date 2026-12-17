@@ -55,3 +55,16 @@ test('untrusted names are escaped and lifecycle commands remain disabled without
   assert.ok(!instanceCard(instance()).includes('>停止</button>'));
   assert.ok(!html.includes('已保存到项目'));
 });
+
+test('interruption is stopped, pending proof and external failures do not enable start', () => {
+  const common = {can_manage:true, state_version:2, allowed_actions:['start','destroy']};
+  for (const [status_reason,label] of [['VERIFYING_EXIT','正在核对'],['EXTERNAL_UNAVAILABLE','外部服务不可用']]) {
+    const html=instanceCard(instance({...common,status:'unknown',status_reason}));
+    assert.ok(html.includes(label));
+    assert.doesNotMatch(html,/data-blender-start=/);
+  }
+  const stopped=instance({...common,status:'stopped',status_reason:'UNEXPECTED_EXIT',workspace_phase:'bound'});
+  assert.match(instanceCard(stopped),/意外中断/);
+  assert.match(instanceCard(stopped),/data-blender-start=/);
+  assert.doesNotMatch(instanceCard({...stopped,workspace_phase:'conflict'}),/data-blender-(start|destroy)=/);
+});

@@ -78,6 +78,8 @@ func blenderContentHandlerWithTransport(resolve func(string) (string, bool), out
 			domain, path, token = "station-core", "/internal/v1/blender/stop", os.Getenv("STUDIO_BLENDER_CONTROL_TOKEN")
 		case r.Method == "POST" && r.URL.Path == "/runtime/instances/destroy":
 			domain, path, token = "station-core", "/internal/v1/blender/destroy", os.Getenv("STUDIO_BLENDER_CONTROL_TOKEN")
+		case r.Method == "POST" && r.URL.Path == "/runtime/instances/reconcile":
+			domain, path, token = "station-core", "/internal/v1/blender/reconcile", os.Getenv("STUDIO_BLENDER_CONTROL_TOKEN")
 		case r.Method == "POST" && r.URL.Path == "/runtime/instances/access":
 			domain, path, token = "station-core", "/internal/v1/blender/access", os.Getenv("STUDIO_BLENDER_CONTROL_TOKEN")
 		case r.Method == "POST" && (r.URL.Path == "/project/create" || r.URL.Path == "/project/list" || r.URL.Path == "/project/open" || r.URL.Path == "/project/commit" || r.URL.Path == "/project/commit_status"):

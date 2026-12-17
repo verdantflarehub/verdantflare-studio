@@ -231,6 +231,13 @@ func TestBlenderRuntimePrivateBridge(t *testing.T) {
 	if status := call("content-private", "/runtime/instances/destroy?target=other"); status != 400 || calls != 6 {
 		t.Fatal("destroy target override admitted", status)
 	}
+	expectedPath = "/internal/v1/blender/reconcile"
+	if call("browser-token", "/runtime/instances/reconcile") != 401 || calls != 6 {
+		t.Fatal("public reconcile admitted")
+	}
+	if call("content-private", "/runtime/instances/reconcile") != 200 || calls != 7 {
+		t.Fatal("private reconciliation failed")
+	}
 }
 
 func TestBlenderSplitBusinessOriginsFailClosed(t *testing.T) {

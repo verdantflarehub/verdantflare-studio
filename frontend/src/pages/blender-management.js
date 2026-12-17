@@ -1,4 +1,4 @@
-// Production views of the approved Blender v0.2 ClaudeStyle prototype. No fixture fallback.
+// Production views of the approved Blender v0.3 workstation prototype. No fixture fallback.
 import { formatResource, resourceState, resourceValue } from './resource-metrics.js';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const states = {running:'运行中',stopped:'已停止',created:'未启动',starting:'启动中',stopping:'停止中',creating:'创建中',deleting:'销毁中',failed:'异常',unknown:'状态未知'};
@@ -13,7 +13,11 @@ export function isFresh(item, now) {
 export function canOpen(item, now) {
   return isFresh(item, now) && item.status === 'running' && item.control?.state === 'idle' && item.access === 'edit' && item.allowed_actions?.includes('open');
 }
+function workspaceBlocked(item) {
+  return item.workspace_phase === 'conflict' || item.workspace_phase === 'unavailable';
+}
 export function canStart(item, now) {
+  if (workspaceBlocked(item)) return false;
   return isFresh(item, now) && item.status === 'stopped' && item.can_manage === true && item.access === 'edit'
     && !item.management_operation_id && Number.isSafeInteger(item.state_version) && item.state_version > 0
     && item.allowed_actions?.includes('start');
@@ -24,11 +28,29 @@ export function canStop(item, now) {
     && Number.isSafeInteger(item.state_version) && item.state_version > 0 && item.allowed_actions?.includes('stop');
 }
 export function canDestroy(item, now) {
+  if (workspaceBlocked(item)) return false;
   return isFresh(item, now) && item.status === 'stopped' && item.can_manage === true && item.access === 'edit'
     && !item.management_operation_id && Number.isSafeInteger(item.state_version) && item.state_version > 0
     && item.allowed_actions?.includes('destroy');
 }
-const status = (item, now) => isFresh(item, now) ? states[item.status] || states.unknown : states.unknown;
+function status(item, now) {
+  if (!isFresh(item, now)) return states.unknown;
+  if (item.status === 'unknown') {
+    if (item.status_reason === 'VERIFYING_EXIT') return '正在核对';
+    if (item.status_reason === 'EXTERNAL_UNAVAILABLE') return '外部服务不可用';
+    if (item.status_reason === 'WORKER_NOT_READY') return '运行异常';
+  }
+  return states[item.status] || states.unknown;
+}
+function lifecycleNote(item, now) {
+  if (!isFresh(item, now)) return '';
+  const reason = workspaceBlocked(item) ? '工作区异常，请核对原卷' : ({
+    VERIFYING_EXIT:'等待确认旧进程退出', UNEXPECTED_EXIT:'意外中断',
+    EXTERNAL_UNAVAILABLE:'请刷新重试', WORKER_NOT_READY:'进程尚未就绪',
+  })[item.status_reason];
+  const checked = item.runtime_checked_at ? '核实于 ' + when(item.runtime_checked_at) : '';
+  return esc([reason,checked].filter(Boolean).join(' · '));
+}
 const role = item => item.can_manage ? '管理员' : item.access === 'edit' ? '可编辑' : '只读';
 const project = item => item.project_name || '关联项目名称暂不可用';
 const when = value => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('zh-CN') : '暂无记录';
@@ -98,6 +120,12 @@ function metrics(item, now) {
   return metric('CPU 使用', r.cpu, 'cores', now) + metric('内存工作集', r.memory, 'bytes', now) + metric('显存使用', r.gpu, 'bytes', now) + metric('工作区', r.storage, 'bytes', now);
 }
 function configuration(item, now) {
+  if (item.status_reason === 'EXTERNAL_UNAVAILABLE') return '外部工作站';
+  if (workspaceBlocked(item)) return '工作区异常';
+  if (item.workspace_phase === 'bound' && item.status !== 'running') {
+    const bytes = item.workspace?.reserved_bytes;
+    return '工作区已绑定' + (Number.isFinite(bytes) ? ' · ' + (bytes / 2**30).toFixed(1) + ' GiB' : '');
+  }
   if (!isFresh({observed_at:item.resources_observed_at}, now)) return '待资源绑定确认';
   const r = item.resources || {};
   return '请求 ' + formatResource(r.cpu?.request) + ' / ' + formatResource(r.memory?.request,'bytes');
@@ -124,7 +152,7 @@ export function instanceCard(item, now) {
   const r = item.resources || {};
   return `<tr aria-label="${esc(instanceName(item))}">` +
     `<td><div class="cell-name"><div class="app-icon"><img src="/assets/blender-logo.svg" alt=""></div><div class="cell-name-text"><a class="instance-name" href="${instanceURL(item,'overview')}">${esc(instanceName(item))}</a><small class="instance-sub num">${esc(item.alias)} · ${esc(project(item))} · ${esc(configuration(item, now))} · ${role(item)}</small></div></div></td>` +
-    `<td>${badge(item, now)}</td>` +
+    `<td>${badge(item, now)}<small class="instance-sub">${lifecycleNote(item, now)}</small></td>` +
     resourceCell(r.cpu, 'cores', 'CPU 使用率', now) +
     resourceCell(r.memory, 'bytes', '内存使用率', now) +
     resourceCell(r.gpu, 'bytes', 'GPU 显存使用率', now) +
