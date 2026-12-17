@@ -14,3 +14,22 @@ func TestSiteToolScope(t *testing.T) {
 		}
 	}
 }
+
+func TestSiteOAuthMusicCatalogParity(t *testing.T) {
+	var catalog []ToolDefinition
+	for _, name := range desktopMusicNames {
+		catalog = append(catalog, ToolDefinition{Name: name})
+	}
+	for _, name := range []string{"asset.admin", "workflow.manage", "voice.issue_key", "operations.read"} {
+		catalog = append(catalog, ToolDefinition{Name: name})
+	}
+	visible := SiteTools(catalog)
+	if len(visible) != len(desktopMusicNames) {
+		t.Fatalf("expected %d music operations, got %d", len(desktopMusicNames), len(visible))
+	}
+	for i, name := range desktopMusicNames {
+		if visible[i].Name != name {
+			t.Fatalf("expected %q, got %q", name, visible[i].Name)
+		}
+	}
+}

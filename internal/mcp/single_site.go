@@ -23,7 +23,9 @@ func siteBusinessTool(name string) bool {
 	case "project", "artifact", "world", "speech", "photocraft", "tryon", "image", "imagegen", "imageedit", "imagemoss", "imagesr", "facefusion", "video", "videoh3", "h3charswap", "h3motion", "videolipsync", "music", "music3", "acestep", "uvr5", "rvc", "yue2", "indextts2", "cosyvoice3", "worldmirror", "world3dgs", "worlddlss5", "blender", "audio", "resources", "chatgpt", "google", "googleflow", "grok", "higgsfield", "midjourney", "apimart", "fal", "comfyui":
 		return true
 	}
-	return false
+	// Music also exposes operations under shared prefixes such as asset
+	// and workflow. Restrict those prefixes to registered audio operations.
+	return audioToolAllowed(name)
 }
 
 func SiteTools(tools []ToolDefinition) []ToolDefinition {
