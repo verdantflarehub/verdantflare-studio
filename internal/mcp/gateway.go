@@ -377,8 +377,21 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 				}
 			}
 			if name == "artifact.read" {
-				if access, ok := args["access"].(map[string]any); ok {
-					projectID, _ = access["project_id"].(string)
+				if raw, ok := args["access"]; ok {
+					var access project.Access
+					if decodeReadScope(raw, &access) != nil {
+						return nil, 400, project.ErrInvalid
+					}
+					projectID = access.ProjectID
+					if projectID != "" || access.RevisionID != "" {
+						var ref project.ContentRef
+						if projectHeader != "" && projectHeader != projectID || decodeReadScope(args["content_ref"], &ref) != nil {
+							return nil, 400, project.ErrInvalid
+						}
+						if status, err := g.checkPublishedContent(ctx, p, access, ref); err != nil {
+							return nil, status, err
+						}
+					}
 				}
 			}
 			if projectHeader != "" && (projectID == "" || projectID != projectHeader) {

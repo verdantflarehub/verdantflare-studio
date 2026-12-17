@@ -46,8 +46,17 @@ func (g *Gateway) Transfer(ctx context.Context, p project.Principal, method, pat
 	if !p.Valid() {
 		return nil, 403, errors.New("verified identity required")
 	}
-	if _, err := TransferScope(method, path, query); err != nil {
+	projectID, err := TransferScope(method, path, query)
+	if err != nil {
 		return nil, 400, err
+	}
+	if projectID != "" {
+		q, _ := url.ParseQuery(query) // TransferScope validated the complete query and path.
+		access := project.Access{ProjectID: projectID, RevisionID: q.Get("project_revision_id")}
+		ref := project.ContentRef{StoreID: q.Get("store_id"), ArtifactID: q.Get("artifact_id"), VersionID: strings.Split(path, "/")[3]}
+		if status, err := g.checkPublishedContent(ctx, p, access, ref); err != nil {
+			return nil, status, err
+		}
 	}
 	g.mu.RLock()
 	svc, ok := g.services["artifact"]
