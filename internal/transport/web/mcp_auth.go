@@ -1,14 +1,20 @@
 package web
 
 import (
+	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/verdantflarehub/verdantflare-studio/internal/desktopoauth"
 	"github.com/verdantflarehub/verdantflare-studio/internal/mcprpc"
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
+
+func (s *Server) OpenSiteOAuth(file string, next http.Handler) (http.Handler, func(), error) {
+	return desktopoauth.OpenSiteHTTP(file, s.origin, s.getSession, next)
+}
 
 func (s *Server) authenticateMCP(c *gin.Context) (project.Principal, bool) {
 	c.Request.Header.Del("X-VF-Include-NSFW")
@@ -28,6 +34,14 @@ func (s *Server) authenticateMCP(c *gin.Context) (project.Principal, bool) {
 		id = uuid.Must(uuid.NewV7()).String()
 	}
 	c.Header("X-Request-Id", id)
+	if actor := desktopoauth.CurrentSiteActor(c.Request.Context()); actor != nil {
+		if len(c.Request.Header.Values("X-User-Id")) != 0 || len(c.Request.Header.Values("X-Organization-Id")) != 0 || len(c.Request.Header.Values("X-Organization-Admin")) != 0 || len(c.Request.Header.Values("X-VF-Group-Admin")) != 0 {
+			mcprpc.Reject(c.Writer, c.Request, empty, 403, -32000, "Identity headers not supported")
+			return project.Principal{}, false
+		}
+		c.Set("verifiedOrgAdmin", actor.Role == "admin")
+		return project.Principal{SubjectID: actor.UserID, OrganizationID: actor.OrganizationID, RequestID: id}, true
+	}
 	token := ""
 	if auth := c.GetHeader("Authorization"); auth != "" {
 		if !strings.HasPrefix(auth, "Bearer ") || strings.ContainsAny(strings.TrimPrefix(auth, "Bearer "), " \t\r\n") {

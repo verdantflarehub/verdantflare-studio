@@ -357,7 +357,7 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 						return nil, 400, errors.New("project scope mismatch")
 					}
 					projectID = projectHeader
-				} else {
+				} else if ctx.Value(siteOAuthKey{}) == nil {
 					projectID = "prj_studio_default"
 				}
 			} else if !ok || !project.ValidID(value) || (projectHeader != "" && projectHeader != value) {
@@ -419,7 +419,7 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 		} else if !nestedReview && name != "artifact.read" && name != "artifact.write" && projectHeader != "" {
 			return nil, 400, errors.New("unexpected project scope")
 		}
-	} else if projectID == "" {
+	} else if projectID == "" && ctx.Value(siteOAuthKey{}) == nil {
 		projectID = "prj_studio_default"
 	}
 	headers := map[string]string{"X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID, "X-Project-Id": projectID}
