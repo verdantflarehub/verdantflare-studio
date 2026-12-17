@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"mime"
 	"net/http"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/verdantflarehub/verdantflare-studio/internal/mcp"
 	"github.com/verdantflarehub/verdantflare-studio/internal/mcprpc"
 )
+
+const databaseRepairTool = "resources.repair_app_database"
 
 func (s *Server) SetMCPGateway(gw *mcp.Gateway) { s.mu.Lock(); defer s.mu.Unlock(); s.mcpGateway = gw }
 
@@ -140,6 +143,43 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		}
 		usage := mcp.DirectorMarker(request.Params, name, args)
 		defer func() { usage.Record(c.Request.Context(), principal, name, c.Writer.Status()) }()
+		if name == databaseRepairTool && s.databaseAccess != nil {
+			app, ok := args["appId"].(string)
+			if !ok || app == "" || len(args) != 1 {
+				mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "appId required")
+				return
+			}
+			var data []byte
+			var code int
+			if actor != nil {
+				if actor.RepairDatabase != nil {
+					data, code, _ = actor.RepairDatabase(c.Request.Context(), app)
+				}
+			} else {
+				input, _ := json.Marshal(map[string]string{"appId": app})
+				out := s.databaseAccess.DatabaseAccess(c.Request.Context(), c.GetString("verifiedStationToken"), input)
+				data, code = out.Data, out.Status
+			}
+			var result struct {
+				Status  string `json:"status"`
+				Message string `json:"message"`
+				AppID   string `json:"appId"`
+			}
+			_ = json.Unmarshal(data, &result)
+			failed := code != 200 || result.Status != "verified" || result.AppID != app
+			message := "数据库读写已验证 " + app
+			if failed {
+				message = result.Message
+				if message == "" {
+					message = "数据库授权或读写验证失败"
+				}
+			}
+			if !failed && actor != nil {
+				actor.RecordCall(c.Request.Context())
+			}
+			mcprpc.Result(c.Writer, request, map[string]any{"isError": failed, "content": []any{map[string]any{"type": "text", "text": message}}})
+			return
+		}
 		if mcp.BlenderBridgeTool(name) {
 			s.callBlenderBridge(c, request, principal, name, raw)
 			return

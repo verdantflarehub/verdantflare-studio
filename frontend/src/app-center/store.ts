@@ -40,7 +40,7 @@ export const useAppCenterStore = defineStore('appcenter', () => {
     else if (visible()) schedule()
   }
 
-  async function execute(card: AppCenterCard, actionInput: string, options?: { purgeData?: boolean; force?: boolean }) {
+  async function execute(card: AppCenterCard, actionInput: string, options?: { databaseAccess?: boolean; purgeData?: boolean; force?: boolean }) {
     const isForceUpgrade = actionInput === 'force_upgrade'
     const normalized = (isForceUpgrade ? 'upgrade' : actionInput === 'delete' ? 'remove' : actionInput) as V2CommonLifecycleAction
     if (!LIFECYCLE_ACTIONS.has(normalized)) throw new AppCenterError(400, 'ACTION_UNSUPPORTED')
@@ -68,7 +68,7 @@ export const useAppCenterStore = defineStore('appcenter', () => {
       action: normalized,
       expectedRevision: card.revision,
       targetVersion,
-      ...(reqOptions ? { options: reqOptions } : {}),
+      ...(reqOptions || options?.databaseAccess ? { options: { ...reqOptions, ...(options?.databaseAccess ? { databaseAccess: true } : {}) } } : {}),
     }
     commandState.value = { ...commandState.value, preparing: true, error: '' }
     try {

@@ -345,15 +345,16 @@ func (h *SiteHTTP) validReturn(raw string) bool {
 
 // A successful OAuth verification is scoped to exactly one inbound MCP request.
 type SiteActor struct {
-	GrantID           string    `json:"grant_id"`
-	UserID            string    `json:"user_id"`
-	OrganizationID    string    `json:"organization_id"`
-	Role              string    `json:"role"`
-	StationID         string    `json:"station_id"`
-	Resource          string    `json:"resource"`
-	Scope             string    `json:"scope"`
-	ExpiresAt         time.Time `json:"expires_at"`
-	RevocationVersion int64     `json:"revocation_version"`
+	RepairDatabase    func(context.Context, string) ([]byte, int, string) `json:"-"`
+	GrantID           string                                              `json:"grant_id"`
+	UserID            string                                              `json:"user_id"`
+	OrganizationID    string                                              `json:"organization_id"`
+	Role              string                                              `json:"role"`
+	StationID         string                                              `json:"station_id"`
+	Resource          string                                              `json:"resource"`
+	Scope             string                                              `json:"scope"`
+	ExpiresAt         time.Time                                           `json:"expires_at"`
+	RevocationVersion int64                                               `json:"revocation_version"`
 	used              func(context.Context)
 	recheck           func(context.Context) int
 }
@@ -428,6 +429,9 @@ func (h *SiteHTTP) authenticate(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(status)
 		return
+	}
+	actor.RepairDatabase = func(ctx context.Context, appID string) ([]byte, int, string) {
+		return h.rpc(ctx, "database-repair", map[string]string{"resource": resource, "token": strings.TrimPrefix(auth, "Bearer "), "appId": appID})
 	}
 	actor.recheck = func(ctx context.Context) int {
 		now, status := verify(ctx)

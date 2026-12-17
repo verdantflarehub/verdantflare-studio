@@ -39,6 +39,7 @@ type mcpAuthEntry struct {
 }
 
 type Server struct {
+	databaseAccess  databaseProvider
 	station         *application.Station
 	origin          string
 	secure          bool

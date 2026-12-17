@@ -8,6 +8,8 @@ import { directoryLocation, directoryView } from './directory-route'
 import { actionButtonLabel, actionLabels, reasonLabel } from './labels'
 import type { AppCenterCard } from './schema.generated'
 import AppCard from './AppCard.vue'
+import DatabasePermissions from './DatabasePermissions.vue'
+import { readAccess } from './database-access'
 import AppCommandConfirm from './AppCommandConfirm.vue'
 import AppForceUpgradeConfirm from './AppForceUpgradeConfirm.vue'
 import StoppedAppInterstitial from './StoppedAppInterstitial.vue'
@@ -70,7 +72,10 @@ watch(() => [route.path, route.query.view, route.query.q] as const, ([path, view
 }, { immediate: true })
 const returnLocation = computed(() => directoryLocation(filter.value))
 
+const permissionsOpen = ref(false)
+watch(() => route.fullPath, () => { permissionsOpen.value = false })
 const confirmation = ref<{
+  databaseAccess?: boolean
   card: AppCenterCard
   kind: string
   title: string
@@ -96,7 +101,7 @@ async function confirmCommand(options?: { purgeData?: boolean }) {
   }
   submitting.value = true
   try {
-    await store.execute(pending.card, pending.kind, options)
+    await store.execute(pending.card, pending.kind, pending.databaseAccess ? { ...options, databaseAccess: true } : options)
     noticeScope.applyAsyncOutcome(originToken, null)
     syncNoticesFromController()
   } catch (error) {
@@ -371,12 +376,33 @@ async function perform(card: AppCenterCard, actionKind: string, originView: Noti
     const kind = actionKind === 'force_upgrade' ? 'force_upgrade' : normalizedKind
     if (kind === 'force_upgrade' && !forceUpgradeTarget(card, store.state.stale)) return
     if (confirmation.value || submitting.value) return
+    let databaseAccess = false
+    let databaseNotice = ''
+    if (normalizedKind === 'install' || normalizedKind === 'upgrade') {
+      const scope = JSON.stringify(store.state.value?.scope)
+      submitting.value = true
+      try {
+        const access = (await readAccess()).find(row => row.appId === card.appId)
+        if (scope !== JSON.stringify(store.state.value?.scope)) return
+        if (access?.requested && !access.granted) {
+          if (access.version !== card.candidateVersion) throw new Error('版本已变化')
+          databaseAccess = true
+          databaseNotice = `必需权限 · 读写本应用的数据库空间，用于${access.purpose}。取消后将终止本次操作。`
+        }
+      } catch {
+        setDirectoryNotice('无法核对应用权限，请刷新后重试')
+        return
+      } finally {
+        submitting.value = false
+      }
+    }
     confirmation.value = {
+      databaseAccess,
       card: structuredClone(card),
       kind,
       title: kind === 'force_upgrade' ? actionLabels.force_upgrade : actionButtonLabel(action, Boolean(upgradeBlocked(card, store.state.stale))),
       scope: JSON.stringify(store.state.value?.scope),
-      impact: impacts[kind] ?? '',
+      impact: databaseNotice || impacts[kind] || '',
       originView,
       originAppId: card.appId,
       purgeDataAvailable: normalizedKind === 'remove' ? Boolean(action.options?.purgeDataAvailable) : false,
@@ -405,8 +431,9 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
 </script>
 
 <template>
-  <main v-show="!businessRoute && !legacy.target && !legacy.comfyui && !legacy.error" class="main appcenter-page"><div class="workspace">
-    <header class="heading"><div class="heading-left"><h1>{{ filter === 'installed' ? '我的应用' : '所有应用' }}</h1><p>管理 Station 应用、安装与运行状态。</p></div><div class="heading-actions"><span v-if="syncSummary" class="sync-meta" :class="{ stale: store.state.stale }" role="status">{{ syncSummary }}</span><button class="btn" :disabled="manualRefreshing || host.sessionStatus === 'loading'" @click="refreshPage">{{ manualRefreshing ? '刷新中…' : '刷新' }}</button></div></header>
+  <DatabasePermissions v-if="permissionsOpen" @back="permissionsOpen = false" />
+  <main v-show="!permissionsOpen && !businessRoute && !legacy.target && !legacy.comfyui && !legacy.error" class="main appcenter-page"><div class="workspace">
+    <header class="heading"><div class="heading-left"><h1>{{ filter === 'installed' ? '我的应用' : '所有应用' }}</h1><p>管理 Station 应用、安装与运行状态。</p></div><div class="heading-actions"><button class="btn ghost" @click="permissionsOpen = true">应用权限</button><span v-if="syncSummary" class="sync-meta" :class="{ stale: store.state.stale }" role="status">{{ syncSummary }}</span><button class="btn" :disabled="manualRefreshing || host.sessionStatus === 'loading'" @click="refreshPage">{{ manualRefreshing ? '刷新中…' : '刷新' }}</button></div></header>
     <div v-if="!host.connected" class="panel appcenter-message" role="status">
       <p v-if="host.sessionStatus === 'loading'">正在恢复登录状态…</p>
       <template v-else-if="host.sessionStatus === 'error'"><p>暂时无法连接 Station，请重试。</p><button class="btn" @click="host.init()">重试连接</button></template>
@@ -477,8 +504,8 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
     <template #notice><AppRuntimeNotice :card="runtimeCard" @start="kind => runtimeCard && perform(runtimeCard, kind, 'runtime')" /></template>
   </LegacyWorkspace>
   <ComfyUIBookmarkWorkspace :target="legacy.comfyui" :return-location="returnLocation" />
-  <AppForceUpgradeConfirm v-if="confirmation?.kind === 'force_upgrade' && confirmationForceTarget" :name="confirmation.card.display.name" :current-version="confirmationForceTarget.currentVersion" :target-version="confirmationForceTarget.targetVersion" :busy="submitting" @confirm="confirmCommand()" @cancel="confirmation = null" />
-  <AppCommandConfirm v-else-if="confirmation" :title="confirmation.title" :name="confirmation.card.display.name" :version="confirmation.kind === 'install' ? confirmation.card.candidateVersion ?? '版本待确认' : confirmation.kind === 'upgrade' ? `${confirmation.card.installedVersion ?? '版本待确认'} → ${confirmation.card.candidateVersion ?? '版本待确认'}` : versionLabel(confirmation.card)" :installation-id="confirmation.card.openBinding?.installationId ?? null" :helm="null" :impact="confirmation.impact" :purge-data-available="confirmation.purgeDataAvailable" :busy="submitting" @confirm="confirmCommand" @cancel="confirmation = null" />
+  <AppForceUpgradeConfirm :permission="confirmation?.databaseAccess ? confirmation.impact : undefined" v-if="confirmation?.kind === 'force_upgrade' && confirmationForceTarget" :name="confirmation.card.display.name" :current-version="confirmationForceTarget.currentVersion" :target-version="confirmationForceTarget.targetVersion" :busy="submitting" @confirm="confirmCommand()" @cancel="confirmation = null" />
+  <AppCommandConfirm v-else-if="confirmation" :title="confirmation.title" :name="confirmation.card.display.name" :version="confirmation.kind === 'install' ? confirmation.card.candidateVersion ?? '版本待确认' : confirmation.kind === 'upgrade' ? `${confirmation.card.installedVersion ?? '版本待确认'} → ${confirmation.card.candidateVersion ?? '版本待确认'}` : versionLabel(confirmation.card)" :installation-id="confirmation.card.openBinding?.installationId ?? null" :helm="null" :database-access="confirmation.databaseAccess" :impact="confirmation.impact" :purge-data-available="confirmation.purgeDataAvailable" :busy="submitting" @confirm="confirmCommand" @cancel="confirmation = null" />
 </template>
 
 <style scoped>

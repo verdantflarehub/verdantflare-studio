@@ -82,3 +82,10 @@ func (a *AppCenter) proxyV2JSON(ctx context.Context, method, path, token string,
 	}
 	return Result{Status: resp.StatusCode, Data: data, RequestID: id}
 }
+
+func (a *AppCenter) DatabaseAccess(ctx context.Context, token string, body []byte) Result {
+	if body == nil {
+		return a.proxyV2JSON(ctx, http.MethodGet, "/appcenter/v2/database-access", token, nil)
+	}
+	return a.proxyV2JSON(ctx, http.MethodPost, "/appcenter/v2/database-repair", token, body)
+}

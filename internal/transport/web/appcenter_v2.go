@@ -14,6 +14,9 @@ import (
 	"github.com/verdantflarehub/verdantflare-studio/internal/application"
 )
 
+type databaseProvider interface {
+	DatabaseAccess(context.Context, string, []byte) application.Result
+}
 type appCenterV2Provider interface {
 	GetV2(context.Context, string) application.Result
 	RefreshV2(context.Context, string) application.Result
@@ -34,6 +37,22 @@ func (s *Server) serveAppCenterV2(c *gin.Context, token string, service AppCente
 	}
 	req := c.Request
 	switch req.URL.Path {
+	case "/studio/appcenter/v2/database-access", "/studio/appcenter/v2/database-repair":
+		if s.databaseAccess == nil {
+			fail(503, "APPCENTER_DEPENDENCY_UNAVAILABLE")
+			return
+		}
+		var body []byte
+		if req.Method == http.MethodPost {
+			var err error
+			body, err = io.ReadAll(http.MaxBytesReader(c.Writer, req.Body, 2048))
+			if err != nil || !json.Valid(body) {
+				fail(400, "INVALID_APPCENTER_REQUEST")
+				return
+			}
+		}
+		writeV2JSON(c, s.databaseAccess.DatabaseAccess(req.Context(), token, body), fail)
+		return
 	case "/studio/appcenter/v2/events":
 		s.streamAppCenterV2Events(c, token, provider)
 		return
