@@ -419,6 +419,7 @@ func TestMCPCredentialProbeCountsRealToolDirectory(t *testing.T) {
 	if want != len(mcp.BlenderBridgeTools()) || want == 0 {
 		t.Fatal("bridge tools missing from directory", want)
 	}
+	want = len(mcp.LiteTools(server.mcpToolDirectory(gateway)))
 	w := browserCall(router, "POST", probe, `{}`, nil)
 	assertSettingsHeaders(t, w)
 	var out struct {

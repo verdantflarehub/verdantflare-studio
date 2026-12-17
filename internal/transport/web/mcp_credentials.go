@@ -108,7 +108,11 @@ func (s *Server) mcpCredentialProbe(c *gin.Context, token, id string) {
 		settingsFail(c, 503, "SERVICE_UNAVAILABLE")
 		return
 	}
-	count := len(s.mcpToolDirectory(gateway))
+	tools := s.mcpToolDirectory(gateway)
+	count := len(tools)
+	if count > 0 {
+		count = len(mcp.LiteTools(tools))
+	}
 	data, _ := json.Marshal(struct {
 		OK           bool   `json:"ok"`
 		Status       string `json:"status"`

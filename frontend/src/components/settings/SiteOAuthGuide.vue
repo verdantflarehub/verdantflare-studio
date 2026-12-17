@@ -121,7 +121,7 @@ async function copy(text: string) {
       <li>
         <strong>{{ command ? '复制添加命令' : '将地址添加到 ' + assistantNames[app] }}</strong>
         <p>{{ instruction }}</p>
-        <p v-if="app === 'claude'">此站仅接受 127.0.0.1 数字回环。若客户端使用 localhost，请保留原有连接。</p>
+        <p v-if="app === 'claude'">请在运行 Claude Code 的电脑上打开授权链接，保留客户端给出的回调地址。</p>
         <p v-else-if="app !== 'codex' || mode !== 1">此版本的完整客户端登录尚待验证。请先保留原有连接。</p>
         <div class="snippet">
           <code>{{ command || url }}</code

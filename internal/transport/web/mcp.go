@@ -51,9 +51,19 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		return
 	}
 	portable := len(profiles) == 1
+	standard := c.Request.URL.Path == "/mcp" && !portable
+	catalog := c.Request.Header.Values("X-VF-MCP-Tool-Catalog")
+	if len(catalog) > 1 || len(catalog) == 1 && (!standard || catalog[0] != "full") {
+		mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Unsupported tool catalog")
+		return
+	}
+	lite := standard && len(catalog) == 0
 	var directory mcp.PortableToolDirectory
 	var meta map[string]any
 	instructions := mcp.ProjectArchiveInstructions
+	if lite {
+		instructions += " Use studio.discover_tools to find additional Studio tools and exact schemas, then studio.invoke_tool with name and arguments. Check before running writes or paid operations."
+	}
 	if portable {
 		directory, e = mcp.PortableTools(mcp.WithDirectorMarker(directoryTools()))
 		if e != nil {
@@ -73,6 +83,9 @@ func (s *Server) mcpHandler(c *gin.Context) {
 			return
 		}
 		tools := mcp.WithDirectorMarker(directoryTools())
+		if lite && len(tools) > 0 {
+			tools = mcp.LiteTools(tools)
+		}
 		if portable {
 			mcprpc.Result(c.Writer, request, map[string]any{"tools": directory.Tools, "_meta": map[string]any{mcp.ToolNameProfileKey: mcp.PortableToolNameProfile, mcp.ToolNameDigestKey: directory.Digest}})
 			return
@@ -91,6 +104,26 @@ func (s *Server) mcpHandler(c *gin.Context) {
 				return
 			}
 			name = canonical
+		}
+		if standard && (name == mcp.DiscoverTools || name == mcp.InvokeTool) {
+			catalog := mcp.SiteTools(directoryTools())
+			if name == mcp.DiscoverTools {
+				result, err := mcp.Discover(mcp.WithDirectorMarker(catalog), args)
+				if err != nil {
+					mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Invalid discovery filters")
+					return
+				}
+				if actor != nil {
+					actor.RecordCall(c.Request.Context())
+				}
+				mcprpc.Result(c.Writer, request, result)
+				return
+			}
+			name, args, raw, e = mcp.UnwrapInvocation(catalog, args)
+			if e != nil {
+				mcprpc.Reject(c.Writer, c.Request, request, 403, -32602, "Tool unavailable or malformed invocation")
+				return
+			}
 		}
 		if actor != nil {
 			found := false

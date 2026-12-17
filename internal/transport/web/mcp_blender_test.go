@@ -182,7 +182,7 @@ const bridgeCreateArguments = `{"instance_alias":"blenderA","tool_name":"object.
 
 func TestStationBlenderBridgeDiscoveryProjectionAndOriginalCall(t *testing.T) {
 	f := newBlenderBridgeFixture(t)
-	if w := f.call(t, "tools/list", "", "", "actual-member-token"); w.Code != 200 || strings.Count(w.Body.String(), `"name":"blender.`) != 3 {
+	if w := f.call(t, "tools/call", "studio.discover_tools", `{"domain":"blender"}`, "actual-member-token"); w.Code != 200 || strings.Count(w.Body.String(), `"name":"blender.`) != 3 {
 		t.Fatal("three wrapper directory missing", w.Code, w.Body.String())
 	}
 	w := f.call(t, "tools/call", "blender.instances", `{}`, "actual-member-token")

@@ -58,10 +58,10 @@ func TestSiteBlenderBridge(t *testing.T) {
 			f.router = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { r.Host = "studio.example"; h.ServeHTTP(w, r) })
 			manual := f.call(t, "tools/list", "", "", "actual-member-token")
 			authorized := f.call(t, "tools/list", "", "", token)
-			if manual.Code != 200 || authorized.Code != 200 || manual.Body.String() != authorized.Body.String() || strings.Count(authorized.Body.String(), `"name":"blender.`) != 3 {
+			if manual.Code != 200 || authorized.Code != 200 || manual.Body.String() != authorized.Body.String() || !strings.Contains(authorized.Body.String(), `"name":"studio.invoke_tool"`) || strings.Contains(authorized.Body.String(), `"name":"blender.`) {
 				t.Fatal("tool directory mismatch")
 			}
-			response := f.call(t, "tools/call", "blender.call", bridgeCreateArguments, token)
+			response := f.call(t, "tools/call", "studio.invoke_tool", `{"name":"blender.call","arguments":`+bridgeCreateArguments+`}`, token)
 			switch mode {
 			case "":
 				if response.Code != 200 || f.writes.Load() != 1 || peer.used.Load() != 1 {

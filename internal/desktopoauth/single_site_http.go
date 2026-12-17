@@ -330,7 +330,11 @@ func (h *SiteHTTP) validReturn(raw string) bool {
 		}
 	} else {
 		port, e := strconv.ParseUint(u.Port(), 10, 16)
-		if e != nil || port == 0 || (u.Path != "/callback" && u.Path != "/oauth/callback") || target != "http://127.0.0.1:"+strconv.FormatUint(port, 10)+u.Path {
+		// Core applies the site's callback allowlist before returning a decision.
+		canonical := strconv.FormatUint(port, 10)
+		numeric := (u.Path == "/callback" || u.Path == "/oauth/callback") && target == "http://127.0.0.1:"+canonical+u.Path
+		local := target == "http://localhost:"+canonical+"/callback"
+		if e != nil || port == 0 || (!numeric && !local) {
 			return false
 		}
 	}
