@@ -54,14 +54,17 @@ func (s *Server) EnableImage(r *gin.Engine, cfg ImageConfig) {
 }
 
 func (s *Server) image(c *gin.Context, cfg ImageConfig) {
+	s.proxyImage(c, cfg, c.Param("path"), false)
+}
+
+func (s *Server) proxyImage(c *gin.Context, cfg ImageConfig, path string, style bool) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("X-Content-Type-Options", "nosniff")
-	path := c.Param("path")
 	static := c.Request.Method == "GET" && imageStatic(path)
 	isReadMethod := c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead
 	immutableMedia := isReadMethod && imageImmutableMedia.MatchString(path)
-	memberRead := isReadMethod && imageMemberRead.MatchString(path)
-	if !static && !immutableMedia && !(c.Request.Method == "GET" && imageRead.MatchString(path)) && !(c.Request.Method == "POST" && imageWrite.MatchString(path)) {
+	memberRead := style || isReadMethod && imageMemberRead.MatchString(path)
+	if !style && !static && !immutableMedia && !(c.Request.Method == "GET" && imageRead.MatchString(path)) && !(c.Request.Method == "POST" && imageWrite.MatchString(path)) {
 		c.Status(404)
 		return
 	}
@@ -164,6 +167,10 @@ func (s *Server) image(c *gin.Context, cfg ImageConfig) {
 			}
 		}
 	}
+	if style && !principal.Valid() {
+		c.AbortWithStatus(http.StatusForbidden)
+		return
+	}
 	upstream, err := url.Parse(cfg.URL)
 	if err != nil || upstream.Host == "" || (upstream.Scheme != "http" && upstream.Scheme != "https") || upstream.User != nil || cfg.Token == "" {
 		c.Status(503)
@@ -172,6 +179,9 @@ func (s *Server) image(c *gin.Context, cfg ImageConfig) {
 	upstream.Path = strings.TrimRight(upstream.Path, "/") + path
 	upstream.RawQuery = c.Request.URL.RawQuery
 	maxBody := int64(1 << 20)
+	if style {
+		maxBody = 65536
+	}
 	if c.Request.Method == "POST" && path == "/api/sr/upload" {
 		maxBody = 20 << 20
 	}
@@ -236,7 +246,7 @@ func (s *Server) image(c *gin.Context, cfg ImageConfig) {
 		c.Status(502)
 		return
 	}
-	if resp.StatusCode >= 500 {
+	if resp.StatusCode >= 500 && !(style && resp.StatusCode == 503) {
 		c.Status(502)
 		return
 	}

@@ -216,6 +216,20 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
       if (!/^\/(?:[a-zA-Z0-9._:-]+\/)*[a-zA-Z0-9._:-]+$/.test(input.path)) fail('INVALID_PATH')
       const request: AppRequest = { path: input.path, method: input.method }
       if (input.body !== undefined) request.body = jsonCopy(input.body)
+      // Only the two approved dashboard policies may use the private Studio proxy.
+      if (input.path.startsWith('/image/styles/')) {
+        if (!['midjourney', 'apimart'].includes(launch.appId) || input.method !== 'POST'
+          || !/^\/image\/styles\/(list|get|create|update)$/.test(input.path)) fail('CAPABILITY_DENIED')
+        return invoke(async signal => {
+          const response = await fetch('/api' + request.path, {
+            method: 'POST', credentials: 'same-origin', redirect: 'error', signal,
+            headers: { 'Content-Type': 'application/json', 'X-Style-Request': '1' },
+            body: JSON.stringify(request.body ?? {}),
+          })
+          const data = await response.json().catch(() => null) as Json
+          return { status: response.status, data, requestId: response.headers.get('X-Request-Id') ?? '' }
+        }, ['/image/styles/list', '/image/styles/get'].includes(request.path), options?.signal)
+      }
       return invoke(signal => adapters.requestApp(request, signal), input.method === 'GET', options?.signal,
         version === '1.0.0' ? 30_000 : 65_000)
     } }),

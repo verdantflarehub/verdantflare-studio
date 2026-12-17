@@ -305,6 +305,22 @@ func (s *Server) api(c *gin.Context) {
 		return
 	}
 	path := strings.TrimPrefix(c.Param("path"), "/")
+	if strings.HasPrefix(path, "image/styles/") {
+		action := strings.TrimPrefix(path, "image/styles/")
+		if c.Request.Method != "POST" || (action != "list" && action != "get" && action != "create" && action != "update") {
+			c.AbortWithStatus(404)
+			return
+		}
+		if c.Request.URL.RawQuery != "" || c.GetHeader("Authorization") != "" || c.GetHeader("X-User-Id") != "" || c.GetHeader("X-Organization-Id") != "" || c.GetHeader("Origin") == "" || c.GetHeader("X-Style-Request") != "1" {
+			c.AbortWithStatus(403)
+			return
+		}
+		s.mu.Lock()
+		cfg := s.imageConfig
+		s.mu.Unlock()
+		s.proxyImage(c, cfg, "/internal/styles/"+action, true)
+		return
+	}
 	if strings.HasPrefix(path, "v1/content-ratings/") {
 		s.handleContentRatingAction(c, path)
 		return

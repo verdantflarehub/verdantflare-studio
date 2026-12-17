@@ -29,10 +29,10 @@ test('host route generations reject stale updates; theme and route listeners are
   assert.throws(() => session.sdk.theme.get(), { code: 'SESSION_REVOKED' })
   assert.throws(() => session.setRoute({ path: '/', revision: 4 }), { code: 'SESSION_REVOKED' })
 })
-function fixture(overrides: Partial<SDKAdapters> = {}, grants = ['app.request', 'instances.open', 'files.select']) {
+function fixture(overrides: Partial<SDKAdapters> = {}, grants = ['app.request', 'instances.open', 'files.select'], appId = 'sample') {
   const calls: unknown[] = []
   const launch: DashboardLaunch = {
-    dashboardSessionId: 'session-1', installationId: 'install-1', appId: 'sample', appVersion: '1.0.0',
+    dashboardSessionId: 'session-1', installationId: 'install-1', appId, appVersion: '1.0.0',
     artifactDigest: `sha256:${'a'.repeat(64)}`, adapter: 'wujie', entryUrl: '/dashboard/sample/',
     sdkVersion: '1.0.0', grantedCapabilities: grants, contextRevision: 'r1',
     expiresAt: new Date(Date.now() + 60_000).toISOString(),
@@ -45,7 +45,7 @@ function fixture(overrides: Partial<SDKAdapters> = {}, grants = ['app.request', 
     openInstance: async input => { calls.push(input) }, hasUserActivation: () => true,
     reportListenerError: error => { calls.push(error) }, ...overrides,
   }
-  return { ...createAppSDK(launch, initial, adapters), calls, launch }
+  return { ...createAppSDK(launch, {...initial, appId}, adapters), calls, launch }
 }
 
 test('Artifact reads cancel on hide; writes survive hide but never session revocation', async t => {
@@ -255,4 +255,27 @@ test('final Image reads are cancelled on hide and reject late visibility respons
   assert.equal(signal.aborted, true)
   finish(null)
   await assert.rejects(session.sdk.capabilities.call('image.result.read', {}), { code: 'DASHBOARD_HIDDEN' })
+})
+
+test('private styles are confined to the two management dashboards and four POST routes', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
+    assert.equal(path, '/api/image/styles/update')
+    assert.equal(init.credentials, 'same-origin')
+    assert.equal(new Headers(init.headers).get('X-Style-Request'), '1')
+    return Response.json({ code: 'version_conflict', current_version: 2 }, { status: 409 })
+  })
+  for (const id of ['sample', 'apimart', 'midjourney']) {
+    const session = fixture({}, ['app.request'], id)
+    t.after(session.dispose)
+    const request = { method: 'POST' as const, path: '/image/styles/update', body: {} }
+    if (id === 'sample') await assert.rejects(session.sdk.app.request(request), {code:'CAPABILITY_DENIED'})
+    else {
+      const response = await session.sdk.app.request(request)
+      assert.equal(response.status, 409)
+      assert.deepEqual(response.data, {code:'version_conflict',current_version:2})
+    }
+    await assert.rejects(session.sdk.app.request({...request,path:'/image/styles/delete'}))
+    assert.equal(session.calls.length, 0)
+  }
+  assert.equal(fetch.mock.callCount(), 2)
 })
