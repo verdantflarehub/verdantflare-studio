@@ -6,7 +6,7 @@ const messages = {
 
 export function mountEditor({ alias, container, onStatus }) {
   const controller = new AbortController();
-  let bridge, session, version, stopped = false, ready = false, saving, savedGraph, saveTimer, renewTimer, loadTimer, frame, releaseLock;
+  let bridge, session, version, stopped = false, closedOnServer = false, ready = false, saving, savedGraph, saveTimer, renewTimer, loadTimer, frame, releaseLock;
   let editGeneration = 0, savedGeneration = 0, editTimer, closing;
   let lockRequest = Promise.resolve();
   const endpoint = `/studio/apps/comfyui/${encodeURIComponent(alias)}/editor/`;
@@ -65,7 +65,10 @@ export function mountEditor({ alias, container, onStatus }) {
       if (frame) frame.inert = true;
       try {
         await save();
-        if (session && !stopped) await call('close',{session_id:session});
+        if (session && !stopped) {
+          await call('close',{session_id:session});
+          closedOnServer = true;
+        }
         dispose();
         // A refresh opens a replacement immediately after close resolves. Wait
         // for Web Locks to finish releasing the old grant before requesting it.
@@ -159,17 +162,36 @@ export function mountEditor({ alias, container, onStatus }) {
     frame.src = '/apps/comfyui/static/?parent_origin=' + encodeURIComponent(location.origin);
     container.replaceChildren(frame);
   }
+  function releaseLeaseKeepalive(closingSession) {
+    if (!closingSession || closedOnServer) return;
+    closedOnServer = true;
+    try {
+      void fetch(endpoint + 'close', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: closingSession }),
+        keepalive: true,
+      }).catch(() => {});
+    } catch {}
+  }
+  function onPageHide(event) {
+    if (event?.persisted) return;
+    dispose();
+  }
   function dispose() {
     if (stopped) return;
+    const closingSession = session;
     stopped = true; clearTimeout(loadTimer); clearTimeout(editTimer); clearInterval(saveTimer); clearInterval(renewTimer);
-    observer.disconnect(); window.removeEventListener('message',hello); window.removeEventListener('pagehide',dispose);
+    observer.disconnect(); window.removeEventListener('message',hello); window.removeEventListener('pagehide',onPageHide);
     window.removeEventListener('beforeunload',beforeUnload);
     bridge?.dispose(); controller.abort(); frame?.remove();
     releaseLock?.();
-    // Hard navigation retains the short lease for this tab's reconnect ID.
-    // A late pagehide close must never invalidate the refreshed page's lease.
+    // Server rotates session_id on same-client_id reconnect, so releasing the exact old
+    // session_id on tab close/refresh never invalidates a refreshed tab's new lease.
+    releaseLeaseKeepalive(closingSession);
   }
-  window.addEventListener('pagehide',dispose);
+  window.addEventListener('pagehide',onPageHide);
   window.addEventListener('beforeunload',beforeUnload);
   void start().catch(fail);
   return {dispose,save,close};
