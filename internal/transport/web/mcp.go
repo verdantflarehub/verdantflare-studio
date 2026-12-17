@@ -39,13 +39,11 @@ func (s *Server) mcpHandler(c *gin.Context) {
 	s.mu.Unlock()
 	actor := desktopoauth.CurrentSiteActor(c.Request.Context())
 	directoryTools := func() []mcp.ToolDefinition {
-		if actor == nil {
-			return s.mcpToolDirectory(gateway)
+		tools := s.mcpToolDirectory(gateway)
+		if actor != nil {
+			return mcp.SiteTools(tools)
 		}
-		if gateway == nil {
-			return []mcp.ToolDefinition{}
-		}
-		return gateway.SiteTools()
+		return tools
 	}
 	profiles := c.Request.Header.Values("X-VF-MCP-Tool-Names")
 	if len(profiles) > 1 || (len(profiles) == 1 && profiles[0] != mcp.PortableToolNameProfile) {
@@ -102,7 +100,7 @@ func (s *Server) mcpHandler(c *gin.Context) {
 					break
 				}
 			}
-			if !found || mcp.BlenderBridgeTool(name) {
+			if !found {
 				mcprpc.Reject(c.Writer, c.Request, request, 403, -32602, "Tool unavailable")
 				return
 			}

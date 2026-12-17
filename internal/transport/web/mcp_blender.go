@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/verdantflarehub/verdantflare-studio/internal/desktopoauth"
 	"github.com/verdantflarehub/verdantflare-studio/internal/mcp"
 	"github.com/verdantflarehub/verdantflare-studio/internal/mcprpc"
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
@@ -76,24 +77,47 @@ func (s *Server) callBlenderBridge(c *gin.Context, request mcprpc.Request, princ
 		return
 	}
 	target, serviceToken, _ := s.blenderBridgeTarget()
-	userToken := c.GetString("verifiedStationToken")
-	actor, status := s.station.DashboardActor(c.Request.Context(), userToken, principal.RequestID)
-	if status != 200 || actor.UserID != principal.SubjectID || actor.OrganizationID != principal.OrganizationID {
-		if status == 200 {
-			status = 403
+	site := desktopoauth.CurrentSiteActor(c.Request.Context())
+	var recheck func() int
+	if site != nil {
+		if site.UserID != principal.SubjectID || site.OrganizationID != principal.OrganizationID {
+			reject(403, "Blender identity verification failed")
+			return
 		}
-		reject(status, "Blender identity verification failed")
-		return
+		recheck = func() int {
+			status := site.Recheck(c.Request.Context())
+			if status == 401 {
+				c.Header("WWW-Authenticate", `Bearer error="invalid_token", resource_metadata="`+s.origin+"/.well-known/oauth-protected-resource"+c.Request.URL.Path+`"`)
+			}
+			if status == 429 {
+				c.Header("Retry-After", "1")
+			}
+			return status
+		}
+	} else {
+		userToken := c.GetString("verifiedStationToken")
+		actor, status := s.station.DashboardActor(c.Request.Context(), userToken, principal.RequestID)
+		if status != 200 || actor.UserID != principal.SubjectID || actor.OrganizationID != principal.OrganizationID {
+			if status == 200 {
+				status = 403
+			}
+			reject(status, "Blender identity verification failed")
+			return
+		}
+		recheck = func() int {
+			current, code := s.station.DashboardActor(c.Request.Context(), userToken, principal.RequestID)
+			if code != 200 {
+				return code
+			}
+			if current != actor {
+				return 403
+			}
+			return 200
+		}
 	}
-	// Bind the existing Station identity, including session/revocation/policy
-	// epochs. No synthetic desktop credential or ordinary-member identity is made.
 	guard := func() (int, error) {
-		current, code := s.station.DashboardActor(c.Request.Context(), userToken, principal.RequestID)
-		if code != 200 {
+		if code := recheck(); code != 200 {
 			return code, errors.New("Blender identity verification failed")
-		}
-		if current != actor {
-			return 403, errors.New("Blender identity changed")
 		}
 		u, token, ok := s.blenderBridgeTarget()
 		if !ok || u != target || token != serviceToken {
@@ -265,6 +289,9 @@ func (s *Server) callBlenderBridge(c *gin.Context, request mcprpc.Request, princ
 	}
 	// Keep the original MCP content and isError, including recoverable business
 	// failures. A 200 envelope is never rewritten into a successful operation.
+	if site != nil && !*resultShape.IsError {
+		site.RecordCall(c.Request.Context())
+	}
 	c.Status(200)
 	mcprpc.Result(c.Writer, request, result)
 }
@@ -308,6 +335,9 @@ func mustBridgeJSON(value any) []byte {
 }
 
 func blenderBridgeResult(c *gin.Context, request mcprpc.Request, value any) {
+	if site := desktopoauth.CurrentSiteActor(c.Request.Context()); site != nil {
+		site.RecordCall(c.Request.Context())
+	}
 	text := string(mustBridgeJSON(value))
 	mcprpc.Result(c.Writer, request, map[string]any{"content": []map[string]string{{"type": "text", "text": text}}, "isError": false})
 }

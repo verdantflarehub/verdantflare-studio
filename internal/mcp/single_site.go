@@ -16,7 +16,7 @@ func WithSiteOAuth(ctx context.Context) context.Context {
 // needs a scope review, while new tools in these domains use live discovery.
 func siteBusinessTool(name string) bool {
 	domain, operation, ok := strings.Cut(name, ".")
-	if !ok || operation == "" || BlenderBridgeTool(name) {
+	if !ok || operation == "" {
 		return false
 	}
 	switch domain {
@@ -26,8 +26,7 @@ func siteBusinessTool(name string) bool {
 	return false
 }
 
-func (g *Gateway) SiteTools() []ToolDefinition {
-	tools := g.ListTools()
+func SiteTools(tools []ToolDefinition) []ToolDefinition {
 	selected := tools[:0]
 	for _, tool := range tools {
 		if siteBusinessTool(tool.Name) {

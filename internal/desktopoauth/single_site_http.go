@@ -323,6 +323,7 @@ type SiteActor struct {
 	ExpiresAt         time.Time `json:"expires_at"`
 	RevocationVersion int64     `json:"revocation_version"`
 	used              func(context.Context)
+	recheck           func(context.Context) int
 }
 type siteActorKey struct{}
 
@@ -335,6 +336,16 @@ func (a *SiteActor) RecordCall(ctx context.Context) {
 		a.used(ctx)
 	}
 }
+
+// Recheck binds a multi-step operation to the original grant. Only the
+// authenticated service client can use the inbound token again.
+func (a *SiteActor) Recheck(ctx context.Context) int {
+	if a.recheck == nil {
+		return http.StatusUnauthorized
+	}
+	return a.recheck(ctx)
+}
+
 func (h *SiteHTTP) authenticate(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 	resource := h.origin + p
@@ -352,29 +363,49 @@ func (h *SiteHTTP) authenticate(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
-	raw, status, code := h.rpc(r.Context(), "introspect", map[string]string{"resource": resource, "token": strings.TrimPrefix(auth, "Bearer ")})
-	if code == "invalid_grant" {
-		fail()
-		return
-	}
-	if code != "" {
-		if status == 429 {
-			w.Header().Set("Retry-After", "1")
-			w.WriteHeader(429)
-		} else {
-			w.WriteHeader(503)
+	verify := func(ctx context.Context) (SiteActor, int) {
+		var actor SiteActor
+		raw, status, code := h.rpc(ctx, "introspect", map[string]string{"resource": resource, "token": strings.TrimPrefix(auth, "Bearer ")})
+		if code == "invalid_grant" {
+			return actor, 401
 		}
+		if code != "" {
+			if status == 429 {
+				return actor, 429
+			}
+			return actor, 503
+		}
+		if strictjson.Decode(bytes.NewReader(raw), maxBody, &actor) != nil || !browserID(actor.UserID) || !browserID(actor.OrganizationID) || !browserID(actor.GrantID) || actor.StationID != h.station || actor.Resource != resource || (actor.Role != "admin" && actor.Role != "member") || !actor.ExpiresAt.After(time.Now()) {
+			return actor, 401
+		}
+		if actor.Scope != "vf:mcp" {
+			return actor, 403
+		}
+		return actor, 200
+	}
+	actor, status := verify(r.Context())
+	if status != 200 {
+		switch status {
+		case 401:
+			fail()
+			return
+		case 429:
+			w.Header().Set("Retry-After", "1")
+		case 403:
+			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="vf:mcp"`)
+		}
+		w.WriteHeader(status)
 		return
 	}
-	var actor SiteActor
-	if strictjson.Decode(bytes.NewReader(raw), maxBody, &actor) != nil || !browserID(actor.UserID) || !browserID(actor.OrganizationID) || !browserID(actor.GrantID) || actor.StationID != h.station || actor.Resource != resource || (actor.Role != "admin" && actor.Role != "member") || !actor.ExpiresAt.After(time.Now()) {
-		fail()
-		return
-	}
-	if actor.Scope != "vf:mcp" {
-		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="vf:mcp"`)
-		w.WriteHeader(403)
-		return
+	actor.recheck = func(ctx context.Context) int {
+		now, status := verify(ctx)
+		if status != 200 {
+			return status
+		}
+		if actor.GrantID != now.GrantID || actor.UserID != now.UserID || actor.OrganizationID != now.OrganizationID || actor.RevocationVersion != now.RevocationVersion || actor.Role != now.Role || !actor.ExpiresAt.Equal(now.ExpiresAt) {
+			return 403
+		}
+		return 200
 	}
 	if r.Method != "POST" {
 		w.Header().Set("Allow", "POST")
