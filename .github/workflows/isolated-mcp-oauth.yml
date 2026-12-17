@@ -1,0 +1,44 @@
+name: Isolated MCP OAuth verification
+on:
+  push:
+    branches: [verify/studio-oauth-1217]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build and test client
+        run: |
+          bash scripts/build.sh frontend
+          cd frontend
+          node --experimental-transform-types --test tests/{site-oauth,desktop-oauth,desktop-oauth-recovery,mcp-credentials,client-setup}.test.ts
+      - run: go test ./internal/desktopoauth ./internal/mcp -run '^TestSite'
+      - run: go build -trimpath -o out/studio ./cmd/web
+      - run: cp -r frontend/dist out/
+      - run: go test -trimpath -ldflags="-s -w" -c -o out/desktopoauth.test ./internal/desktopoauth
+      - run: go test -trimpath -ldflags="-s -w" -c -o out/web.test ./internal/transport/web
+      - run: go test -trimpath -ldflags="-s -w" -c -o out/mcp.test ./internal/mcp
+      - name: Package isolated test binaries
+        run: |
+          tar -C out -czf verification.tar.gz .
+          sha256sum verification.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oauth-linux-amd64
+          path: verification.tar.gz
+          retention-days: 2
+          if-no-files-found: error

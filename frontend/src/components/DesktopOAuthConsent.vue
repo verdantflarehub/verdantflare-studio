@@ -8,6 +8,9 @@ import { DesktopOAuthRecovery } from '../platform/desktopOAuthRecovery'
 import type { RecoveryState } from '../platform/desktopOAuthRecovery'
 import { isSettingsPath } from '../platform/settingsRoutes'
 
+import SiteOAuthConsent from './SiteOAuthConsent.vue'
+import {siteRequest} from '../platform/siteOAuth'
+const siteID=computed(()=>route.path==='/settings/clients'?siteRequest(route.query):'')
 const route = useRoute(), router = useRouter(), host = useHostStore()
 const dialog = ref<HTMLDialogElement>()
 const state = ref<ConsentState>({ kind: 'idle' })
@@ -141,6 +144,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <SiteOAuthConsent v-if="siteID" :request-id="siteID" />
   <Teleport to="body">
     <dialog ref="dialog" class="desktop-oauth-dialog" aria-labelledby="desktop-oauth-title" aria-describedby="desktop-oauth-description" @cancel.prevent="dismiss" @close="onClose">
       <div class="oauth-head">

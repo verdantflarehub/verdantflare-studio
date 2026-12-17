@@ -158,6 +158,14 @@ func run() error {
 			}
 		}()
 	}
+	if file := os.Getenv("STUDIO_MCP_OAUTH_CONFIG_FILE"); file != "" {
+		site, closeSite, err := webServer.OpenSiteOAuth(file, publicHandler)
+		if err != nil {
+			return errors.New("Studio single-site OAuth configuration unavailable")
+		}
+		defer closeSite()
+		publicHandler = site
+	}
 	server := &http.Server{
 		Addr:              webListen,
 		Handler:           publicHandler,

@@ -91,8 +91,12 @@ func (s *Client) Call(ctx context.Context, route string, payload any) ([]byte, e
 	if !allowedRoute(s.receiver, Route{http.MethodPost, route}) {
 		return nil, ErrDenied
 	}
+	limit := 16 << 10
+	if strings.HasPrefix(route, SiteOAuthRoot) {
+		limit = 64 << 10
+	}
 	data, err := json.Marshal(payload)
-	if err != nil || len(data) > 16<<10 || len(data) == 0 || data[0] != '{' {
+	if err != nil || len(data) > limit || len(data) == 0 || data[0] != '{' {
 		return nil, ErrInvalid
 	}
 	keyID, secret, err := s.credentials()
@@ -111,6 +115,9 @@ func (s *Client) Call(ctx context.Context, route string, payload any) ([]byte, e
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Authorization", "Bearer "+secret)
 	r.Header.Set("X-Service-Key-Id", keyID)
+	if strings.HasPrefix(route, SiteOAuthRoot) {
+		r.Header.Set("X-Site-OAuth-Signature", SiteOAuthSignature(secret, route, data))
+	}
 	response, err := s.http.Do(r)
 	if err != nil {
 		return nil, ErrUnavailable
@@ -127,7 +134,7 @@ func (s *Client) Call(ctx context.Context, route string, payload any) ([]byte, e
 		len(response.Header.Values("Content-Encoding")) != 0 {
 		return nil, ErrUnavailable
 	}
-	data, err = strictjson.ReadValue(response.Body, 16<<10)
+	data, err = strictjson.ReadValue(response.Body, int64(limit))
 	if err != nil || len(bytes.TrimSpace(data)) == 0 || bytes.TrimSpace(data)[0] != '{' {
 		return nil, ErrUnavailable
 	}

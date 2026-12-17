@@ -14,6 +14,7 @@ export function parseNativeReturn(query: Record<string, unknown>): NativeReturnE
   return { kind: 'request', preparationId: query.native_preparation, intentId: query.browser_intent }
 }
 export function parseOAuthEntry(query: Record<string, unknown>): OAuthEntry {
+  if(Object.hasOwn(query,'mcp_oauth_request')) return {kind:Object.keys(query).length===1&&uuidV7(query.mcp_oauth_request)?'none':'invalid'}
   const native = parseNativeReturn(query)
   if (native.kind !== 'none') return { kind: native.kind === 'request' ? 'none' : 'invalid' }
   const keys = ['oauth_request', 'browser_intent', 'oauth_result']

@@ -1,0 +1,38 @@
+package mcp
+
+import (
+	"context"
+	"strings"
+)
+
+type siteOAuthKey struct{}
+
+// WithSiteOAuth prevents legacy default-project injection on agent calls.
+func WithSiteOAuth(ctx context.Context) context.Context {
+	return context.WithValue(ctx, siteOAuthKey{}, true)
+}
+
+// Only established business domains are covered by vf:mcp. A new domain
+// needs a scope review, while new tools in these domains use live discovery.
+func siteBusinessTool(name string) bool {
+	domain, operation, ok := strings.Cut(name, ".")
+	if !ok || operation == "" || BlenderBridgeTool(name) {
+		return false
+	}
+	switch domain {
+	case "project", "artifact", "world", "speech", "photocraft", "tryon", "image", "imagegen", "imageedit", "imagemoss", "imagesr", "facefusion", "video", "videoh3", "h3charswap", "h3motion", "videolipsync", "music", "music3", "acestep", "uvr5", "rvc", "yue2", "indextts2", "cosyvoice3", "worldmirror", "world3dgs", "worlddlss5", "blender", "audio", "resources", "chatgpt", "google", "googleflow", "grok", "higgsfield", "midjourney", "apimart", "fal", "comfyui":
+		return true
+	}
+	return false
+}
+
+func (g *Gateway) SiteTools() []ToolDefinition {
+	tools := g.ListTools()
+	selected := tools[:0]
+	for _, tool := range tools {
+		if siteBusinessTool(tool.Name) {
+			selected = append(selected, tool)
+		}
+	}
+	return selected
+}

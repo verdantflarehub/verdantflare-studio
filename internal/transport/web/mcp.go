@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/verdantflarehub/verdantflare-studio/internal/application"
+	"github.com/verdantflarehub/verdantflare-studio/internal/desktopoauth"
 	"github.com/verdantflarehub/verdantflare-studio/internal/mcp"
 	"github.com/verdantflarehub/verdantflare-studio/internal/mcprpc"
 )
@@ -36,6 +37,16 @@ func (s *Server) mcpHandler(c *gin.Context) {
 	s.mu.Lock()
 	gateway := s.mcpGateway
 	s.mu.Unlock()
+	actor := desktopoauth.CurrentSiteActor(c.Request.Context())
+	directoryTools := func() []mcp.ToolDefinition {
+		if actor == nil {
+			return s.mcpToolDirectory(gateway)
+		}
+		if gateway == nil {
+			return []mcp.ToolDefinition{}
+		}
+		return gateway.SiteTools()
+	}
 	profiles := c.Request.Header.Values("X-VF-MCP-Tool-Names")
 	if len(profiles) > 1 || (len(profiles) == 1 && profiles[0] != mcp.PortableToolNameProfile) {
 		mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Unsupported tool-name profile")
@@ -46,7 +57,7 @@ func (s *Server) mcpHandler(c *gin.Context) {
 	var meta map[string]any
 	instructions := mcp.ProjectArchiveInstructions
 	if portable {
-		directory, e = mcp.PortableTools(mcp.WithDirectorMarker(s.mcpToolDirectory(gateway)))
+		directory, e = mcp.PortableTools(mcp.WithDirectorMarker(directoryTools()))
 		if e != nil {
 			mcprpc.Reject(c.Writer, c.Request, request, 503, -32001, "Tool-name profile unavailable")
 			return
@@ -63,7 +74,7 @@ func (s *Server) mcpHandler(c *gin.Context) {
 			mcprpc.Reject(c.Writer, c.Request, request, 400, -32600, "Request ID required")
 			return
 		}
-		tools := mcp.WithDirectorMarker(s.mcpToolDirectory(gateway))
+		tools := mcp.WithDirectorMarker(directoryTools())
 		if portable {
 			mcprpc.Result(c.Writer, request, map[string]any{"tools": directory.Tools, "_meta": map[string]any{mcp.ToolNameProfileKey: mcp.PortableToolNameProfile, mcp.ToolNameDigestKey: directory.Digest}})
 			return
@@ -82,6 +93,19 @@ func (s *Server) mcpHandler(c *gin.Context) {
 				return
 			}
 			name = canonical
+		}
+		if actor != nil {
+			found := false
+			for _, tool := range directoryTools() {
+				if name == tool.Name {
+					found = true
+					break
+				}
+			}
+			if !found || mcp.BlenderBridgeTool(name) {
+				mcprpc.Reject(c.Writer, c.Request, request, 403, -32602, "Tool unavailable")
+				return
+			}
 		}
 		usage := mcp.DirectorMarker(request.Params, name, args)
 		defer func() { usage.Record(c.Request.Context(), principal, name, c.Writer.Status()) }()
@@ -109,6 +133,9 @@ func (s *Server) mcpHandler(c *gin.Context) {
 			}
 		}
 		ctx := mcp.WithProjectAuthority(c.Request.Context(), principal, c.GetBool("verifiedOrgAdmin"))
+		if actor != nil {
+			ctx = mcp.WithSiteOAuth(ctx)
+		}
 		result, status, e := usage.DispatchProject(name, args, func(op string, data map[string]any) (any, int, error) {
 			return gateway.CallVerified(ctx, op, data, principal, c.GetHeader("X-Project-Id"))
 		})
@@ -118,6 +145,12 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		}
 		if status == 200 && application.TryonResultTool(name) {
 			result = application.FilterTryonMCPResults(c.Request.Context(), principal, name, args, result, gateway, s.readMCPImageResult)
+		}
+		if actor != nil && status == 200 {
+			body, _ := result.(map[string]any)
+			if failed, present := body["isError"]; !present || failed == false {
+				actor.RecordCall(ctx)
+			}
 		}
 		c.Status(status)
 		mcprpc.Result(c.Writer, request, result)

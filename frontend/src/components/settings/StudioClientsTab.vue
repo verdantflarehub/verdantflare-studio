@@ -20,6 +20,9 @@ import {
 } from '../../platform/mcpCredentials'
 import type { MCPCredential } from '../../platform/mcpCredentials'
 
+import SiteOAuthGuide from './SiteOAuthGuide.vue'
+import {siteJSON,listSiteGrants,disconnectSiteGrant,type SiteGrant} from '../../platform/siteOAuth'
+import {uuidv7} from '../../platform/mcp'
 const host = useHostStore()
 const api = createMCPCredentialsClient((url, init) =>
   fetch(url, {
@@ -45,7 +48,55 @@ const search = ref('')
 const adding = ref(false)
 const draftLabel = ref('')
 const draftTTL = ref(90)
-const full = computed(() => items.value.length >= 20)
+const grants=ref<SiteGrant[]>([])
+const granting=ref<SiteGrant>()
+const siteError=ref(false)
+const caps=ref({standard:false,portable:false})
+const oauthEnabled=computed(()=>caps.value.standard||caps.value.portable)
+const hasConnections=computed(()=>!!(items.value.length||grants.value.length))
+const showGuide=computed(()=>oauthEnabled.value&&(adding.value||!hasConnections.value))
+const grantOps=new Map<string,string>()
+const grantApp=(name:string):Assistant=>assistants.find(k=>name.toLowerCase().includes(k))||'other'
+async function readGrants(signal:AbortSignal){
+  try{
+    const info=await siteJSON('/studio/mcp-oauth/capabilities',signal)
+    if(signal.aborted)return
+    caps.value={standard:info.standard===true,portable:info.portable===true}
+    if(oauthEnabled.value){
+      const next=await listSiteGrants(signal)
+      if(!signal.aborted)grants.value=next
+    }
+    if(!signal.aborted)siteError.value=false
+  }catch(e){
+    if(signal.aborted)return
+    siteError.value=oauthEnabled.value||!(e instanceof Error&&['404','200'].includes(e.message))
+  }
+}
+function askGrant(row:SiteGrant){
+  granting.value=row
+  nextTick(()=>dialog.value?.showModal())
+}
+async function revokeGrant(){
+ const g=granting.value
+ if(!g||locked.value)return
+ const signal=controller.signal
+ busy.value=true
+ const op=grantOps.get(g.grant_id)??uuidv7()
+ grantOps.set(g.grant_id,op)
+ try{
+   await disconnectSiteGrant(g,op,signal)
+   if(signal.aborted)return
+   grantOps.delete(g.grant_id)
+   grants.value=grants.value.filter(x=>x.grant_id!==g.grant_id)
+   notice.value='已断开浏览器授权。'
+ }catch{
+   if(!signal.aborted)notice.value='断开结果尚未确认，请核对连接列表后重试。'
+ }finally{
+   if(!signal.aborted){closeDialog();busy.value=false;await refresh()}
+ }
+}
+
+const full = computed(() => items.value.length + grants.value.filter(g=>g.status!=='expired').length >= 20)
 const filtered = computed(() =>
   items.value.filter((item) =>
     [item.label, formatCredentialMask(item), item.client_id === 'mcp' ? '通用' : assistantNames[item.client_id]]
@@ -72,6 +123,7 @@ function resetCopy() {
   copied.value = ''
 }
 function closeDialog() {
+  granting.value=undefined
   manualSecret.value = ''
   revokeTarget.value = undefined
   dialog.value?.close()
@@ -88,6 +140,7 @@ function invalidate() {
   closeDialog()
   home()
   items.value = []
+  grants.value=[];grantOps.clear();siteError.value=false;caps.value={standard:false,portable:false}
   loading.value = busy.value = failed.value = false
   listError.value = notice.value = draftLabel.value = ''
 }
@@ -116,6 +169,7 @@ async function refresh() {
   const signal = controller.signal
   loading.value = true
   listError.value = ''
+  const siteRead=readGrants(signal)
   try {
     const rows: MCPCredential[] = []
     let cursor = ''
@@ -140,6 +194,7 @@ async function refresh() {
     failed.value = true
     listError.value = reason(err)
   } finally {
+    await siteRead
     if (!signal.aborted) loading.value = false
   }
 }
@@ -336,20 +391,20 @@ function formatDateTime(iso: string | null): string {
           {{
             configuring
               ? assistantNames[selected] + ' · ' + (target ? connectionTitle(target, items) : '添加连接')
-              : '我的连接'
+              : showGuide?'连接客户端':'我的连接'
           }}
         </h2>
         <button v-if="configuring" class="link" :disabled="busy" @click="home">
           {{ target ? '完成' : '取消' }}
         </button>
         <button
-          v-else-if="canManage && items.length && !full && !failed"
+          v-else-if="canManage && hasConnections && (oauthEnabled||(!full && !failed))"
           class="link"
           :aria-expanded="adding"
           :disabled="locked"
           @click="toggleAdd"
         >
-          {{ adding ? '取消' : '＋ 添加' }}
+          {{ adding ? '返回我的连接' : '＋ 添加连接' }}
         </button>
       </header>
       <p v-if="notice" class="notice" role="status">{{ notice }}</p>
@@ -360,27 +415,46 @@ function formatDateTime(iso: string | null): string {
         <span>{{ isWeb ? '登录后管理个人连接。' : '请通过浏览器打开 Studio 管理个人连接。' }}</span>
         <button v-if="isWeb" class="btn primary" @click="host.loginOpen = true">登录 Studio</button>
       </div>
-      <div v-else-if="failed" class="bar" role="alert">
+      <div v-else-if="failed&&!oauthEnabled" class="bar" role="alert">
         未能读取连接列表。{{ listError }}<button class="btn" :disabled="locked" @click="refresh">重试</button>
       </div>
       <template v-else-if="!configuring">
+        <p v-if="siteError||failed" class="bar" role="alert">{{siteError?'浏览器授权列表读取失败。':''}}{{failed?'手动密钥列表读取失败。':''}}<button class="btn" @click="refresh">重试</button></p>
         <p v-if="full" class="notice">已达 20 条连接上限，请先断开闲置连接。</p>
-        <div v-else-if="adding || !items.length" class="choices">
+                <SiteOAuthGuide v-if="showGuide" :initial="selected" :full="full||failed" :existing="hasConnections" v-bind="caps" @manual="configure" />
+        <article v-for="g in showGuide?[]:grants" :key="g.grant_id" class="connection">
+          <div class="bar live">
+            <AssistantMark :app="grantApp(g.display_name)" />
+            <div class="grow">
+              <strong>{{g.display_name||'未命名应用'}}</strong>
+              <p>浏览器授权 · {{host.identity.organization_name}} · {{formatDateTime(g.authorized_at)}} 授权 · {{g.grant_id.slice(-6)}}</p>
+            </div>
+            <p>{{g.status==='used'?'最近使用 · '+formatDateTime(g.last_successful_call_at||null):g.status==='expired'?'已到期，请重新登录':'已授权，等待首次调用'}}</p>
+            <button class="link more" :aria-label="'管理 '+g.display_name" :aria-expanded="managed===g.grant_id" :disabled="locked" @click="managed=managed===g.grant_id?'':g.grant_id;feedback=''">•••</button>
+          </div>
+          <div v-if="managed===g.grant_id" class="controls">
+            <button class="link" @click="selected=grantApp(g.display_name);toggleAdd()">查看接入步骤</button>
+            <button class="link" @click="feedback='在原客户端清除 vf-studio 的旧登录，再重新授权。新连接可用后再断开旧连接。'">重新登录说明</button>
+            <button class="link warn" :disabled="locked" @click="askGrant(g)">断开连接</button>
+            <p v-if="feedback" role="status">{{feedback}}</p>
+          </div>
+        </article>
+        <div v-if="!oauthEnabled && !full && (adding || !items.length)" class="choices">
           <button v-for="app in assistants.slice(0, 4)" :key="app" :disabled="locked" @click="configure(app)">
             <AssistantMark :app="app" />{{ assistantNames[app] }}<span>›</span>
           </button>
         </div>
-        <div v-if="items.length >= 6" class="find">
+        <div v-if="!showGuide && items.length >= 6" class="find">
           <input type="search" v-model="search" aria-label="搜索连接" placeholder="搜索名称或助手" />
         </div>
         <p v-if="search && !filtered.length" class="bar">没有匹配的连接。</p>
-        <article v-for="item in filtered" :key="item.credential_id" class="connection">
+        <article v-for="item in showGuide?[]:filtered" :key="item.credential_id" class="connection">
           <div class="bar live">
             <AssistantMark :app="item.client_id === 'mcp' ? 'other' : item.client_id" />
             <div class="grow">
               <strong>{{ connectionTitle(item, items) }}</strong>
               <p>
-                <template v-if="item.client_id === 'mcp'">通用连接 · </template
+                <template v-if="oauthEnabled">手动密钥 · </template><template v-if="item.client_id === 'mcp'">通用连接 · </template
                 ><template v-else-if="item.label !== assistantNames[item.client_id]"
                   >{{ assistantNames[item.client_id] }} · </template
                 >{{ item.last_used_at ? '最近使用 ' + formatDateTime(item.last_used_at) : '待验证' }}
@@ -520,7 +594,7 @@ function formatDateTime(iso: string | null): string {
         </a>
 
         <button
-          v-if="canManage && !full && !failed"
+          v-if="!oauthEnabled && canManage && !full && !failed"
           class="bar row advanced"
           :disabled="locked"
           @click="configure('other')"
@@ -537,7 +611,13 @@ function formatDateTime(iso: string | null): string {
         aria-labelledby="dialog-title"
         @cancel.prevent="!busy && closeDialog()"
       >
-        <template v-if="manualSecret">
+        <template v-if="granting">
+          <h2 id="dialog-title">断开「{{granting.display_name}}」？</h2>
+          <p class="modal-desc">此设备的授权将立即失效。其他连接和已提交的任务不受影响。</p>
+          <div class="dialog-actions"><button class="btn" :disabled="busy" @click="closeDialog">取消</button>
+          <button class="btn danger-solid" :disabled="locked" @click="revokeGrant">{{busy?'断开中…':'确认断开'}}</button></div>
+        </template>
+        <template v-else-if="manualSecret">
           <h2 id="dialog-title">手动复制密钥</h2>
           <p class="modal-desc">浏览器限制自动复制。仅填入客户端设置，切勿发送到对话中。</p>
           <div class="modal-field">
