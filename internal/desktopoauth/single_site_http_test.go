@@ -66,3 +66,53 @@ func TestSitePrivateResponseBoundary(t *testing.T) {
 		t.Fatal("token boundary")
 	}
 }
+
+func TestSiteCapabilitiesIntersectWithIssuer(t *testing.T) {
+	const origin = "https://studio.example.com"
+	issuer := origin + siteIssuerPath
+	core := coreFixture{"core", func(ctx context.Context, path string, in any) ([]byte, error) {
+		if path != serviceidentity.SiteOAuthRoot+"capabilities" {
+			t.Fatal("unexpected capability action")
+		}
+		return json.Marshal(map[string]any{"issuer": issuer, "standard": true, "portable": true, "workbuddy_loopback": false, "antigravity_local": true})
+	}}
+	h, e := NewSiteHTTP(origin, []string{"/mcp"}, true, core, fixtureSources(t), func(context.Context, string) (string, bool) { return "", false }, http.NotFoundHandler())
+	if e != nil {
+		t.Fatal(e)
+	}
+	get := func(want int, site string) {
+		t.Helper()
+		r := httptest.NewRequest("GET", origin+"/studio/mcp-oauth/capabilities", nil)
+		r.Header.Set("Sec-Fetch-Site", site)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("got %d want %d", w.Code, want)
+		}
+		if want == 200 {
+			var result map[string]bool
+			if json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result) != 4 || !result["standard"] || result["portable"] || result["workbuddy"] || result["antigravity"] {
+				t.Fatal("unavailable callback advertised")
+			}
+		}
+	}
+	get(403, "cross-site")
+	get(200, "same-origin")
+	issuer = "https://other.example.com" + siteIssuerPath
+	get(503, "same-origin")
+	callback := "https://antigravity.google/oauth-callback"
+	reply := "?state=s&code=c&iss=" + origin + siteIssuerPath
+	site := SiteHTTP{origin: origin, paths: map[string]bool{"/mcp": true}}
+	if site.validReturn(callback + reply) {
+		t.Fatal("callback without portable support")
+	}
+	site.paths["/studio/mcp/portable-v1"] = true
+	if !site.validReturn(callback + reply) {
+		t.Fatal("exact callback rejected")
+	}
+	for _, bad := range []string{callback + "/" + reply, callback + reply + "#x", "https://antigravity.google.com/oauth/callback" + reply, "https://antigravity.google:443/oauth-callback" + reply, "http://127.0.0.1:00040/callback" + reply} {
+		if site.validReturn(bad) {
+			t.Fatal("unapproved redirect")
+		}
+	}
+}

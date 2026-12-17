@@ -51,25 +51,41 @@ const draftTTL = ref(90)
 const grants=ref<SiteGrant[]>([])
 const granting=ref<SiteGrant>()
 const siteError=ref(false)
-const caps=ref({standard:false,portable:false})
+const caps=ref({standard:false,portable:false,workbuddy:false,antigravity:false})
 const oauthEnabled=computed(()=>caps.value.standard||caps.value.portable)
 const hasConnections=computed(()=>!!(items.value.length||grants.value.length))
 const showGuide=computed(()=>oauthEnabled.value&&(adding.value||!hasConnections.value))
 const grantOps=new Map<string,string>()
 const grantApp=(name:string):Assistant=>assistants.find(k=>name.toLowerCase().includes(k))||'other'
-async function readGrants(signal:AbortSignal){
-  try{
-    const info=await siteJSON('/studio/mcp-oauth/capabilities',signal)
-    if(signal.aborted)return
-    caps.value={standard:info.standard===true,portable:info.portable===true}
-    if(oauthEnabled.value){
-      const next=await listSiteGrants(signal)
-      if(!signal.aborted)grants.value=next
+async function readGrants(signal: AbortSignal) {
+  let capabilityError = false
+  try {
+    const info = await siteJSON('/studio/mcp-oauth/capabilities', signal)
+    if (signal.aborted) return
+    if (typeof info?.standard !== 'boolean' || typeof info.portable !== 'boolean') throw new Error('invalid')
+    caps.value = {
+      standard: info.standard,
+      portable: info.portable,
+      workbuddy: info.workbuddy === true,
+      antigravity: info.antigravity === true,
     }
-    if(!signal.aborted)siteError.value=false
-  }catch(e){
-    if(signal.aborted)return
-    siteError.value=oauthEnabled.value||!(e instanceof Error&&['404','200'].includes(e.message))
+  } catch (e) {
+    if (signal.aborted) return
+    const absent = e instanceof Error && ['404','200'].includes(e.message)
+    caps.value = { standard: false, portable: false, workbuddy: false, antigravity: false }
+    if (absent && !grants.value.length) {
+      siteError.value = false
+      return
+    }
+    capabilityError = true
+  }
+  try {
+    const next = await listSiteGrants(signal)
+    if (signal.aborted) return
+    grants.value = next
+    siteError.value = capabilityError
+  } catch {
+    if (!signal.aborted) siteError.value = true
   }
 }
 function askGrant(row:SiteGrant){
@@ -140,7 +156,7 @@ function invalidate() {
   closeDialog()
   home()
   items.value = []
-  grants.value=[];grantOps.clear();siteError.value=false;caps.value={standard:false,portable:false}
+  grants.value=[];grantOps.clear();siteError.value=false;caps.value={standard:false,portable:false,workbuddy:false,antigravity:false}
   loading.value = busy.value = failed.value = false
   listError.value = notice.value = draftLabel.value = ''
 }
@@ -419,7 +435,7 @@ function formatDateTime(iso: string | null): string {
         未能读取连接列表。{{ listError }}<button class="btn" :disabled="locked" @click="refresh">重试</button>
       </div>
       <template v-else-if="!configuring">
-        <p v-if="siteError||failed" class="bar" role="alert">{{siteError?'浏览器授权列表读取失败。':''}}{{failed?'手动密钥列表读取失败。':''}}<button class="btn" @click="refresh">重试</button></p>
+        <p v-if="siteError||failed" class="bar" role="alert">{{siteError?'浏览器授权信息未能完整加载。':''}}{{failed?'手动密钥列表读取失败。':''}}<button class="btn" @click="refresh">重试</button></p>
         <p v-if="full" class="notice">已达 20 条连接上限，请先断开闲置连接。</p>
                 <SiteOAuthGuide v-if="showGuide" :initial="selected" :full="full||failed" :existing="hasConnections" v-bind="caps" @manual="configure" />
         <article v-for="g in showGuide?[]:grants" :key="g.grant_id" class="connection">

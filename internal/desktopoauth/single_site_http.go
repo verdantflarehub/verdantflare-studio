@@ -105,12 +105,30 @@ func (h *SiteHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if p == "/studio/mcp-oauth/capabilities" {
-		if !publicHTTPBoundary(h.origin, r) || r.Method != "GET" || r.URL.RawQuery != "" || r.URL.ForceQuery || r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+		if !publicHTTPBoundary(h.origin, r) || r.Method != "GET" || r.URL.RawQuery != "" || r.URL.ForceQuery || len(r.Header.Values("Sec-Fetch-Site")) != 1 || r.Header.Get("Sec-Fetch-Site") != "same-origin" {
 			publicHTTPReject(w, 403)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, 200, map[string]bool{"standard": h.paths["/mcp"], "portable": h.paths["/studio/mcp/portable-v1"]})
+		raw, status, code := h.rpc(r.Context(), "capabilities", struct{}{})
+		if code != "" {
+			failure(w, status, code)
+			return
+		}
+		var c struct {
+			Issuer      string `json:"issuer"`
+			Standard    bool   `json:"standard"`
+			Portable    bool   `json:"portable"`
+			WorkBuddy   bool   `json:"workbuddy_loopback"`
+			Antigravity bool   `json:"antigravity_local"`
+		}
+		if strictjson.Decode(bytes.NewReader(raw), maxBody, &c) != nil || c.Issuer != h.origin+siteIssuerPath {
+			failure(w, 503, "temporarily_unavailable")
+			return
+		}
+		standard := h.paths["/mcp"] && c.Standard
+		portable := h.paths["/studio/mcp/portable-v1"] && c.Portable
+		writeJSON(w, 200, map[string]bool{"standard": standard, "portable": portable, "workbuddy": standard && c.WorkBuddy, "antigravity": portable && c.Antigravity})
 		return
 	}
 	if !publicHTTPNamespace(p, siteIssuerPath) && !publicHTTPNamespace(p, siteGrants) {
@@ -299,12 +317,22 @@ func (h *SiteHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (h *SiteHTTP) validReturn(raw string) bool {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.User != nil || u.Fragment != "" || u.RawPath != "" || (u.Path != "/callback" && u.Path != "/oauth/callback") {
+	if err != nil || u.User != nil || u.RawPath != "" || strings.Contains(raw, "#") {
 		return false
 	}
-	port, err := strconv.ParseUint(u.Port(), 10, 16)
-	if err != nil || port == 0 {
+	target, _, ok := strings.Cut(raw, "?")
+	if !ok {
 		return false
+	}
+	if target == "https://antigravity.google/oauth-callback" {
+		if !h.paths["/studio/mcp/portable-v1"] {
+			return false
+		}
+	} else {
+		port, e := strconv.ParseUint(u.Port(), 10, 16)
+		if e != nil || port == 0 || (u.Path != "/callback" && u.Path != "/oauth/callback") || target != "http://127.0.0.1:"+strconv.FormatUint(port, 10)+u.Path {
+			return false
+		}
 	}
 	q, err := url.ParseQuery(u.RawQuery)
 	return err == nil && len(q) == 3 && len(q["iss"]) == 1 && q.Get("iss") == h.origin+siteIssuerPath && len(q["state"]) == 1 && q.Get("state") != "" &&

@@ -8,6 +8,8 @@ const props = defineProps<{
   existing: boolean
   standard: boolean
   portable: boolean
+  workbuddy: boolean
+  antigravity: boolean
 }>()
 defineEmits<{ manual: [app: Assistant] }>()
 const app = ref(props.initial)
@@ -70,8 +72,10 @@ const instruction = computed(
 )
 const disabled = computed(() =>
   app.value === 'antigravity'
-    ? !props.portable || mode.value === 3
-    : !props.standard || (['claude', 'other', 'workbuddy'].includes(app.value) && mode.value === 1),
+    ? !props.portable || !props.antigravity || mode.value === 3
+    : !props.standard ||
+      (app.value === 'workbuddy' && !props.workbuddy) ||
+      (['claude', 'other', 'workbuddy'].includes(app.value) && mode.value === 1),
 )
 const login = computed(() =>
   app.value === 'workbuddy'
@@ -80,7 +84,11 @@ const login = computed(() =>
       ? '进入 /mcp，选择 vf-studio 并登录。'
       : '在客户端登录。',
 )
-const prompt = '请只读列出我在 VF Studio 能查看的项目。'
+const prompt = computed(() =>
+  app.value === 'antigravity'
+    ? '请使用 project__list 只读列出我在 VF Studio 能查看的项目。'
+    : '请只读列出我在 VF Studio 能查看的项目。',
+)
 watch(app, () => {
   mode.value = 0
   copied.value = ''
@@ -156,7 +164,8 @@ async function copy(text: string) {
     <p v-if="copied === 'failed'" role="status">浏览器限制复制，请手动选择文字。</p>
     <details v-if="existing">
       <summary>已有连接如何切换？</summary>
-      保留原连接。用新名称添加并授权，在客户端验证成功后再断开旧连接。
+      保留原连接。已有 vf-studio
+      时，请先把示例中的服务名换成未使用的新名称，再添加并授权。验证成功后再断开旧连接。
     </details>
   </section>
 </template>
