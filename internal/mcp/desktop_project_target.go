@@ -18,7 +18,14 @@ import (
 
 // This matches the split Project wire, including lifecycle/role facts. Reusing
 // Studio's legacy OpenResult would silently miss those newer required fields.
+// Access source metadata is informational. Only the verified CanWrite grant authorizes a submission.
+type snapshotAccessSource struct {
+	Kind    string `json:"kind"`
+	Role    string `json:"role"`
+	GroupID string `json:"group_id,omitempty"`
+}
 type desktopProjectSnapshot struct {
+	AccessSources []snapshotAccessSource `json:"access_sources,omitempty"`
 	project.Result
 	HeadRevisionID   string    `json:"head_revision_id"`
 	ParentRevisionID string    `json:"parent_revision_id"`
@@ -121,7 +128,11 @@ func (g *Gateway) projectWriteSnapshot(ctx context.Context, p project.Principal,
 		return snapshotDependency(p, "read_body", resp.StatusCode, e.Error())
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || len(fields) != 11 {
+	if json.Unmarshal(raw, &fields) != nil {
+		return snapshotDependency(p, "decode", resp.StatusCode, "")
+	}
+	delete(fields, "access_sources")
+	if len(fields) != 11 {
 		return snapshotDependency(p, "field_count", resp.StatusCode, strconv.Itoa(len(fields)))
 	}
 	var snapshot desktopProjectSnapshot
