@@ -10,6 +10,14 @@ import (
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
+func TestTelaSiteTools(t *testing.T) {
+	if !siteBusinessTool("tela.render") || !siteBusinessTool("tela.status") || siteBusinessTool("tela.admin") || siteBusinessTool("tela.render.extra") {
+		t.Fatal("unexpected Tela tool visibility")
+	}
+	if operatorMediaDomain("", "tela", []string{"tela.render", "tela.status"}) != "video" {
+		t.Fatal("missing video domain")
+	}
+}
 func TestVideoGenerationProjectScope(t *testing.T) {
 	snapshot := desktopSnapshotFixture()
 	p := project.Principal{SubjectID: desktopArtifactID(), OrganizationID: desktopArtifactID(), RequestID: desktopArtifactID()}
@@ -60,8 +68,8 @@ func TestVideoGenerationProjectScope(t *testing.T) {
 	t.Setenv("STUDIO_PROJECT_SERVICE_URL", peer.URL)
 	t.Setenv("STUDIO_PROJECT_SERVICE_TOKEN", strings.Repeat("p", 32))
 	t.Setenv("STUDIO_WORLD_SERVICE_TOKEN", strings.Repeat("w", 32))
-	submit := []string{"videoh3.generate", "videoh3.regenerate2k", "videoh3.interpolate", "videoh3.depth", "h3charswap.swap", "h3motion.transfer", "videolipsync.sync"}
-	reads := []string{"videoh3.status", "h3motion.status", "h3motion.result", "videolipsync.status"}
+	submit := []string{"tela.render", "videoh3.generate", "videoh3.regenerate2k", "videoh3.interpolate", "videoh3.depth", "h3charswap.swap", "h3motion.transfer", "videolipsync.sync"}
+	reads := []string{"tela.status", "videoh3.status", "h3motion.status", "h3motion.result", "videolipsync.status"}
 	register := func(domain string, names ...string) {
 		tools := make([]ToolDefinition, 0, len(names))
 		for _, name := range names {
@@ -69,6 +77,7 @@ func TestVideoGenerationProjectScope(t *testing.T) {
 		}
 		g.services[domain] = ServiceRegistration{Domain: domain, Endpoint: peer.URL + "/mcp", Tools: tools}
 	}
+	register("tela", "tela.render", "tela.status")
 	register("videoh3", "videoh3.generate", "videoh3.regenerate2k", "videoh3.interpolate", "videoh3.depth", "videoh3.status")
 	register("h3charswap", "h3charswap.swap")
 	register("h3motion", "h3motion.transfer", "h3motion.status", "h3motion.result")
