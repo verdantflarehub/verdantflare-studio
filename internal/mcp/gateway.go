@@ -262,13 +262,13 @@ func (g *Gateway) CallTool(ctx context.Context, name string, args map[string]any
 // videoOperatorPrefixes lists the video-operator domains. Their engines reject
 // any call whose X-Project-Id differs from the project_id argument, so the
 // Studio default project must never be substituted for them.
-var videoOperatorPrefixes = []string{"videoh3.", "h3charswap.", "h3motion.", "videolipsync."}
+var videoOperatorPrefixes = []string{"tela.", "videoh3.", "h3charswap.", "h3motion.", "videolipsync."}
 
 // videoOperatorSubmitTools create GPU tasks and require a verified write grant
 // on the requested project before the engine sees the request.
 var videoOperatorSubmitTools = map[string]bool{
 	"videoh3.generate": true, "videoh3.regenerate2k": true, "videoh3.interpolate": true, "videoh3.depth": true,
-	"h3charswap.swap": true, "h3motion.transfer": true, "videolipsync.sync": true,
+	"tela.render": true, "h3charswap.swap": true, "h3motion.transfer": true, "videolipsync.sync": true,
 }
 
 func videoOperatorTool(name string) bool {
@@ -538,7 +538,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	client := g.httpClient
-	if name == "music.generate" || name == "music3.generate" || name == "acestep.generate" || name == "uvr5.separate" || name == "rvc.convert" || name == "yue2.generate" || name == "worldmirror.reconstruct" || name == "world3dgs.reconstruct" || name == "worlddlss5.enhance" || name == "videolipsync.sync" || name == "h3charswap.swap" || name == "h3motion.transfer" || name == "videoh3.generate" || name == "videoh3.regenerate2k" || name == "videoh3.interpolate" || name == "videoh3.depth" {
+	if name == "music.generate" || name == "music3.generate" || name == "acestep.generate" || name == "uvr5.separate" || name == "rvc.convert" || name == "yue2.generate" || name == "worldmirror.reconstruct" || name == "world3dgs.reconstruct" || name == "worlddlss5.enhance" || name == "videolipsync.sync" || name == "tela.render" || name == "h3charswap.swap" || name == "h3motion.transfer" || name == "videoh3.generate" || name == "videoh3.regenerate2k" || name == "videoh3.interpolate" || name == "videoh3.depth" {
 		copy := *client
 		copy.Timeout = MusicGenerateTimeout
 		client = &copy
