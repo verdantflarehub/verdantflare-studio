@@ -20,6 +20,7 @@ func TestTelaSiteTools(t *testing.T) {
 }
 func TestVideoGenerationProjectScope(t *testing.T) {
 	snapshot := desktopSnapshotFixture()
+	snapshot.AccessSources = []snapshotAccessSource{{Kind: "personal", Role: "owner"}}
 	p := project.Principal{SubjectID: desktopArtifactID(), OrganizationID: desktopArtifactID(), RequestID: desktopArtifactID()}
 	g := NewGatewayWithClient(nil)
 	projectCalls, videoCalls := 0, 0
