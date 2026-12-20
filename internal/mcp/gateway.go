@@ -400,13 +400,15 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 					}
 				}
 			}
-			if projectHeader != "" && (projectID == "" || projectID != projectHeader) {
+			if name != "artifact.import" && projectHeader != "" && (projectID == "" || projectID != projectHeader) {
 				return nil, 400, errors.New("project scope mismatch")
 			}
 		}
 		key := ""
 		nestedReview := name == "project.review_open" || name == "project.review_append"
-		if nestedReview {
+		if name == "artifact.import" {
+			key = "project_id"
+		} else if nestedReview {
 			locator, ok := args["target_locator"].(map[string]any)
 			value, valid := locator["project_id"].(string)
 			_, topLevel := args["project_id"]
@@ -435,6 +437,11 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 				return nil, 400, errors.New("project scope mismatch")
 			}
 			projectID = value
+			if name == "artifact.import" {
+				if status, err := g.checkImport(ctx, p, value, args); err != nil {
+					return nil, status, err
+				}
+			}
 		} else if !nestedReview && name != "artifact.read" && name != "artifact.write" && projectHeader != "" {
 			return nil, 400, errors.New("unexpected project scope")
 		}

@@ -95,3 +95,82 @@ func TestProjectContentReadChecksEachRevisionAndDownload(t *testing.T) {
 	status = 503
 	read("download", 503)
 }
+
+func TestImportRequiresProjectAuthority(t *testing.T) {
+	p, input := projectTransferFixture()
+	ref := *input.ContentRef
+	access := project.Access{ProjectID: input.Target.ProjectID, RevisionID: input.Target.RevisionID}
+	t.Setenv("STUDIO_CONTENT_SERVICE_MODE", "split")
+	t.Setenv("STUDIO_PROJECT_SERVICE_URL", "https://project.example")
+	t.Setenv("STUDIO_ARTIFACT_URL", "https://artifact.example")
+	t.Setenv("STUDIO_PROJECT_SERVICE_TOKEN", strings.Repeat("p", 32))
+	t.Setenv("STUDIO_WORLD_SERVICE_TOKEN", strings.Repeat("w", 32))
+	t.Setenv("STUDIO_ARTIFACT_SERVICE_TOKEN", strings.Repeat("a", 32))
+	g := NewGatewayWithClient(nil)
+	g.services["artifact"] = ServiceRegistration{Domain: "artifact", Endpoint: "https://artifact.example/mcp", Tools: []ToolDefinition{{Name: "artifact.import"}}}
+	write := true
+	checks, reads := 0, 0
+	status, decision := 200, `{"allowed":true}`
+	g.httpClient.Transport = contentTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Header.Get("X-User-Id") != p.SubjectID || req.Header.Get("X-Organization-Id") != p.OrganizationID || req.Header.Get("X-Request-Id") != p.RequestID {
+			t.Fatal("identity changed")
+		}
+		code, body := 200, `{"jsonrpc":"2.0","id":"`+p.RequestID+`","result":{"content":[]}}`
+		switch req.URL.Host {
+		case "project.example":
+			checks++
+			if req.URL.Path != "/internal/v1/project/authorize_content" || req.Method != "POST" || req.Header.Get("Authorization") != "Bearer "+strings.Repeat("p", 32) {
+				t.Fatal("wrong authority")
+			}
+			var permission project.Permission
+			if json.NewDecoder(req.Body).Decode(&permission) != nil {
+				t.Fatal("permission")
+			}
+			if write {
+				if permission.Action != "write" || permission.Source == nil || permission.Source.Kind != "user_import" || permission.Source.ProjectID != access.ProjectID {
+					t.Fatal("write scope")
+				}
+			} else if permission.Action != "read" || permission.Version == nil || permission.Version.ContentRef != ref || permission.Version.OrganizationID != p.OrganizationID || permission.Access == nil || *permission.Access != access {
+				t.Fatal("wrong project revision, file or tenant")
+			}
+			code, body = status, decision
+		case "artifact.example":
+			reads++
+			if req.Header.Get("X-Project-Id") != access.ProjectID {
+				t.Fatal("scope")
+			}
+			if req.Header.Get("Authorization") != "Bearer "+strings.Repeat("a", 32) {
+				t.Fatal("wrong artifact credential")
+			}
+		default:
+			t.Fatal("unexpected service")
+		}
+		return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": {"application/json"}, "X-Request-Id": {p.RequestID}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+
+	args := map[string]any{"project_id": access.ProjectID, "source_url": "https://media.example/a"}
+	call := func(header string, want int) {
+		t.Helper()
+		_, got, err := g.CallVerified(t.Context(), "artifact.import", args, p, header)
+		if got != want || (err == nil) != (want == 200) {
+			t.Fatal(got, err)
+		}
+	}
+	call(p.RequestID, 400)
+	call("", 200)
+	status = 403
+	call(access.ProjectID, 403)
+	write = false
+	delete(args, "source_url")
+	args["content_ref"] = ref
+	call("", 400)
+	args["revision_id"] = access.RevisionID
+	call("", 403)
+	status = 200
+	call(access.ProjectID, 200)
+	t.Setenv("STUDIO_PROJECT_SERVICE_TOKEN", "")
+	call("", 503)
+	if checks != 4 || reads != 2 {
+		t.Fatal(checks, reads)
+	}
+}
