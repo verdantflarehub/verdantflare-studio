@@ -141,6 +141,12 @@ func (s *Server) mcpHandler(c *gin.Context) {
 				return
 			}
 		}
+		// GetHeader would make an explicitly empty project indistinguishable
+		// from an absent header. Check after resolving portable/lite names.
+		if mcp.HasMediaScope(name, args) && len(c.Request.Header.Values("X-Project-Id")) != 0 {
+			mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Unexpected project header")
+			return
+		}
 		usage := mcp.DirectorMarker(request.Params, name, args)
 		defer func() { usage.Record(c.Request.Context(), principal, name, c.Writer.Status()) }()
 		if name == databaseRepairTool && s.databaseAccess != nil {

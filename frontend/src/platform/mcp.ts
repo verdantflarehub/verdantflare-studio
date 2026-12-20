@@ -1,5 +1,6 @@
 import { handleMockRequest } from '../mocks'
 import { isMockEnabled } from '../mocks/config'
+import { readCreationCatalog } from './creation-catalog'
 
 interface MCPError {
   code?: number
@@ -56,6 +57,27 @@ export function uuidv7(): string {
   return requestID()
 }
 
+/** Full discovery is a Web operation. Do not leak mock or desktop calls to Web. */
+async function listWebMCPTools(): Promise<unknown[]> {
+  if (isMockEnabled() || new URLSearchParams(location.search).get('host') === 'desktop') {
+    throw new MCPRequestError('Full Studio tool catalog is unavailable on this host', 503)
+  }
+  const response = await fetch('/mcp', {
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-VF-MCP-Tool-Catalog': 'full' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: requestID(), method: 'tools/list', params: {} })
+  })
+  const result = await readResult<{ tools: unknown[] }>(response)
+  if (!Array.isArray(result?.tools)) throw new MCPRequestError('Invalid Studio tool catalog', response.status)
+  return result.tools
+}
+
+export function loadCreationCatalog(medium: 'image' | 'video') {
+  return readCreationCatalog(medium, listWebMCPTools, callTool)
+}
+
 export async function callTool<T>(name: string, arguments_: Record<string, unknown>, projectID?: string): Promise<T> {
   const payload = {
     jsonrpc: '2.0',
@@ -96,6 +118,10 @@ export async function callTool<T>(name: string, arguments_: Record<string, unkno
     })
   }
 
+  return readResult<T>(response)
+}
+
+async function readResult<T>(response: Response): Promise<T> {
   let envelope: MCPEnvelope<T>
   try {
     envelope = await response.json() as MCPEnvelope<T>

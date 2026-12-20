@@ -253,7 +253,7 @@ func (g *Gateway) ServiceEndpoint(domain string) (string, bool) {
 	return r.Endpoint, ok
 }
 func (g *Gateway) CallTool(ctx context.Context, name string, args map[string]any, headers map[string]string) (any, int, error) {
-	if Managed(name) || videoOperatorTool(name) {
+	if Managed(name) || videoOperatorTool(name) || HasMediaScope(name, args) {
 		return nil, 403, errors.New("verified identity required")
 	}
 	return g.call(ctx, name, args, headers)
@@ -334,7 +334,13 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 		return nil, 403, errors.New("verified identity required")
 	}
 	projectID := projectHeader
-	if videoOperatorTool(name) {
+	if HasMediaScope(name, args) {
+		if projectHeader != "" || !validPersonalMediaCall(name, args) {
+			return nil, http.StatusBadRequest, errors.New("invalid personal media scope")
+		}
+		// An explicit personal request must never enter the legacy project fallback.
+		projectID = ""
+	} else if videoOperatorTool(name) {
 		id, status, err := g.videoOperatorProject(ctx, name, args, p, projectHeader)
 		if err != nil {
 			return nil, status, err
@@ -485,6 +491,14 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		return nil, 404, errors.New("tool not registered")
 	}
 	svc := route.service
+	personal := HasMediaScope(name, args)
+	if personal && expectedDefinition != "" {
+		return nil, http.StatusForbidden, errors.New("personal media unavailable on pinned clients")
+	}
+	// Check the definition from this dispatch, not an earlier tools/list.
+	if personal && !declaresPersonalScope(route.tool.InputSchema, args) {
+		return nil, http.StatusConflict, errors.New("personal media scope not supported")
+	}
 	if expectedVersion != "" && svc.Version != expectedVersion {
 		return nil, 409, errors.New("approved service version changed")
 	}
@@ -504,7 +518,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	if expectedDefinition != "" && (len(token) < 32 || strings.ContainsAny(token, " \t\r\n")) {
 		return nil, 503, errors.New("internal service credential unavailable")
 	}
-	if Managed(name) && token == "" {
+	if (Managed(name) || personal) && token == "" {
 		return nil, 503, errors.New("internal service credential unavailable")
 	}
 	payload := map[string]any{"jsonrpc": "2.0", "id": headers["X-Request-Id"], "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}}

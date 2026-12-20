@@ -1,0 +1,115 @@
+package mcp
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/verdantflarehub/verdantflare-studio/internal/project"
+)
+
+func TestPersonalMediaRouting(t *testing.T) {
+	id := func() string { return uuid.Must(uuid.NewV7()).String() }
+	p := project.Principal{SubjectID: id(), OrganizationID: id(), RequestID: id()}
+	pid := id()
+	var calls atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("X-User-Id") != p.SubjectID || r.Header.Get("X-Organization-Id") != p.OrganizationID ||
+			r.Header.Get("X-Request-Id") != p.RequestID || r.Header.Get("Authorization") != "Bearer test-service" {
+			t.Error("missing verified caller or service credential")
+		}
+		var request struct {
+			Params struct{ Arguments map[string]any }
+		}
+		if json.NewDecoder(r.Body).Decode(&request) != nil {
+			t.Error("invalid forwarded request")
+		}
+		args := request.Params.Arguments
+		if args["scope"] == "personal" {
+			if len(r.Header.Values("X-Project-Id")) != 0 || args["project_id"] != nil {
+				t.Error("personal call carried a project")
+			}
+		} else {
+			want := "prj_studio_default"
+			if args["project_id"] == pid {
+				want = pid
+			}
+			if r.Header.Get("X-Project-Id") != want {
+				t.Error("legacy project changed")
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]bool{"isError": false}})
+	}))
+	defer s.Close()
+	for _, name := range []string{"image.create", "video.preflight", "video.generate", "video.import_commit", "image.status", "video.status", "video.result"} {
+		t.Run(name, func(t *testing.T) {
+			domain, _, _ := strings.Cut(name, ".")
+			tokenEnv := "STUDIO_" + strings.ToUpper(domain) + "_TOKEN"
+			t.Setenv(tokenEnv, "test-service")
+			g := NewGatewayWithClient(nil)
+			schema := map[string]any{"type": "object", "properties": map[string]any{
+				"scope":           map[string]any{"type": "string", "enum": []any{"personal"}},
+				"idempotency_key": map[string]any{"type": "string"},
+			}}
+			g.services[domain] = ServiceRegistration{Domain: domain, Endpoint: s.URL, Tools: []ToolDefinition{{Name: name, InputSchema: schema}}}
+			check := func(args map[string]any, header string, want int) {
+				t.Helper()
+				before := calls.Load()
+				_, status, err := g.CallVerified(t.Context(), name, args, p, header)
+				if status != want || (err == nil) != (want == 200) {
+					t.Fatalf("got %d %v, want %d", status, err, want)
+				}
+				if want == 200 {
+					before++
+				}
+				if calls.Load() != before {
+					t.Fatal("unexpected downstream call count")
+				}
+			}
+			personal := map[string]any{"scope": "personal"}
+			if name == "image.create" || name == "video.generate" || strings.HasSuffix(name, ".status") {
+				check(personal, "", 400)
+				check(map[string]any{"scope": "personal", "idempotency_key": "  "}, "", 400)
+				personal["idempotency_key"] = id()
+			}
+			if strings.HasSuffix(name, ".status") {
+				check(map[string]any{"scope": "personal", "task_id": id()}, "", 200)
+				check(map[string]any{"scope": "personal", "task_id": id(), "idempotency_key": id()}, "", 400)
+			}
+			check(personal, "", 200)
+			check(personal, pid, 400)
+			for _, k := range []string{"project_id", "user_id", "subject_id", "organization_id", "owner_id"} {
+				personal[k] = ""
+				check(personal, "", 400)
+				delete(personal, k)
+			}
+			for _, bad := range []any{nil, "", "project", " personal", []any{"personal"}} {
+				check(map[string]any{"scope": bad}, "", 400)
+			}
+			if _, status, _ := g.CallTool(t.Context(), name, personal, nil); status != 403 {
+				t.Fatal("unverified scope was accepted")
+			}
+			t.Setenv(tokenEnv, "")
+			t.Setenv(strings.ToUpper(domain)+"_MCP_BEARER_TOKEN", "")
+			t.Setenv("INTERNAL_SERVICE_TOKEN", "")
+			check(personal, "", 503)
+			t.Setenv(tokenEnv, "test-service")
+			schema["required"] = []any{"project_id"}
+			check(personal, "", 409)
+			delete(schema, "required")
+			if _, keyed := personal["idempotency_key"]; keyed {
+				delete(schema["properties"].(map[string]any), "idempotency_key")
+				check(personal, "", 409)
+			}
+			delete(schema, "properties")
+			check(personal, "", 409)
+			check(map[string]any{"project_id": pid}, pid, 200)
+			check(map[string]any{}, "", 200)
+		})
+	}
+}

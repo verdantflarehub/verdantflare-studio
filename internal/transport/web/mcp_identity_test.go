@@ -74,6 +74,12 @@ func TestMCPBearerIdentityAndSessionBoundary(t *testing.T) {
 	if code := call("", "https://studio.example", list, nil, true); code != 200 {
 		t.Fatal("cookie session failed", code)
 	}
+	personal := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"image.create","arguments":{"scope":"personal","prompt":"test","idempotency_key":"test-key"}}}`
+	for _, header := range []string{"", id()} {
+		if code := call("", "https://studio.example", personal, map[string]string{"X-Project-Id": header}, true); code != 400 {
+			t.Fatal("personal scope with project header", code)
+		}
+	}
 	if code := call("", "https://attacker.example", list, nil, true); code != 403 {
 		t.Fatal("cross-origin cookie accepted", code)
 	}
