@@ -36,6 +36,7 @@ type DesktopAudio struct {
 }
 
 func audioToolAllowed(name string) bool {
+	name = musicOperation(name)
 	for _, names := range [][]string{desktopMusicNames, desktopSpeechNames} {
 		i := sort.SearchStrings(names, name)
 		if i < len(names) && names[i] == name {
@@ -59,6 +60,12 @@ func audioDefinitions(registrations map[string]ServiceRegistration, music bool) 
 	domains, names := []string{"speech"}, desktopSpeechNames
 	if music {
 		domains, names = desktopMusicDomains, desktopMusicNames
+		for _, t := range registrations["music"].Tools {
+			if musicOperation(t.Name) != t.Name {
+				domains, names = []string{"music"}, currentDesktopMusicNames()
+				break
+			}
+		}
 	}
 	tools := []ToolDefinition{}
 	var endpoint, version string
@@ -189,6 +196,8 @@ func (d *DesktopAudio) Tools(ctx context.Context, resolve DesktopArtifactIdentit
 }
 
 func (d *DesktopAudio) Call(ctx context.Context, resolve DesktopArtifactIdentity, name string, raw []byte) (any, int, error) {
+	requested := name
+	name = d.registeredName(name)
 	args, err := d.arguments(name, raw)
 	if err != nil {
 		return nil, 400, err
@@ -200,6 +209,7 @@ func (d *DesktopAudio) Call(ctx context.Context, resolve DesktopArtifactIdentity
 	if err = d.current(); err != nil {
 		return nil, 503, err
 	}
+	auditMusicAlias(requested, name)
 	pin, token := d.policy.Music, os.Getenv("STUDIO_MUSIC_TOKEN")
 	if strings.HasPrefix(name, "speech.") {
 		pin, token = d.policy.Speech, os.Getenv("STUDIO_SPEECH_TOKEN")
@@ -228,8 +238,8 @@ func (d *DesktopAudio) Call(ctx context.Context, resolve DesktopArtifactIdentity
 	if _, err = decodeDesktopImageResult(encoded); err != nil {
 		return nil, 502, err
 	}
-	if name == "workflow.preflight" || name == "music.production_capabilities" || name == "speech.capabilities" {
-		value, err = projectDesktopAudioCapabilities(encoded, name)
+	if musicOperation(name) == "workflow.preflight" || name == "music.production_capabilities" || name == "speech.capabilities" {
+		value, err = projectDesktopAudioCapabilities(encoded, musicOperation(name))
 		if err != nil {
 			return nil, 502, err
 		}
@@ -239,5 +249,5 @@ func (d *DesktopAudio) Call(ctx context.Context, resolve DesktopArtifactIdentity
 }
 
 func (d *DesktopAudio) arguments(name string, raw []byte) (map[string]any, error) {
-	return desktopMediaArguments(d.definitions, d.validators, name, raw)
+	return desktopMediaArguments(d.definitions, d.validators, d.registeredName(name), raw)
 }

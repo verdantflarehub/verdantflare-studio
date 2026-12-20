@@ -112,6 +112,7 @@ func Discover(tools []ToolDefinition, args map[string]any) (any, error) {
 // checks and audit. Never forward the envelope or redispatch it over HTTP.
 func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[string]any, json.RawMessage, error) {
 	name, _ := args["name"].(string)
+	name = ResolveMusicName(name, tools)
 	inner, ok := args["arguments"].(map[string]any)
 	if len(args) != 2 || !ok || inner == nil || !siteBusinessTool(name) || len(name) > 160 {
 		return "", nil, nil, errLite
