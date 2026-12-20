@@ -127,6 +127,12 @@ func (s *Server) mcpHandler(c *gin.Context) {
 				mcprpc.Reject(c.Writer, c.Request, request, 403, -32602, "Tool unavailable or malformed invocation")
 				return
 			}
+		} else if !portable && mcp.IsMusicRename(name) {
+			name = mcp.ResolveMusicName(name, directoryTools())
+			if name == "" {
+				mcprpc.Reject(c.Writer, c.Request, request, 403, -32602, "Tool unavailable")
+				return
+			}
 		}
 		if actor != nil {
 			found := false

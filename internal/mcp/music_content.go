@@ -19,7 +19,7 @@ func MusicContentPath(path string) bool {
 }
 
 func musicTool(name string) bool {
-	switch name {
+	switch musicOperation(name) {
 	case "music.generate", "music.redraw", "duet.plan", "duet.instrumental", "duet.vocal", "duet.preview", "stems.separate", "voice.prepare", "voice.train", "voice.convert", "lyrics.align", "mix.master", "asset.import":
 		return true
 	}

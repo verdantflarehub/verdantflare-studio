@@ -76,12 +76,12 @@ export const CATALOG_APPS = [
     description: '统一调用音乐生成、分轨、人声、歌词对齐与母带处理。',
     capabilities: [
       'music.generate',
-      'stems.separate',
-      'voice.prepare',
-      'voice.train',
-      'voice.convert',
-      'lyrics.align',
-      'mix.master'
+      'music.stems.separate',
+      'music.voice.prepare',
+      'music.voice.train',
+      'music.voice.convert',
+      'music.lyrics.align',
+      'music.mix.master'
     ],
     dashboard: 'verdantflare_app_music_dashboard_v1.0.html'
   },
@@ -108,7 +108,7 @@ export const CATALOG_APPS = [
     models: ['MelBand RoFormer', '去混响模型'],
     tagline: '分离人声，保留音乐细节。',
     description: '提供高精度伴奏与干声分离，以及去混响处理。',
-    capabilities: ['stems.separate'],
+    capabilities: ['music.stems.separate'],
     dashboard: null
   },
   {
@@ -121,7 +121,7 @@ export const CATALOG_APPS = [
     models: ['RVC 基础模型', '项目声音模型（按需）'],
     tagline: '构建属于项目的人声。',
     description: '提供声音材料准备、声音模型训练与人声转换。',
-    capabilities: ['voice.prepare', 'voice.train', 'voice.convert'],
+    capabilities: ['music.voice.prepare', 'music.voice.train', 'music.voice.convert'],
     dashboard: null
   },
   {
@@ -134,7 +134,7 @@ export const CATALOG_APPS = [
     models: ['Whisper small'],
     tagline: '让每一句歌词落在对的时刻。',
     description: '将已批准歌词与实际音频对齐，生成歌词时间轴。',
-    capabilities: ['lyrics.align'],
+    capabilities: ['music.lyrics.align'],
     dashboard: null
   },
   {
@@ -147,7 +147,7 @@ export const CATALOG_APPS = [
     models: [],
     tagline: '完成最后一道声音处理。',
     description: '音轨混合与母带制作，输出 WAV、MP3 和歌词文件。',
-    capabilities: ['mix.master'],
+    capabilities: ['music.mix.master'],
     dashboard: null
   },
   {
