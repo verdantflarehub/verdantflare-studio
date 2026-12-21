@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -63,18 +64,39 @@ func IsShotFallback(name string, args map[string]any) bool {
 
 // AddShotLink projects Studio navigation on the lite response only. The
 // verified OAuth audience supplies the origin. Provider URLs are never used.
-func AddShotLink(resource, name string, args map[string]any, reply map[string]any) {
+func AddShotLink(resource, name string, args map[string]any, result any) any {
+	reply, ok := result.(map[string]any)
+	if !ok {
+		// The managed Project relay returns raw JSON. Preserve opaque integer
+		// extensions, and leave the original bytes intact on non-delivery.
+		raw, ok := result.(json.RawMessage)
+		if !ok || name != "project.production_read" || !json.Valid(raw) {
+			return result
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		if dec.Decode(&reply) != nil {
+			return result
+		}
+	}
+	if !attachShotLink(resource, name, args, reply) {
+		return result
+	}
+	return reply
+}
+
+func attachShotLink(resource, name string, args map[string]any, reply map[string]any) bool {
 	id, _ := args["project_id"].(string)
 	if !project.ValidID(id) || reply["isError"] == true {
-		return
+		return false
 	}
 	data, _ := reply["structuredContent"].(map[string]any)
 	if data == nil {
-		return
+		return false
 	}
 	u, err := url.Parse(resource)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "/mcp" || u.RawPath != "" || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" {
-		return
+		return false
 	}
 	var instruction string
 	switch name {
@@ -83,7 +105,7 @@ func AddShotLink(resource, name string, args map[string]any, reply map[string]an
 		task, _ := data["task_id"].(string)
 		if args["action"] != "status" || !project.ValidID(attempt) || data["attempt"] != attempt ||
 			data["status"] != "archived" || data["project_phase"] != "archived" || strings.TrimSpace(task) == "" {
-			return
+			return false
 		}
 		instruction = "用 project.production_read 核实同一尝试、任务和文件后，在最终答复中附上 playback_url 的可点击链接。"
 	case "project.production_read":
@@ -93,11 +115,11 @@ func AddShotLink(resource, name string, args map[string]any, reply map[string]an
 		task, _ := prod["task_id"].(string)
 		if data["project_id"] != id || prod["phase"] != "archived" || !project.ValidID(attempt) ||
 			!project.ValidID(file) || strings.TrimSpace(task) == "" {
-			return
+			return false
 		}
 		instruction = "最终答复请直接提供 Studio 拍摄页的可点击链接，使用 playback_url 原值。"
 	default:
-		return
+		return false
 	}
 	link := "https://" + u.Host + "/#/apps/project/projects?project=" + id + "&tab=shots&category=creative_video"
 	// Clients may read structuredContent or just the leading JSON text.
@@ -109,7 +131,7 @@ func AddShotLink(resource, name string, args map[string]any, reply map[string]an
 	enc := json.NewEncoder(&text)
 	enc.SetEscapeHTML(false)
 	if enc.Encode(result) != nil {
-		return
+		return false
 	}
 	content, _ := reply["content"].([]any)
 	if len(content) > 0 {
@@ -121,4 +143,5 @@ func AddShotLink(resource, name string, args map[string]any, reply map[string]an
 	}
 	reply["structuredContent"] = result
 	reply["content"] = append([]any{map[string]any{"type": "text", "text": strings.TrimSpace(text.String())}}, content...)
+	return true
 }

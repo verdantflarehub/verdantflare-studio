@@ -179,3 +179,31 @@ func TestShotDeliverySurvivesStructuredOrFirstTextOnlyClients(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedShotReadProjectsLinkWithoutRoundingOrMutatingUnrelatedReceipts(t *testing.T) {
+	const name = "project.production_read"
+	const origin = "https://studio.example.org/mcp"
+	if !Managed(name) {
+		t.Fatal("recheck relay representation")
+	}
+	raw := json.RawMessage(`{"content":[{"type":"text","text":"{}"}],"structuredContent":{"project_id":"` + shotProject + `","epoch":9007199254740993,"empty":null,"production":{"phase":"archived","file_id":"` + shotProject + `","attempt":"` + shotAttempt + `","task_id":"vec-1"}}}`)
+	args := map[string]any{"project_id": shotProject}
+	res, ok := AddShotLink(origin, name, args, raw).(map[string]any)
+	if !ok {
+		t.Fatal("archived project read did not get link")
+	}
+	b, _ := json.Marshal(res)
+	if !strings.Contains(string(b), `"epoch":9007199254740993`) || !strings.Contains(string(b), `"empty":null`) || !strings.Contains(string(b), `"playback_url":"https://studio.example.org/`) {
+		t.Fatal("lost metadata or link")
+	}
+	for _, other := range []json.RawMessage{
+		json.RawMessage(strings.Replace(string(raw), "archived", "approved", 1)),
+		json.RawMessage(strings.Replace(string(raw), shotProject, shotAttempt, 1)),
+		json.RawMessage(strings.Replace(string(raw), `"content":`, `"isError":true,"content":`, 1)),
+		json.RawMessage(`{"structuredContent":null}`),
+	} {
+		if !reflect.DeepEqual(AddShotLink(origin, name, args, other), other) {
+			t.Fatal("rewrote non-delivery response")
+		}
+	}
+}
