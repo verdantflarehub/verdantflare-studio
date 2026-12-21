@@ -299,6 +299,11 @@ func (g *Gateway) videoOperatorProject(ctx context.Context, name string, args ma
 	if !videoOperatorSubmitTools[name] {
 		return id, http.StatusOK, nil
 	}
+	return g.writableProject(ctx, p, id)
+}
+
+// writableProject checks the current grant without creating a revision.
+func (g *Gateway) writableProject(ctx context.Context, p project.Principal, id string) (string, int, error) {
 	snapshot, err := g.projectWriteSnapshot(ctx, p, id)
 	if err != nil {
 		switch {

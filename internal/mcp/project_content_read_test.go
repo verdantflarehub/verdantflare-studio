@@ -99,7 +99,8 @@ func TestProjectContentReadChecksEachRevisionAndDownload(t *testing.T) {
 func TestImportRequiresProjectAuthority(t *testing.T) {
 	p, input := projectTransferFixture()
 	ref := *input.ContentRef
-	access := project.Access{ProjectID: input.Target.ProjectID, RevisionID: input.Target.RevisionID}
+	snapshot := desktopSnapshotFixture()
+	access := project.Access{ProjectID: snapshot.ProjectID, RevisionID: snapshot.RevisionID}
 	t.Setenv("STUDIO_CONTENT_SERVICE_MODE", "split")
 	t.Setenv("STUDIO_PROJECT_SERVICE_URL", "https://project.example")
 	t.Setenv("STUDIO_ARTIFACT_URL", "https://artifact.example")
@@ -119,21 +120,33 @@ func TestImportRequiresProjectAuthority(t *testing.T) {
 		switch req.URL.Host {
 		case "project.example":
 			checks++
-			if req.URL.Path != "/internal/v1/project/authorize_content" || req.Method != "POST" || req.Header.Get("Authorization") != "Bearer "+strings.Repeat("p", 32) {
+			if req.Method != "POST" || req.Header.Get("Authorization") != "Bearer "+strings.Repeat("p", 32) {
 				t.Fatal("wrong authority")
 			}
-			var permission project.Permission
-			if json.NewDecoder(req.Body).Decode(&permission) != nil {
-				t.Fatal("permission")
-			}
 			if write {
-				if permission.Action != "write" || permission.Source == nil || permission.Source.Kind != "user_import" || permission.Source.ProjectID != access.ProjectID {
+				var in struct {
+					ProjectID    string `json:"project_id"`
+					RequireWrite bool   `json:"require_write"`
+				}
+				if req.URL.Path != "/internal/v1/project/open" || json.NewDecoder(req.Body).Decode(&in) != nil || !in.RequireWrite || in.ProjectID != access.ProjectID {
 					t.Fatal("write scope")
 				}
-			} else if permission.Action != "read" || permission.Version == nil || permission.Version.ContentRef != ref || permission.Version.OrganizationID != p.OrganizationID || permission.Access == nil || *permission.Access != access {
-				t.Fatal("wrong project revision, file or tenant")
+				code = status
+				raw, err := json.Marshal(snapshot)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body = string(raw)
+				if status == 403 {
+					body = `{"code":"PERMISSION_DENIED","message":"access denied","request_id":"` + p.RequestID + `"}`
+				}
+			} else {
+				var permission project.Permission
+				if req.URL.Path != "/internal/v1/project/authorize_content" || json.NewDecoder(req.Body).Decode(&permission) != nil || permission.Action != "read" || permission.Version == nil || permission.Version.ContentRef != ref || permission.Version.OrganizationID != p.OrganizationID || permission.Access == nil || *permission.Access != access {
+					t.Fatal("wrong project revision, file or tenant")
+				}
+				code, body = status, decision
 			}
-			code, body = status, decision
 		case "artifact.example":
 			reads++
 			if req.Header.Get("X-Project-Id") != access.ProjectID {
@@ -158,6 +171,9 @@ func TestImportRequiresProjectAuthority(t *testing.T) {
 	}
 	call(p.RequestID, 400)
 	call("", 200)
+	snapshot.CanWrite = false
+	call("", 503)
+	snapshot.CanWrite = true
 	status = 403
 	call(access.ProjectID, 403)
 	write = false
@@ -170,7 +186,7 @@ func TestImportRequiresProjectAuthority(t *testing.T) {
 	call(access.ProjectID, 200)
 	t.Setenv("STUDIO_PROJECT_SERVICE_TOKEN", "")
 	call("", 503)
-	if checks != 4 || reads != 2 {
+	if checks != 5 || reads != 2 {
 		t.Fatal(checks, reads)
 	}
 }

@@ -122,7 +122,7 @@ func TestDesktopArtifactToolsRealArtifactAndProjectProtocol(t *testing.T) {
 				case "write":
 					fields["can_write"] = false
 				case "lifecycle":
-					fields["lifecycle_version"] = 0
+					fields["lifecycle_version"] = "0" // Numeric zero is the valid initial version.
 				case "extra":
 					fields["admin"] = true
 				case "missing":
@@ -141,6 +141,25 @@ func TestDesktopArtifactToolsRealArtifactAndProjectProtocol(t *testing.T) {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(s)
+			return
+		}
+		if r.URL.Path == "/internal/v1/project/authorize_content" {
+			if r.Method != http.MethodPost {
+				t.Error("unexpected Project path")
+				w.WriteHeader(404)
+				return
+			}
+			var input project.Permission
+			expected := project.Access{ProjectID: snapshot.ProjectID, RevisionID: snapshot.RevisionID}
+			if json.NewDecoder(r.Body).Decode(&input) != nil || input.Action != "read" || input.Access == nil || *input.Access != expected || input.Version == nil || input.Version.OrganizationID != identity.OrganizationID || input.Version.ContentRef != granted {
+				t.Error("wrong fixed content scope")
+				w.WriteHeader(403)
+				return
+			}
+			if denied {
+				w.WriteHeader(403)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]bool{"allowed": !denied})
 			return
 		}
 		if r.URL.Path != "/internal/v1/project/authorize_transfer" {

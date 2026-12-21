@@ -35,7 +35,9 @@ func (g *Gateway) checkImport(ctx context.Context, p project.Principal, id strin
 	if url, _ := args["source_url"].(string); url == "" {
 		return 400, project.ErrInvalid
 	}
-	return g.checkContentPermission(ctx, p, project.Permission{Action: "write", Source: &project.Source{Kind: "user_import", ProjectID: id}})
+	// authorize_content only accepts reads pinned to a published revision.
+	_, status, err := g.writableProject(ctx, p, id)
+	return status, err
 }
 
 func (g *Gateway) checkContentPermission(ctx context.Context, p project.Principal, permission project.Permission) (int, error) {
