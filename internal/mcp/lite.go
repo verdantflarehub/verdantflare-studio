@@ -24,11 +24,12 @@ func LiteTools(tools []ToolDefinition) []ToolDefinition {
 		}
 	}
 	str := map[string]any{"type": "string", "maxLength": 160, "minLength": 1}
-	return append(out, ToolDefinition{Name: DiscoverTools, Description: "Find Studio operations by domain or keyword. For media use query 出图, 出视频, 图生视频 or 找回作品. Use an exact name for the full inputSchema, then call studio.invoke_tool. Omit filters to browse. Page with next_offset.", InputSchema: map[string]any{
+	return append(out, ToolDefinition{Name: DiscoverTools, Description: "Before creating a landscape photo for a ~6s nature video, query 自然单镜 first (one frame, locked H3, automatic collection). Other searches: 出图, 出视频, 图生视频, 找回作品. Use an exact name for the full inputSchema. Page with next_offset.", InputSchema: map[string]any{
 		"type": "object", "additionalProperties": false, "properties": map[string]any{
 			"query": str, "name": str, "domain": str, "offset": map[string]any{"type": "integer", "minimum": 0}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 30}, "include_schema": map[string]any{"type": "boolean", "description": "Return complete definitions, up to five per page."},
 		}}}, ToolDefinition{Name: InvokeTool, Description: "Run one exact Studio tool from studio.discover_tools. Supply its original arguments. May modify projects or consume quota. Check the target and arguments before executing.", InputSchema: map[string]any{
-		"type": "object", "additionalProperties": false, "required": []string{"name", "arguments"}, "properties": map[string]any{"name": str, "arguments": map[string]any{"type": "object", "additionalProperties": true}},
+		"type": "object", "additionalProperties": false, "required": []string{"name", "arguments"}, "properties": map[string]any{"name": str, "arguments": map[string]any{"type": "object", "additionalProperties": true},
+			"preset": map[string]any{"type": "string", "enum": []string{natureFrame}, "description": "Only for image.create for a new 6s nature shot. Supply only project_id and prompt in arguments. Uses one project-scoped MOSS image at H3's locked frame size."}},
 	}})
 }
 
@@ -104,6 +105,9 @@ func Discover(tools []ToolDefinition, args map[string]any) (any, error) {
 		page = append(page, map[string]string{"name": t.Name, "description": string(desc)})
 	}
 	data := map[string]any{"total": len(hits), "tools": page}
+	if strings.TrimSpace(q) == "自然单镜" && f.Domain == "" && f.Name == "" && start == 0 && natureAvailable(tools) {
+		data["workflow"] = natureWorkflow
+	}
 	if end < len(hits) {
 		data["next_offset"] = end
 	}
@@ -121,7 +125,18 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 	name = ResolveMusicName(name, tools)
 	name = ResolveBusinessName(name, tools)
 	inner, ok := args["arguments"].(map[string]any)
-	if len(args) != 2 || !ok || inner == nil || !siteBusinessTool(name) || len(name) > 160 {
+	if !ok || inner == nil || !siteBusinessTool(name) || len(name) > 160 {
+		return "", nil, nil, errLite
+	}
+	if preset, present := args["preset"]; present {
+		if len(args) != 3 || preset != natureFrame || name != "image.create" || !natureAvailable(tools) {
+			return "", nil, nil, ErrNatureFrame
+		}
+		inner = natureImageArgs(inner)
+		if inner == nil {
+			return "", nil, nil, ErrNatureFrame
+		}
+	} else if len(args) != 2 {
 		return "", nil, nil, errLite
 	}
 	for _, t := range tools {

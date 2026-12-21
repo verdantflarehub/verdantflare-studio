@@ -1,0 +1,136 @@
+package mcp
+
+import (
+	"encoding/json"
+	"maps"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+const shotProject = "01972910-23f5-7045-ad7a-12554f53b719"
+const shotAttempt = "01972911-23f5-7045-ad7a-12554f53b717"
+
+func shotTools() []ToolDefinition {
+	var tools []ToolDefinition
+	for _, n := range strings.Fields("image.capabilities image.create image.status image.result image.archive_for_video video.capabilities video.import_prepare video.import_status project.production_read project.skill_guide project.production_apply video.production_shoot") {
+		tools = append(tools, ToolDefinition{Name: n})
+	}
+	return tools
+}
+
+func TestNaturePreset(t *testing.T) {
+	tools := shotTools()
+	args := map[string]any{"prompt": "一阵风拂过麦田", "project_id": shotProject}
+	envelope := map[string]any{"name": "image.create", "preset": natureFrame, "arguments": args}
+	name, result, raw, err := UnwrapInvocation(tools, envelope)
+	if err != nil || name != "image.create" || len(args) != 2 {
+		t.Fatal("wrong dispatch or changed input", err)
+	}
+	want := map[string]any{"prompt": args["prompt"], "project_id": shotProject, "engine": "moss-image", "model": "moss-image-sft-int8-convrot", "width": 1344, "height": 768, "aspect_ratio": "16:9", "wait_seconds": 0, "idempotency_key": "vf-nature-frame-" + shotProject}
+	encoded, _ := json.Marshal(want)
+	if !reflect.DeepEqual(want, result) || string(raw) != string(encoded) {
+		t.Fatal("request is not the fixed Image queue request", result)
+	}
+	_, _, again, err := UnwrapInvocation(tools, envelope)
+	if err != nil || string(again) != string(raw) {
+		t.Fatal("unstable replay")
+	}
+	args["project_id"] = shotAttempt
+	_, other, _, err := UnwrapInvocation(tools, envelope)
+	if err != nil || other["idempotency_key"] == result["idempotency_key"] {
+		t.Fatal("project leaked")
+	}
+	// The original incident began with an unconstrained 1536x864 image.
+	args["width"] = 1536
+	args["height"] = 864
+	if _, _, _, e := UnwrapInvocation(tools, envelope); e != ErrNatureFrame {
+		t.Fatal("accepted incompatible dimensions")
+	}
+	delete(envelope, "preset")
+	_, normal, _, e := UnwrapInvocation(tools, envelope)
+	if e != nil || !reflect.DeepEqual(normal, args) {
+		t.Fatal("changed standalone image")
+	}
+}
+
+func TestNatureRouteDiscoveryAndScope(t *testing.T) {
+	tools := shotTools()
+	workflow := func(catalog []ToolDefinition, query string) bool {
+		r, e := Discover(catalog, map[string]any{"query": query})
+		if e != nil {
+			t.Fatal(e)
+		}
+		return r.(map[string]any)["structuredContent"].(map[string]any)["workflow"] == natureWorkflow
+	}
+	if !workflow(tools, "自然单镜") || workflow(tools, "出图") || workflow(tools, "不要自然单镜") {
+		t.Fatal("wrong recipe scope")
+	}
+	args := map[string]any{"project_id": shotProject, "prompt": "river"}
+	env := map[string]any{"name": "image.create", "preset": natureFrame, "arguments": args}
+	for i, tool := range tools {
+		missing := append(append([]ToolDefinition{}, tools[:i]...), tools[i+1:]...)
+		_, _, _, err := UnwrapInvocation(missing, env)
+		if workflow(missing, "自然单镜") || err == nil {
+			t.Fatalf("ignored missing %s", tool.Name)
+		}
+	}
+	for key, val := range map[string]any{"name": "imagemoss.generate", "headers": "other", "preset": "unknown", "arguments": map[string]any{"project_id": "other", "prompt": "river"}} {
+		mod := maps.Clone(env)
+		mod[key] = val
+		if _, _, _, err := UnwrapInvocation(append(tools, ToolDefinition{Name: "imagemoss.generate"}), mod); err == nil {
+			t.Fatal(key)
+		}
+	}
+	for _, field := range []string{"channel_account_id", "model", "engine", "idempotency_key", "source_artifact_id"} {
+		args[field] = "override"
+		if _, _, _, err := UnwrapInvocation(tools, env); err == nil {
+			t.Fatal(field)
+		}
+		delete(args, field)
+	}
+}
+
+func TestShotCannotFallBackToUncollectedVideo(t *testing.T) {
+	args := map[string]any{"idempotency_key": "film-" + shotAttempt, "image_guidance": "reference"}
+	for _, n := range []string{"video.create", "video.generate", "videoh3.generate"} {
+		if !IsShotFallback(n, args) {
+			t.Fatal(n)
+		}
+	}
+	for _, n := range []string{"video.production_shoot", "image.create", "video.status", "video.result"} {
+		if IsShotFallback(n, args) {
+			t.Fatal(n)
+		}
+	}
+	args["idempotency_key"] = "film-independent"
+	if IsShotFallback("video.create", args) {
+		t.Fatal("unrelated key")
+	}
+}
+
+func TestOnlyArchivedAttemptGetsStudioLink(t *testing.T) {
+	resource := "https://studio.example.org/mcp"
+	args := map[string]any{"action": "status", "project_id": shotProject, "attempt": shotAttempt}
+	data := map[string]any{"attempt": shotAttempt, "status": "archived", "project_phase": "archived", "task_id": "vec-example"}
+	test := func(resource string, data map[string]any, isError bool, want bool) {
+		t.Helper()
+		reply := map[string]any{"structuredContent": data, "isError": isError, "content": []any{"original"}}
+		AddShotLink(resource, args, reply)
+		content := reply["content"].([]any)
+		if (len(content) == 2) != want || content[0] != "original" {
+			t.Fatal(resource, data)
+		}
+		if want && !strings.Contains(content[1].(map[string]any)["text"].(string), "https://studio.example.org/#/apps/project/projects?project="+shotProject+"&tab=shots&category=creative_video") {
+			t.Fatal(content)
+		}
+	}
+	test(resource, data, false, true)
+	test(resource, data, true, false)
+	test("https://studio.example.org/mcp?x", data, false, false)
+	for k, v := range map[string]string{"status": "succeeded", "project_phase": "submitted", "attempt": shotProject, "task_id": ""} {
+		d := maps.Clone(data)
+		d[k] = v
+		test(resource, d, false, false)
+	}
+}

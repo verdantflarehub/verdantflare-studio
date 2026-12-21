@@ -4,6 +4,14 @@ package mcp
 // Keep the handoff rule ahead of any upstream download or upload wording.
 func generatedMediaHint(name string) string {
 	switch name {
+	case "imagemoss.generate":
+		return "Direct operator only. Its ID is NOT an image.archive_for_video task. For an image that will animate, use image.create in the Image queue instead."
+	case "image.capabilities", "image.create":
+		return "For a new landscape photo that will become a ~6s nature video, first discover 自然单镜. Use image.create via Studio preset nature_first_frame once; never call imagemoss.generate for this handoff."
+	case "video.create", "video.generate", "videoh3.generate":
+		return "Raw task only: no shot collection. For an approved shot use video.production_shoot; never switch to reference mode on failure."
+	case "video.production_shoot":
+		return "Only submit via this tool for reviewed nature shots. Use approved input_digest throughout; submit also takes preflight_digest from the preflight response's input_digest. Wait for archived, then verify project.production_read.file_id inside production."
 	case "image.result", "video.result":
 		return "For VF outputs use references and Studio previews only. Do not fetch download URLs."
 	case "video.import_prepare":
@@ -19,14 +27,15 @@ func generatedMediaHint(name string) string {
 func mediaDiscoveryHints(query string) map[string]string {
 	const space = "未指定项目时先查本人空间，首次写入才创建。指定项目无权时停止。"
 	const check = "先核对可用模型和费用，免费要求下不得切换到付费路线。"
-	const video = "核对预检后仅提交一次，保留任务号。视频留在 VF，交付 Studio 播放链接。"
-	const shoot = "仅限 creative_video 项目的 6 秒自然单镜。查“自然单镜”准备首帧与镜头稿，预检后提交，服务端自动归档。"
+	const video = "普通任务不收片。已审镜头禁用；横版约6秒自然景物先查“自然单镜”，仅用 video.production_shoot。"
+	const shoot = "横版约6秒自然景物用 creative_video。出图前查“自然单镜”，仅用正式投送，锁首帧并等项目自动归档。"
+	const frame = "要拍横版约6秒自然景物时先查“自然单镜”，在 studio.invoke_tool 顶层设 preset=nature_first_frame。只要图不加预设。"
 	switch query {
 	case "出图", "生成图片", "生成图像", "文生图":
 		return map[string]string{
 			"project.creation_space": space,
 			"image.capabilities":     check,
-			"image.create":           "按实际支持的归属提交一次。只要图时交付 Studio 预览链接，不启动视频。",
+			"image.create":           frame,
 			"image.status":           "用原任务号查进度。",
 			"image.result":           "原图留在 VF，保留项目、任务和版本。只交付 Studio 预览链接，不下载。",
 		}
@@ -41,10 +50,11 @@ func mediaDiscoveryHints(query string) map[string]string {
 		}
 	case "图生视频", "图片转视频", "让图片动起来":
 		return map[string]string{
+			"image.create":            frame,
 			"image.archive_for_video": "在服务器按原项目、图片任务和摘要固定原图，不下载。",
 			"video.import_prepare":    "同项目传 image_task_id、source_content_ref 和 purpose=reference。不得转本地上传。",
 			"video.import_status":     "核对 committed、station_artifact、原图版本及摘要。失败查原交接，禁止客户端补传。",
-			"video.preflight":         "核对首帧绑定。查“出视频”选择一条可用路线。",
+			"video.preflight":         "只用于普通任务。正式单镜使用 video.production_shoot 的 preflight。",
 			"video.production_shoot":  shoot,
 		}
 	case "自然单镜":

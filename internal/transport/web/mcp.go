@@ -128,6 +128,10 @@ func (s *Server) mcpHandler(c *gin.Context) {
 				return
 			}
 			name, args, raw, e = mcp.UnwrapInvocation(catalog, args)
+			if e == mcp.ErrNatureFrame {
+				mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, e.Error())
+				return
+			}
 			if e != nil {
 				mcprpc.Reject(c.Writer, c.Request, request, 403, -32602, "Tool unavailable or malformed invocation")
 				return
@@ -166,6 +170,10 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		}
 		usage := mcp.DirectorMarker(request.Params, name, args)
 		defer func() { usage.Record(c.Request.Context(), principal, name, c.Writer.Status()) }()
+		if mcp.IsShotFallback(name, args) {
+			mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Reserved shot key: use video.production_shoot for the original attempt. Do not change the key or use reference fallback.")
+			return
+		}
 		if name == databaseRepairTool && s.databaseAccess != nil {
 			app, ok := args["appId"].(string)
 			if !ok || app == "" || len(args) != 1 {
@@ -243,6 +251,9 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		if actor != nil && status == 200 {
 			body, _ := result.(map[string]any)
 			if failed, present := body["isError"]; !present || failed == false {
+				if lite && name == "video.production_shoot" {
+					mcp.AddShotLink(actor.Resource, args, body)
+				}
 				actor.RecordCall(ctx)
 			}
 		}
