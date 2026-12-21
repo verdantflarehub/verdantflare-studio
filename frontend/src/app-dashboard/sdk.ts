@@ -56,7 +56,7 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
   let context = contextCopy(initial)
   const sessionId = id(launch.dashboardSessionId)
   const version = launch.sdkVersion
-  const expiry = Date.parse(launch.expiresAt)
+  let expiry = Date.parse(launch.expiresAt)
   if (!/^1\.\d+\.\d+$/.test(version)) fail('SDK_VERSION_UNSUPPORTED')
   if (!Number.isFinite(expiry) || !Number.isFinite(now()) || expiry <= now()) fail('SESSION_EXPIRED')
   if (context.appId !== launch.appId || context.installationId !== launch.installationId
@@ -303,6 +303,16 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
       }
       context = replacement
       emit(contextListeners, context)
+    },
+    extendExpiry(nextExpiresAt: string) {
+      live()
+      const next = Date.parse(nextExpiresAt)
+      if (!Number.isFinite(next) || next <= now()) fail('SESSION_EXPIRED')
+      if (next > expiry) {
+        expiry = next
+        clearTimeout(expiryTimer)
+        scheduleExpiry()
+      }
     },
     dispose,
   })

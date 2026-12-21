@@ -20,6 +20,7 @@ interface Selection {
   route?: string
   adopted?: boolean
   releaseSession?(): Promise<void>
+  subscribeExpiry?(listener: (expiresAt: string) => void): () => void
 }
 const props = defineProps<{
   selection: Selection | null
@@ -60,9 +61,13 @@ watch([() => props.selection, surface, () => props.visible], async ([selection, 
       const unsubPref = hostContentPreferences.subscribe(next => {
         try { session.setContentPreferences({ includeNsfw: next.includeNsfw, expiresAt: next.expiresAt }) } catch { /* ignore if disposed */ }
       })
+      const unsubExpiry = selection.subscribeExpiry?.(expiresAt => {
+        try { session.extendExpiry(expiresAt) } catch { /* ignore if disposed */ }
+      })
       session.setRoute({ path: selection.route ?? '/', revision: current })
       const onceReleaseSession = createOnceReleaseSession(async () => {
         unsubPref()
+        unsubExpiry?.()
         await selection.releaseSession?.()
       })
       try {

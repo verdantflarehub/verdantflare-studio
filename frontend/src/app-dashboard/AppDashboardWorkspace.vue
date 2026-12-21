@@ -9,6 +9,7 @@ import DashboardLoadingSkeleton from './DashboardLoadingSkeleton.vue'
 import { createDashboardWebClient } from './web-client'
 import { dashboardCacheKey, validateLaunch } from './launch'
 import { inspectNavigationOrReopen } from './navigation-guard'
+import { createSessionRecovery } from './session-recovery'
 import type { OpenedDashboard } from './web-client'
 import { createOnceReleaseSession, DashboardSessions, HOT_SWITCH_SKELETON_DELAY_MS } from './sessions'
 import { appIdPattern, browserDashboardPath, dashboardAppId, dashboardLocation, dashboardOwnsBreadcrumb, dashboardSdkRoute, dashboardSubrouteBreadcrumb, installationPattern, instanceWorkspaceLocation } from './routes'
@@ -48,7 +49,14 @@ const sessions = client ? new DashboardSessions({ ...client, open: (id, signal) 
 const host = ref<InstanceType<typeof AppDashboardHost>>()
 const instanceHost = ref<InstanceType<typeof AppInstanceHost>>()
 const workspaceId = computed(() => route.name === 'app-instance' && typeof route.params.workspaceSessionId === 'string' ? route.params.workspaceSessionId : '')
-type Selection = OpenedDashboard & { authorizationEpoch: string; adapters: SDKAdapters; route: string; adopted: boolean; releaseSession(): Promise<void> }
+type Selection = OpenedDashboard & {
+  authorizationEpoch: string
+  adapters: SDKAdapters
+  route: string
+  adopted: boolean
+  releaseSession(): Promise<void>
+  subscribeExpiry(listener: (expiresAt: string) => void): () => void
+}
 const selection = shallowRef<Selection | null>(null)
 let previousSelection: Selection | null = null
 const state = ref<'idle' | 'resolving' | 'resolved' | 'ready' | 'error'>('idle')
@@ -131,22 +139,47 @@ function showError(value: unknown) {
   state.value = 'error'
 }
 
-function adapters(opened: OpenedDashboard): SDKAdapters {
+async function reopenDashboardAfterExpiry() {
+  selection.value = null; previousSelection = null
+  await Promise.allSettled([host.value?.revoke(), sessions?.revoke()])
+  retry.value++
+}
+async function failDashboardAfterSessionError(cause: unknown) {
+  selection.value = null; previousSelection = null
+  await Promise.allSettled([host.value?.revoke(), sessions?.revoke()])
+  showError(cause)
+}
+
+function createDashboardBinding(opened: OpenedDashboard) {
   const mediaOwner = {}, mediaState = { revision: 0 }
-  const id = opened.launch.dashboardSessionId
+  const expiryListeners = new Set<(expiresAt: string) => void>()
+  const recovery = createSessionRecovery({
+    initial: opened,
+    async renew(staleSessionId, signal) {
+      await sessions!.release(opened.launch.installationId, staleSessionId)
+      return sessions!.select(opened.launch.installationId, signal ?? new AbortController().signal)
+    },
+    onRenewed(fresh) {
+      for (const listener of [...expiryListeners]) {
+        try { listener(fresh.launch.expiresAt) } catch { /* ignore listener error */ }
+      }
+    },
+    onIncompatible: () => reopenDashboardAfterExpiry(),
+    onFatalError: cause => failDashboardAfterSessionError(cause),
+  })
   const now = () => Math.max(opened.policy.now?.() ?? -Infinity, Number.isFinite(client!.now()) ? client!.now() : -Infinity)
   const files = createFileAccess({ now, expiresAt: opened.launch.expiresAt, async authorize(capability, signal) {
-    const current = await client!.inspect(id, opened.launch.installationId, signal)
+    const current = await recovery.runOperation(sid => client!.inspect(sid, opened.launch.installationId, signal), signal)
     if (['userId', 'organizationId', 'stationId', 'appId', 'installationId', 'contextRevision'].some(key =>
       current.context[key as keyof typeof current.context] !== opened.context[key as keyof typeof opened.context])) throw new Error('CONTEXT_CHANGED')
     if (!current.launch.grantedCapabilities.includes(capability)) throw new Error('CAPABILITY_DENIED')
   } })
-  return {
+  const adapters: SDKAdapters = {
     now,
     closeMedia() { mediaState.revision++; closeMediaPreview(mediaOwner) },
     async previewMedia(input, signal, navigate) {
       const revision = ++mediaState.revision
-      const current = await client!.inspect(id, opened.launch.installationId, signal)
+      const current = await recovery.runOperation(sid => client!.inspect(sid, opened.launch.installationId, signal), signal)
       if (signal.aborted || revision !== mediaState.revision || current.context.contextRevision !== opened.context.contextRevision) throw new Error('CONTEXT_CHANGED')
       openMediaPreview(mediaOwner, input, () => { mediaState.revision++; void navigate?.(-1).catch(() => {}) }, navigate)
     },
@@ -154,7 +187,7 @@ function adapters(opened: OpenedDashboard): SDKAdapters {
       const outcome = await inspectNavigationOrReopen(
         signal,
         () => `${location.href}\n${router.currentRoute.value.fullPath}`,
-        () => client!.inspect(id, opened.launch.installationId, signal),
+        () => client!.inspect(recovery.sessionId(), opened.launch.installationId, signal),
       )
       const destination = input.target === 'appcenter'
         ? appCenterReturnLocation(input.path, props.returnLocation ?? '/market')
@@ -169,13 +202,13 @@ function adapters(opened: OpenedDashboard): SDKAdapters {
       }
       await router.push(destination)
     },
-    requestApp: (input, signal) => client!.request(id, input, signal),
+    requestApp: (input, signal) => recovery.runRequest(sid => client!.request(sid, input, signal), signal),
     async callCapability(name, input, signal) {
       if (name === 'files.read') return files.read(input, signal)
       if (name === 'workspace.local' && new URLSearchParams(location.search).get('host') !== 'desktop') throw new Error('DESKTOP_REQUIRED')
-      if (name !== 'navigation.openApp') return client!.capability(id, name, input, signal)
+      if (name !== 'navigation.openApp') return recovery.runOperation(sid => client!.capability(sid, name, input, signal), signal)
       const target = decodeAppTarget(input)
-      const current = await client!.inspect(id, opened.launch.installationId, signal)
+      const current = await recovery.runOperation(sid => client!.inspect(sid, opened.launch.installationId, signal), signal)
       if (!current.launch.grantedCapabilities.includes(name)) throw new Error('CAPABILITY_DENIED')
       let destination: RouteLocationRaw
       if (nativeTaskTarget(target)) {
@@ -198,7 +231,7 @@ function adapters(opened: OpenedDashboard): SDKAdapters {
         }
       }
       if (signal.aborted) throw new Error('REQUEST_CANCELLED')
-      const authorized = await client!.inspect(id, opened.launch.installationId, signal)
+      const authorized = await recovery.runOperation(sid => client!.inspect(sid, opened.launch.installationId, signal), signal)
       if (authorized.context.contextRevision !== current.context.contextRevision || !authorized.launch.grantedCapabilities.includes(name)) throw new Error('CONTEXT_CHANGED')
       const failed = await router.push(destination)
       if (failed) throw new Error('NAVIGATION_CANCELLED')
@@ -207,7 +240,7 @@ function adapters(opened: OpenedDashboard): SDKAdapters {
     selectFiles: files.select,
     releaseFiles: files.clear,
     async openInstance(input, signal) {
-      const launch = await client!.openInstance(id, opened.launch.installationId, input, signal)
+      const launch = await recovery.runOperation(sid => client!.openInstance(sid, opened.launch.installationId, input, signal), signal)
       try {
         if (signal.aborted || opened.context.contextRevision !== selection.value?.context.contextRevision) throw new Error('REQUEST_CANCELLED')
         workspaceIdentity.value = { sessionId: launch.workspaceSessionId, installationId: launch.installationId,
@@ -221,6 +254,14 @@ function adapters(opened: OpenedDashboard): SDKAdapters {
     },
     hasUserActivation: () => navigator.userActivation?.isActive === true,
     reportListenerError: () => { console.warn('APP_DASHBOARD_LISTENER_FAILED') },
+  }
+  return {
+    adapters,
+    sessionId: recovery.sessionId,
+    subscribeExpiry(listener: (expiresAt: string) => void) {
+      expiryListeners.add(listener)
+      return () => { expiryListeners.delete(listener) }
+    },
   }
 }
 
@@ -282,8 +323,9 @@ watch([() => props.active, () => props.installationId, () => route.fullPath, wor
       if (current !== revision || controller.signal.aborted) return
       opened = await sessions.select(resolvedId, controller.signal)
     }
+    const binding = createDashboardBinding(opened)
     const onceReleaseSession = createOnceReleaseSession(() =>
-      sessions.release(opened.launch.installationId, opened.launch.dashboardSessionId),
+      sessions.release(opened.launch.installationId, binding.sessionId()),
     )
     if (current !== revision || controller.signal.aborted) {
       if (!hadSessionBeforeSelect) await onceReleaseSession()
@@ -293,7 +335,7 @@ watch([() => props.active, () => props.installationId, () => route.fullPath, wor
     releaseUnadoptedSelection(selection.value)
     selection.value = { ...opened, authorizationEpoch: opened.context.contextRevision, route: appRoute,
       adopted: hadSessionBeforeSelect && isHotCachedTarget(resolvedId),
-      adapters: adapters(opened), releaseSession: onceReleaseSession }
+      adapters: binding.adapters, releaseSession: onceReleaseSession, subscribeExpiry: binding.subscribeExpiry }
     state.value = 'resolved'
     if (route.name === 'app-dashboard-legacy' || route.query.path !== undefined) {
       void router.replace(dashboardLocation(opened.context.appId, appRoute))
