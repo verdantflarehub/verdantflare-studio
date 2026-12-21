@@ -208,6 +208,11 @@ func (h *DesktopMCPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		mcprpc.Error(w, request, 503, -32603, "Service unavailable")
 		return
 	}
+	modern, valid := mcp.DirectoryVersion(r.Header.Values(mcp.DirectoryHeader))
+	if !valid {
+		mcprpc.Error(w, request, 400, -32602, "Unsupported directory version")
+		return
+	}
 	if mcprpc.CommonWithInstructions(w, request, "verdantflare-desktop", "0.1.0", "Use the installed VF skills and explicit project context. Channel setup is managed in VF administration.") {
 		return
 	}
@@ -222,12 +227,24 @@ func (h *DesktopMCPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(request, e)
 			return
 		}
-		mcprpc.Result(w, request, map[string]any{"tools": mcp.WithDirectorMarker(tools)})
+		mcprpc.Result(w, request, map[string]any{"tools": mcp.BusinessDirectory(mcp.WithDirectorMarker(tools), modern)})
 	case "tools/call":
 		name, args, raw, e := request.Call()
 		if e != nil {
 			mcprpc.Error(w, request, 400, -32602, "Invalid tool parameters")
 			return
+		}
+		if mcp.IsBusinessAlias(name) {
+			tools, err := h.desktop.Tools(r.Context(), resolve)
+			if err != nil {
+				fail(request, err)
+				return
+			}
+			name = mcp.ResolveBusinessName(name, tools)
+			if name == "" {
+				mcprpc.Error(w, request, 403, -32602, "Tool unavailable")
+				return
+			}
 		}
 		size := len(args)
 		usage := mcp.DirectorMarker(request.Params, name, args)
