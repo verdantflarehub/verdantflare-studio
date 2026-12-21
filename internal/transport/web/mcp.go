@@ -48,6 +48,11 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		}
 		return tools
 	}
+	modern, valid := mcp.DirectoryVersion(c.Request.Header.Values(mcp.DirectoryHeader))
+	if !valid {
+		mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Unsupported directory version")
+		return
+	}
 	profiles := c.Request.Header.Values("X-VF-MCP-Tool-Names")
 	if len(profiles) > 1 || (len(profiles) == 1 && profiles[0] != mcp.PortableToolNameProfile) {
 		mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Unsupported tool-name profile")
@@ -68,7 +73,7 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		instructions += " Use studio.discover_tools to find additional Studio tools and exact schemas, then studio.invoke_tool with name and arguments. Check before running writes or paid operations."
 	}
 	if portable {
-		directory, e = mcp.PortableTools(mcp.WithDirectorMarker(directoryTools()))
+		directory, e = mcp.PortableTools(mcp.BusinessDirectory(mcp.WithDirectorMarker(directoryTools()), modern))
 		if e != nil {
 			mcprpc.Reject(c.Writer, c.Request, request, 503, -32001, "Tool-name profile unavailable")
 			return
@@ -93,7 +98,7 @@ func (s *Server) mcpHandler(c *gin.Context) {
 			mcprpc.Result(c.Writer, request, map[string]any{"tools": directory.Tools, "_meta": map[string]any{mcp.ToolNameProfileKey: mcp.PortableToolNameProfile, mcp.ToolNameDigestKey: directory.Digest}})
 			return
 		}
-		mcprpc.Result(c.Writer, request, map[string]any{"tools": tools})
+		mcprpc.Result(c.Writer, request, map[string]any{"tools": mcp.BusinessDirectory(tools, modern)})
 	case "tools/call":
 		name, args, raw, e := request.Call()
 		if e != nil {
@@ -111,7 +116,7 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		if standard && (name == mcp.DiscoverTools || name == mcp.InvokeTool) {
 			catalog := mcp.SiteTools(directoryTools())
 			if name == mcp.DiscoverTools {
-				result, err := mcp.Discover(mcp.WithDirectorMarker(catalog), args)
+				result, err := mcp.Discover(mcp.BusinessDirectory(mcp.WithDirectorMarker(catalog), modern), args)
 				if err != nil {
 					mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Invalid discovery filters")
 					return
@@ -125,6 +130,12 @@ func (s *Server) mcpHandler(c *gin.Context) {
 			name, args, raw, e = mcp.UnwrapInvocation(catalog, args)
 			if e != nil {
 				mcprpc.Reject(c.Writer, c.Request, request, 403, -32602, "Tool unavailable or malformed invocation")
+				return
+			}
+		} else if mcp.IsBusinessAlias(name) {
+			name = mcp.ResolveBusinessName(name, directoryTools())
+			if name == "" {
+				mcprpc.Reject(c.Writer, c.Request, request, 403, -32602, "Tool unavailable")
 				return
 			}
 		} else if !portable && mcp.IsMusicRename(name) {

@@ -17,14 +17,33 @@ func (g *Gateway) checkPublishedContent(ctx context.Context, p project.Principal
 	if !ref.Valid() || !project.ValidID(a.ProjectID) || !project.ValidID(a.RevisionID) || a != (project.Access{ProjectID: a.ProjectID, RevisionID: a.RevisionID}) {
 		return 400, project.ErrInvalid
 	}
+	// Only the authenticated tenant and reference identify the version here.
+	// Never substitute source ownership for the requested revision.
+	permission := project.Permission{Action: "read", Access: &a, Version: &project.ContentVersion{ContentRef: ref, OrganizationID: p.OrganizationID}}
+	return g.checkContentPermission(ctx, p, permission)
+}
+
+func (g *Gateway) checkImport(ctx context.Context, p project.Principal, id string, args map[string]any) (int, error) {
+	if raw, ok := args["content_ref"]; ok {
+		var ref project.ContentRef
+		revision, _ := args["revision_id"].(string)
+		if _, mixed := args["source_url"]; mixed || decodeReadScope(raw, &ref) != nil {
+			return 400, project.ErrInvalid
+		}
+		return g.checkPublishedContent(ctx, p, project.Access{ProjectID: id, RevisionID: revision}, ref)
+	}
+	if url, _ := args["source_url"].(string); url == "" {
+		return 400, project.ErrInvalid
+	}
+	return g.checkContentPermission(ctx, p, project.Permission{Action: "write", Source: &project.Source{Kind: "user_import", ProjectID: id}})
+}
+
+func (g *Gateway) checkContentPermission(ctx context.Context, p project.Principal, permission project.Permission) (int, error) {
 	origin, ok := g.BusinessEndpoint("project")
 	token := g.resolveToken("project")
 	if !ok || len(token) < 32 || g.httpClient == nil {
 		return 503, project.ErrDependency
 	}
-	// Only the authenticated tenant and reference identify the version here.
-	// Never substitute source ownership for the requested revision.
-	permission := project.Permission{Action: "read", Access: &a, Version: &project.ContentVersion{ContentRef: ref, OrganizationID: p.OrganizationID}}
 	body, err := json.Marshal(permission)
 	if err != nil {
 		return 400, project.ErrInvalid

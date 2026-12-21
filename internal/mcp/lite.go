@@ -74,7 +74,7 @@ func Discover(tools []ToolDefinition, args map[string]any) (any, error) {
 	hits := make([]ToolDefinition, 0)
 	for _, t := range tools {
 		domain, _, _ := strings.Cut(t.Name, ".")
-		if !siteBusinessTool(t.Name) || f.Domain != "" && domain != f.Domain || f.Name != "" && t.Name != f.Name {
+		if !siteBusinessTool(registeredBusinessName(t.Name)) || f.Domain != "" && domain != f.Domain || f.Name != "" && t.Name != f.Name {
 			continue
 		}
 		if q != "" && !strings.Contains(strings.ToLower(t.Name+" "+t.Description), q) {
@@ -113,6 +113,7 @@ func Discover(tools []ToolDefinition, args map[string]any) (any, error) {
 func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[string]any, json.RawMessage, error) {
 	name, _ := args["name"].(string)
 	name = ResolveMusicName(name, tools)
+	name = ResolveBusinessName(name, tools)
 	inner, ok := args["arguments"].(map[string]any)
 	if len(args) != 2 || !ok || inner == nil || !siteBusinessTool(name) || len(name) > 160 {
 		return "", nil, nil, errLite
