@@ -24,7 +24,7 @@ func LiteTools(tools []ToolDefinition) []ToolDefinition {
 		}
 	}
 	str := map[string]any{"type": "string", "maxLength": 160, "minLength": 1}
-	return append(out, ToolDefinition{Name: DiscoverTools, Description: "Find Studio operations by domain or keyword. Use an exact name for the full inputSchema, then call studio.invoke_tool. Omit filters to browse. Page with next_offset.", InputSchema: map[string]any{
+	return append(out, ToolDefinition{Name: DiscoverTools, Description: "Find Studio operations by domain or keyword. For media use query 出图, 出视频, 图生视频 or 找回作品. Use an exact name for the full inputSchema, then call studio.invoke_tool. Omit filters to browse. Page with next_offset.", InputSchema: map[string]any{
 		"type": "object", "additionalProperties": false, "properties": map[string]any{
 			"query": str, "name": str, "domain": str, "offset": map[string]any{"type": "integer", "minimum": 0}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 30}, "include_schema": map[string]any{"type": "boolean", "description": "Return complete definitions, up to five per page."},
 		}}}, ToolDefinition{Name: InvokeTool, Description: "Run one exact Studio tool from studio.discover_tools. Supply its original arguments. May modify projects or consume quota. Check the target and arguments before executing.", InputSchema: map[string]any{
@@ -71,13 +71,19 @@ func Discover(tools []ToolDefinition, args map[string]any) (any, error) {
 		f.Limit = min(f.Limit, 5)
 	}
 	q := strings.ToLower(f.Query)
+	media := mediaDiscoveryHints(strings.TrimSpace(q))
 	hits := make([]ToolDefinition, 0)
 	for _, t := range tools {
 		domain, _, _ := strings.Cut(t.Name, ".")
-		if !siteBusinessTool(registeredBusinessName(t.Name)) || f.Domain != "" && domain != f.Domain || f.Name != "" && t.Name != f.Name {
+		canonical := registeredBusinessName(t.Name)
+		if !siteBusinessTool(canonical) || f.Domain != "" && domain != f.Domain || f.Name != "" && t.Name != f.Name {
 			continue
 		}
-		if q != "" && !strings.Contains(strings.ToLower(t.Name+" "+t.Description), q) {
+		if hint := media[canonical]; hint != "" {
+			if !f.Schema {
+				t.Description = hint + " " + t.Description
+			}
+		} else if q != "" && !strings.Contains(strings.ToLower(t.Name+" "+t.Description), q) {
 			continue
 		}
 		hits = append(hits, t)

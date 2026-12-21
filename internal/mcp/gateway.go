@@ -234,6 +234,9 @@ func (g *Gateway) ListTools() []ToolDefinition {
 	for _, route := range routes {
 		tool := route.tool
 		tool.InputSchema = explicitComposedObjectDefault(tool.InputSchema)
+		if hint := generatedMediaHint(tool.Name); hint != "" {
+			tool.Description = hint + " " + tool.Description
+		}
 		if archiveGuidanceDomain(route.service.Domain) {
 			tool.Description += "\n\n" + projectArchiveToolHint
 		}

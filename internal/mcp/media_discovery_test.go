@@ -1,0 +1,128 @@
+package mcp
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestMediaDiscovery(t *testing.T) {
+	var tools []ToolDefinition
+	for _, name := range []string{
+		"image.create", "image.status", "image.result", "image.archive_for_video", "image.capabilities",
+		"video.create", "video.capabilities", "video.import_prepare", "video.import_status",
+		"video.preflight", "video.production_shoot", "video.status", "project.production_read",
+		"project.list", "project.skill_guide", "project.production_apply", "project.open",
+		"admin.hidden", "image.custom",
+	} {
+		tools = append(tools, ToolDefinition{Name: name, Description: "original", InputSchema: map[string]any{"type": "object"}})
+	}
+	tools[len(tools)-1].Description = "自定义出图"
+	tools[len(tools)-2].Description = "出图"
+	search := func(args map[string]any) map[string]any {
+		t.Helper()
+		r, err := Discover(tools, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.(map[string]any)["structuredContent"].(map[string]any)
+	}
+	for query, want := range map[string]string{
+		"出图": "image.create", "生成图片": "image.create", "图生视频": "video.import_prepare",
+		"出视频": "video.create", "生成视频": "video.create", "制作视频": "video.create",
+		"自然单镜": "project.production_apply", "找回作品": "project.production_read",
+	} {
+		page := search(map[string]any{"query": query})
+		found := false
+		for _, row := range page["tools"].([]any) {
+			x := row.(map[string]string)
+			switch x["name"] {
+			case want:
+				found = strings.HasSuffix(x["description"], " original")
+			case "admin.hidden", "project.creation_space", "video.generate":
+				t.Fatalf("%s leaked %s", query, x["name"])
+			}
+		}
+		if !found {
+			t.Fatalf("missing %s for %s", want, query)
+		}
+	}
+	page := search(map[string]any{"domain": "image", "query": "出图", "limit": 2, "offset": 1})
+	if page["total"] != 5 || page["next_offset"] != 3 || page["tools"].([]any)[1].(map[string]string)["name"] != "image.custom" {
+		t.Fatalf("paging or literal match: %v", page)
+	}
+	for _, args := range []map[string]any{
+		{"query": "出图", "name": "image.create"},
+		{"query": "出图", "include_schema": true, "offset": 1},
+		{"name": "image.create"},
+	} {
+		first := search(args)["tools"].([]any)[0].(ToolDefinition)
+		if first.Name != "image.create" || first.Description != "original" || !reflect.DeepEqual(first, tools[0]) {
+			t.Fatal(first)
+		}
+	}
+	if search(map[string]any{"domain": "video", "query": "生成图片"})["total"] != 0 || search(map[string]any{"query": "不要生成视频"})["total"] != 0 {
+		t.Fatal("expanded unrelated search")
+	}
+	if _, _, _, err := UnwrapInvocation(tools, map[string]any{"name": "图生视频", "arguments": map[string]any{}}); err == nil {
+		t.Fatal("keyword is not callable")
+	}
+	tools = BusinessDirectory(append(tools, ToolDefinition{Name: "project.creation_space"}), true)
+	if search(map[string]any{"query": "找回作品", "name": "project.workspace.open"})["total"] != 1 || search(map[string]any{"query": "出图", "name": "project.creation_space"})["total"] != 1 {
+		t.Fatal("missing registered member tools")
+	}
+}
+
+func TestGeneratedMediaHandoffGuidance(t *testing.T) {
+	for _, rule := range []string{"VF-generated images and videos", "Studio preview links", "Never download", "resume server-side only"} {
+		if !strings.Contains(ProjectArchiveInstructions, rule) {
+			t.Fatalf("missing initialization rule %q", rule)
+		}
+	}
+	g := NewGatewayWithClient(nil)
+	schema := map[string]any{"type": "object"}
+	cases := []struct{ domain, name, query, original, exact, short string }{
+		{"image", "image.result", "出图", "Returns a download path.", "Do not fetch download URLs", "不下载"},
+		{"video", "video.result", "", "Returns download URLs.", "Do not fetch download URLs", "Studio previews"},
+		{"video", "video.import_prepare", "图生视频", "Prepare a resumable upload.", "Never fall back", "不得转本地上传"},
+		{"video", "video.import_status", "图生视频", "Read upload status.", "Resume the same server import", "禁止客户端补传"},
+	}
+	for _, c := range cases {
+		s := g.services[c.domain]
+		s.Domain = c.domain
+		s.Tools = append(s.Tools, ToolDefinition{Name: c.name, Description: c.original, InputSchema: schema})
+		g.services[c.domain] = s
+	}
+	tools := g.ListTools()
+	if !reflect.DeepEqual(tools, g.ListTools()) {
+		t.Fatal("repeated reads changed the catalog")
+	}
+	for _, c := range cases {
+		r, err := Discover(tools, map[string]any{"name": c.name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		exact := r.(map[string]any)["structuredContent"].(map[string]any)["tools"].([]any)[0].(ToolDefinition)
+		if !strings.Contains(exact.Description, c.exact) || strings.Index(exact.Description, c.original) < strings.Index(exact.Description, c.exact) || !reflect.DeepEqual(exact.InputSchema, schema) {
+			t.Fatalf("bad exact definition for %s", c.name)
+		}
+		filter := map[string]any{}
+		if c.query != "" {
+			filter["query"] = c.query
+		}
+		r, err = Discover(tools, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, row := range r.(map[string]any)["structuredContent"].(map[string]any)["tools"].([]any) {
+			entry := row.(map[string]string)
+			if entry["name"] == c.name {
+				found = strings.Contains(entry["description"], c.short)
+			}
+		}
+		if !found {
+			t.Fatalf("handoff guidance missing from %s summary", c.name)
+		}
+	}
+}
