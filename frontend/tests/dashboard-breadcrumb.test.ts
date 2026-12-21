@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { dashboardAppId, dashboardLocation, dashboardOwnsBreadcrumb } from '../src/app-dashboard/routes.ts'
+import { dashboardAppId, dashboardLocation, dashboardOwnsBreadcrumb, dashboardSubrouteBreadcrumb } from '../src/app-dashboard/routes.ts'
 
 test('World root stays in World while the prior Project dashboard is cached or its replacement fails', () => {
   const project = { appId: 'project', installationId: '00000000-0000-7000-8000-000000000001' }
@@ -76,4 +76,34 @@ test('World owns complete trails across all valid domain, gallery, collection, r
   for (const path of ['/item', '/learn-extra', '/pose-extra', '/costume-extra', '/publish/extra', '//outside.invalid/learn', '/learn#fragment']) {
     assert.equal(dashboardOwnsBreadcrumb('world', path), false, `expected world not to own invalid path ${path}`)
   }
+})
+
+test('host subroute breadcrumbs provide return links for non-self-owned dashboard apps', () => {
+  assert.deepEqual(dashboardSubrouteBreadcrumb('image-mcp', '/'), [])
+  assert.deepEqual(dashboardSubrouteBreadcrumb('image-mcp', '/tasks'), [
+    { label: '任务' },
+  ])
+  assert.deepEqual(dashboardSubrouteBreadcrumb('image-mcp', '/models'), [
+    { label: '模型' },
+  ])
+  assert.deepEqual(dashboardSubrouteBreadcrumb('image-mcp', '/tasks/task_123'), [
+    { label: '任务', location: { path: '/apps/image-mcp/tasks', query: {} } },
+    { label: 'task_123' },
+  ])
+  assert.deepEqual(dashboardSubrouteBreadcrumb('video-mcp', '/higgsfield/job-9'), [
+    { label: 'Higgsfield 任务', location: { path: '/apps/video-mcp/higgsfield', query: {} } },
+    { label: 'job-9' },
+  ])
+  assert.deepEqual(dashboardSubrouteBreadcrumb('image-sr', '/new'), [
+    { label: '新建任务' },
+  ])
+  assert.deepEqual(dashboardSubrouteBreadcrumb('image-mcp', '/tasks/%E4%BB%BB%E5%8A%A1-1'), [
+    { label: '任务', location: { path: '/apps/image-mcp/tasks', query: {} } },
+    { label: '任务-1' },
+  ])
+  assert.deepEqual(dashboardSubrouteBreadcrumb('project', '/image'), [])
+  assert.deepEqual(dashboardSubrouteBreadcrumb('world', '/character'), [])
+  assert.deepEqual(dashboardSubrouteBreadcrumb(undefined, '/tasks/1'), [])
+  assert.deepEqual(dashboardSubrouteBreadcrumb('image-mcp', '//outside.invalid/tasks'), [])
+  assert.deepEqual(dashboardSubrouteBreadcrumb('image-mcp', '/tasks/invalid%20space'), [])
 })

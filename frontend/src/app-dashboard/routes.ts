@@ -130,3 +130,46 @@ export function dashboardOwnsBreadcrumb(appId: string | undefined, value: unknow
     return pathname === '/projects' || matchesSegmentPrefix(pathname, projectCategories)
   } catch { return false }
 }
+
+export interface DashboardBreadcrumbItem {
+  label: string
+  location?: ReturnType<typeof dashboardLocation>
+}
+
+const hostBreadcrumbLabels: Record<string, string> = {
+  tasks: '任务',
+  models: '模型',
+  mcp: 'MCP',
+  create: '新建',
+  new: '新建任务',
+  higgsfield: 'Higgsfield 任务',
+  sr: '超分',
+  storage: '存储',
+  monitor: '监控',
+  settings: '设置',
+  history: '历史',
+}
+
+function decodeBreadcrumbSegment(segment: string): string {
+  try { return decodeURIComponent(segment) } catch { return segment }
+}
+
+/** Build host breadcrumb trail items after the app root for apps that do not own their own breadcrumbs. */
+export function dashboardSubrouteBreadcrumb(appId: string | undefined, value: unknown): DashboardBreadcrumbItem[] {
+  if (!appId || !appIdPattern.test(appId) || dashboardOwnsBreadcrumb(appId, value)) return []
+  let pathname: string
+  try {
+    pathname = new URL(dashboardRoutePath(value), 'https://app.invalid').pathname
+  } catch { return [] }
+  const segments = pathname.split('/').filter(Boolean)
+  if (segments.length === 0) return []
+  return segments.map((segment, index) => {
+    const decoded = decodeBreadcrumbSegment(segment)
+    const isLast = index === segments.length - 1
+    const label = index === 0
+      ? (hostBreadcrumbLabels[decoded] ?? decoded)
+      : (!isLast ? (hostBreadcrumbLabels[decoded] ?? decoded) : (decoded === 'new' ? hostBreadcrumbLabels.new : decoded))
+    if (isLast) return { label }
+    return { label, location: dashboardLocation(appId, '/' + segments.slice(0, index + 1).join('/')) }
+  })
+}

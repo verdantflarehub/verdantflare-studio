@@ -11,7 +11,7 @@ import { dashboardCacheKey, validateLaunch } from './launch'
 import { inspectNavigationOrReopen } from './navigation-guard'
 import type { OpenedDashboard } from './web-client'
 import { createOnceReleaseSession, DashboardSessions, HOT_SWITCH_SKELETON_DELAY_MS } from './sessions'
-import { appIdPattern, browserDashboardPath, dashboardAppId, dashboardLocation, dashboardOwnsBreadcrumb, dashboardSdkRoute, installationPattern, instanceWorkspaceLocation } from './routes'
+import { appIdPattern, browserDashboardPath, dashboardAppId, dashboardLocation, dashboardOwnsBreadcrumb, dashboardSdkRoute, dashboardSubrouteBreadcrumb, installationPattern, instanceWorkspaceLocation } from './routes'
 import type { SDKAdapters } from './types'
 import { openMediaPreview, closeMediaPreview } from '../platform/media-preview'
 import { createNavigationTransport } from '../navigation/transport'
@@ -37,10 +37,12 @@ const currentAppId = computed(() => dashboardAppId(props.installationId, selecti
   appId: selection.value.context.appId, installationId: selection.value.launch.installationId,
 } : undefined))
 const currentAppPath = computed(() => { try { return browserDashboardPath(route, currentAppId.value) } catch { return '/' } })
-const navigationChild = computed(() => {
-  const entry = navigation.entries.find(entry => entry.installationId === props.installationId || entry.appId === props.installationId)
-  return selectedNavigationChild(entry ? navigationRouteNode(entry).children : undefined, currentAppPath.value)
-})
+const navigationEntry = computed(() =>
+  navigation.entries.find(entry => entry.installationId === props.installationId || entry.appId === props.installationId),
+)
+const navigationChild = computed(() =>
+  selectedNavigationChild(navigationEntry.value ? navigationRouteNode(navigationEntry.value).children : undefined, currentAppPath.value),
+)
 const client = ['http:', 'https:'].includes(location.protocol) ? createDashboardWebClient(location.origin) : undefined
 const sessions = client ? new DashboardSessions({ ...client, open: (id, signal) => props.openDashboard ? props.openDashboard(id, signal) : client.open(id, signal) }) : undefined
 const host = ref<InstanceType<typeof AppDashboardHost>>()
@@ -91,6 +93,18 @@ const workspaceInstanceName = computed(() => currentWorkspace.value?.name ?? '')
 const breadcrumbAppId = computed(() => currentAppId.value ?? dashboardAppId(props.installationId, currentWorkspace.value))
 const breadcrumbLocation = computed(() => breadcrumbAppId.value ? dashboardLocation(breadcrumbAppId.value) : undefined)
 const title = computed(() => breadcrumbAppId.value ? (props.titles[breadcrumbAppId.value] ?? breadcrumbAppId.value) : '应用控制台')
+const subrouteBreadcrumb = computed(() =>
+  !workspaceId.value && !navigationChild.value && !ownsBreadcrumb.value
+    ? dashboardSubrouteBreadcrumb(breadcrumbAppId.value, currentAppPath.value)
+    : [],
+)
+const showHostBreadcrumb = computed(() =>
+  Boolean(workspaceId.value)
+  || (!ownsBreadcrumb.value && (Boolean(navigationChild.value) || subrouteBreadcrumb.value.length > 0 || (visible.value && !navigationEntry.value))),
+)
+const rootBreadcrumbIsCurrent = computed(() =>
+  !workspaceId.value && !navigationChild.value && subrouteBreadcrumb.value.length === 0,
+)
 function workspaceLoaded(info: { appId: string; instanceName: string }) {
   workspaceIdentity.value = { sessionId: workspaceId.value, installationId: props.installationId, appId: info.appId, name: info.instanceName }
 }
@@ -326,10 +340,17 @@ onBeforeUnmount(() => { clearSkeletonTimer(); revision++; pending?.abort(); void
   <main v-show="active" class="main embed-active" :class="{ 'workspace-active': Boolean(workspaceId) }">
     <div class="workspace">
       <slot name="notice" />
-      <div v-if="workspaceId || (navigationChild && !ownsBreadcrumb)" class="dashboard-context"><nav class="dashboard-breadcrumb" aria-label="面包屑">
-        <a v-if="breadcrumbLocation" :href="router.resolve(breadcrumbLocation).href" @click.prevent="router.push(breadcrumbLocation)">{{ title }}</a>
-        <span v-else class="breadcrumb-current">{{ title }}</span>
+      <div v-if="showHostBreadcrumb" class="dashboard-context"><nav class="dashboard-breadcrumb" aria-label="面包屑">
+        <a v-if="breadcrumbLocation && !rootBreadcrumbIsCurrent" :href="router.resolve(breadcrumbLocation).href" @click.prevent="router.push(breadcrumbLocation)">{{ title }}</a>
+        <span v-else class="breadcrumb-current" :aria-current="rootBreadcrumbIsCurrent ? 'page' : undefined">{{ title }}</span>
         <template v-if="!workspaceId && navigationChild"><span aria-hidden="true" class="breadcrumb-sep"> / </span><span class="breadcrumb-current" aria-current="page">{{ navigationChild.title }}</span></template>
+        <template v-else-if="!workspaceId && subrouteBreadcrumb.length > 0">
+          <template v-for="(item, idx) in subrouteBreadcrumb" :key="idx">
+            <span aria-hidden="true" class="breadcrumb-sep"> / </span>
+            <a v-if="item.location" :href="router.resolve(item.location).href" @click.prevent="router.push(item.location)">{{ item.label }}</a>
+            <span v-else class="breadcrumb-current" aria-current="page">{{ item.label }}</span>
+          </template>
+        </template>
         <template v-if="workspaceId && workspaceInstanceName">
           <span aria-hidden="true" class="breadcrumb-sep"> / </span>
           <span class="breadcrumb-current">{{ workspaceInstanceName }}</span>
@@ -358,6 +379,9 @@ onBeforeUnmount(() => { clearSkeletonTimer(); revision++; pending?.abort(); void
 }
 .dashboard-breadcrumb {
   display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 6px;
   font-size: 13px;
