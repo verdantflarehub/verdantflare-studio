@@ -30,7 +30,7 @@ func TestMediaDiscovery(t *testing.T) {
 	for query, want := range map[string]string{
 		"出图": "image.create", "生成图片": "image.create", "图生视频": "video.import_prepare",
 		"出视频": "video.create", "生成视频": "video.create", "制作视频": "video.create",
-		"自然单镜": "project.production_apply", "找回作品": "project.production_read",
+		"自然单镜": "project.production_apply", "找回作品": "project.production_read", "播放链接": "project.production_read", "拍摄页": "project.production_read",
 	} {
 		page := search(map[string]any{"query": query})
 		found := false

@@ -140,6 +140,32 @@ export interface OpenDashboardDependencies {
   closeSession(sessionId: string): Promise<void>
 }
 
+// A deep link does not pass through the directory's refresh-before-open action.
+// Re-read at most once. Never use a previously resolved installation after a refresh.
+type DashboardAccess = Pick<OpenDashboardDependencies, 'getView' | 'isStale' | 'canExecute' | 'refreshForce'>
+
+export async function resolveDashboardTarget(id: string, deps: DashboardAccess, signal: AbortSignal): Promise<string> {
+  const initial = deps.getView()
+  if (!initial || signal.aborted) throw new Error(signal.aborted ? 'REQUEST_CANCELLED' : 'APPCENTER_OPEN_UNAVAILABLE')
+  const scope = JSON.stringify(initial.scope)
+  for (let pass = 0; pass < 2; pass++) {
+    const view = deps.getView()
+    if (signal.aborted || !view || JSON.stringify(view.scope) !== scope) throw new Error('REQUEST_CANCELLED')
+    const matches = view.items.filter(card => matchesRuntimeTarget(card, id))
+    if (matches.length > 1) break
+    const card = matches[0]
+    if (card && !deps.isStale()) {
+      if (openIntentV2(card, false) !== 'open') break
+      if (!card.openBinding) throw new Error('DASHBOARD_UNAVAILABLE')
+      const allowed = deps.canExecute(card.cardKey, 'open', card.openBinding.bindingRevision)
+      // canExecute also advances the snapshot clock and checks suspension.
+      if (allowed && !deps.isStale()) return card.openBinding.installationId
+    }
+    if (pass === 0) await deps.refreshForce()
+  }
+  throw new Error('APPCENTER_OPEN_UNAVAILABLE')
+}
+
 async function openDashboardOnce(
   id: string,
   deps: OpenDashboardDependencies,

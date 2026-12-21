@@ -1,7 +1,9 @@
 package mcp
 
 import (
+	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
 	"strings"
 
@@ -19,7 +21,7 @@ const natureWorkflow = `横版约6秒自然景物，要图和视频或只要视�
 2. image.archive_for_video 固定原件；video.import_prepare 引用原项目的 image_task_id、source_content_ref，purpose=reference。video.import_status 确认 committed、station_artifact 和摘要。永不下载补传。
 3. project.production_read 后按同一 revision 调 project.skill_guide 取 director-film、crew-camera、crew-shot 的匹配 ref。project.production_apply 提交 draft，核对首图、提示和动作再 approve。镜头稿 B1 起连续覆盖 [0,144)。
 4. 仅 video.production_shoot。preflight 核对已审提示和首图映射。用批准的 input_digest 和预检返回的 input_digest 作为 preflight_digest，submit 一次。不要改调 video.create 或降级 reference。失败查原尝试。
-5. 按原 attempt 查 status 到 archived，再 project.production_read 核对 file_id。交付拍摄页和原图链接，不将任务号当作成片。`
+5. 按原 attempt 查 status 到 archived，再 project.production_read 核对同一项目、attempt、task_id 和 production.file_id。最终回复直接给可点击的 Studio 拍摄页链接，原样使用顶层 playback_url，保留 # 和全部参数，不以搜索路径或任务号代替。`
 
 func natureAvailable(tools []ToolDefinition) bool {
 	need := map[string]bool{
@@ -59,27 +61,64 @@ func IsShotFallback(name string, args map[string]any) bool {
 	return false
 }
 
-// Derive navigation only from the verified OAuth audience, not Host, a
-// provider's output URL, or a request parameter. Preserve the native receipt.
-func AddShotLink(resource string, args map[string]any, reply map[string]any) {
+// AddShotLink projects Studio navigation on the lite response only. The
+// verified OAuth audience supplies the origin. Provider URLs are never used.
+func AddShotLink(resource, name string, args map[string]any, reply map[string]any) {
 	id, _ := args["project_id"].(string)
-	attempt, _ := args["attempt"].(string)
-	if args["action"] != "status" || !project.ValidID(id) || !project.ValidID(attempt) || reply["isError"] == true {
+	if !project.ValidID(id) || reply["isError"] == true {
 		return
 	}
 	data, _ := reply["structuredContent"].(map[string]any)
-	task, _ := data["task_id"].(string)
-	if data["status"] != "archived" || data["project_phase"] != "archived" || data["attempt"] != attempt || task == "" {
+	if data == nil {
 		return
 	}
 	u, err := url.Parse(resource)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "/mcp" || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "/mcp" || u.RawPath != "" || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" {
+		return
+	}
+	var instruction string
+	switch name {
+	case "video.production_shoot":
+		attempt, _ := args["attempt"].(string)
+		task, _ := data["task_id"].(string)
+		if args["action"] != "status" || !project.ValidID(attempt) || data["attempt"] != attempt ||
+			data["status"] != "archived" || data["project_phase"] != "archived" || strings.TrimSpace(task) == "" {
+			return
+		}
+		instruction = "用 project.production_read 核实同一尝试、任务和文件后，在最终答复中附上 playback_url 的可点击链接。"
+	case "project.production_read":
+		prod, _ := data["production"].(map[string]any)
+		attempt, _ := prod["attempt"].(string)
+		file, _ := prod["file_id"].(string)
+		task, _ := prod["task_id"].(string)
+		if data["project_id"] != id || prod["phase"] != "archived" || !project.ValidID(attempt) ||
+			!project.ValidID(file) || strings.TrimSpace(task) == "" {
+			return
+		}
+		instruction = "最终答复请直接提供 Studio 拍摄页的可点击链接，使用 playback_url 原值。"
+	default:
 		return
 	}
 	link := "https://" + u.Host + "/#/apps/project/projects?project=" + id + "&tab=shots&category=creative_video"
-	content, ok := reply["content"].([]any)
-	if !ok {
+	// Clients may read structuredContent or just the leading JSON text.
+	// Keep the original native fields and any extra result blocks.
+	result := maps.Clone(data)
+	result["playback_url"] = link
+	result["delivery_instruction"] = instruction
+	var text strings.Builder
+	enc := json.NewEncoder(&text)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(result) != nil {
 		return
 	}
-	reply["content"] = append(content, map[string]any{"type": "text", "text": "Studio 拍摄页 " + link + " 。用 project.production_read 核对同一任务的 file_id 后交付。"})
+	content, _ := reply["content"].([]any)
+	if len(content) > 0 {
+		block, _ := content[0].(map[string]any)
+		original, _ := block["text"].(string)
+		if block["type"] == "text" && json.Valid([]byte(original)) {
+			content = content[1:]
+		}
+	}
+	reply["structuredContent"] = result
+	reply["content"] = append([]any{map[string]any{"type": "text", "text": strings.TrimSpace(text.String())}}, content...)
 }

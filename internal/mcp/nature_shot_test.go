@@ -116,12 +116,12 @@ func TestOnlyArchivedAttemptGetsStudioLink(t *testing.T) {
 	test := func(resource string, data map[string]any, isError bool, want bool) {
 		t.Helper()
 		reply := map[string]any{"structuredContent": data, "isError": isError, "content": []any{"original"}}
-		AddShotLink(resource, args, reply)
+		AddShotLink(resource, "video.production_shoot", args, reply)
 		content := reply["content"].([]any)
-		if (len(content) == 2) != want || content[0] != "original" {
+		if (len(content) == 2) != want || content[len(content)-1] != "original" {
 			t.Fatal(resource, data)
 		}
-		if want && !strings.Contains(content[1].(map[string]any)["text"].(string), "https://studio.example.org/#/apps/project/projects?project="+shotProject+"&tab=shots&category=creative_video") {
+		if want && !strings.Contains(content[0].(map[string]any)["text"].(string), "https://studio.example.org/#/apps/project/projects?project="+shotProject+"&tab=shots&category=creative_video") {
 			t.Fatal(content)
 		}
 	}
@@ -132,5 +132,50 @@ func TestOnlyArchivedAttemptGetsStudioLink(t *testing.T) {
 		d := maps.Clone(data)
 		d[k] = v
 		test(resource, d, false, false)
+	}
+}
+
+func TestShotDeliverySurvivesStructuredOrFirstTextOnlyClients(t *testing.T) {
+	const origin = "https://studio.example.org/mcp"
+	const link = "https://studio.example.org/#/apps/project/projects?project=" + shotProject + "&tab=shots&category=creative_video"
+	args := map[string]any{"project_id": shotProject, "attempt": shotAttempt, "action": "status"}
+	prod := map[string]any{"phase": "archived", "attempt": shotAttempt, "file_id": shotProject, "task_id": "vec-example"}
+	for _, method := range []string{"video.production_shoot", "project.production_read"} {
+		data := map[string]any{"project_id": shotProject, "production": prod}
+		if method == "video.production_shoot" {
+			data = map[string]any{"attempt": shotAttempt, "status": "archived", "project_phase": "archived", "task_id": "vec-example"}
+		}
+		encoded, _ := json.Marshal(data)
+		reply := map[string]any{"structuredContent": data, "content": []any{map[string]any{"type": "text", "text": string(encoded)}, "trailer"}}
+		AddShotLink(origin, method, args, reply)
+		blocks := reply["content"].([]any)
+		if len(blocks) != 2 || blocks[1] != "trailer" || data["playback_url"] != nil {
+			t.Fatal(reply)
+		}
+		structured := reply["structuredContent"].(map[string]any)
+		text := blocks[0].(map[string]any)["text"].(string)
+		var first map[string]any
+		if json.Unmarshal([]byte(text), &first) != nil || !reflect.DeepEqual(first, structured) || first["playback_url"] != link || !strings.Contains(text, link) {
+			t.Fatal(text)
+		}
+		delete(first, "playback_url")
+		delete(first, "delivery_instruction")
+		if !reflect.DeepEqual(first, data) {
+			t.Fatal("native fields changed")
+		}
+	}
+	for key, bad := range map[string]string{"phase": "submitted", "file_id": "", "task_id": "", "attempt": "malformed", "project_id": shotAttempt} {
+		p := maps.Clone(prod)
+		data := map[string]any{"project_id": shotProject, "production": p}
+		if key == "project_id" {
+			data[key] = bad
+		} else {
+			p[key] = bad
+		}
+		reply := map[string]any{"structuredContent": data}
+		AddShotLink(origin, "project.production_read", args, reply)
+		if reply["content"] != nil || data["playback_url"] != nil {
+			t.Fatal(key)
+		}
 	}
 }

@@ -251,8 +251,8 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		if actor != nil && status == 200 {
 			body, _ := result.(map[string]any)
 			if failed, present := body["isError"]; !present || failed == false {
-				if lite && name == "video.production_shoot" {
-					mcp.AddShotLink(actor.Resource, args, body)
+				if lite && (name == "video.production_shoot" || name == "project.production_read") {
+					mcp.AddShotLink(actor.Resource, name, args, body)
 				}
 				actor.RecordCall(ctx)
 			}

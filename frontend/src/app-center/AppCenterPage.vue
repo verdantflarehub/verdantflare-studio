@@ -28,6 +28,7 @@ import { legacyTarget, selectLegacyCard } from './legacy'
 import {
   createScopedNoticeController,
   matchesRuntimeTarget,
+  resolveDashboardTarget,
   openDashboardWithSingleBindingRetry,
 } from './open-ux'
 import type { NoticeOriginView, RuntimeNoticeMessage } from './open-ux'
@@ -229,30 +230,21 @@ async function startAndOpenStoppedApp() {
 const titles = computed(() => Object.fromEntries((store.state.value?.items ?? []).map(card => [card.appId, card.display.name])))
 const dashboardClient = createDashboardWebClient(location.origin)
 
+const dashboardAccess = {
+  getView: () => store.state.value,
+  isStale: () => store.state.stale,
+  canExecute: (key: string, kind: string, revision: string) => store.canExecute(key, kind, revision),
+  refreshForce: () => store.refresh(true),
+}
+
 async function authorizeDashboard(target: string, signal: AbortSignal): Promise<string> {
   await store.ensureView()
-  if (signal.aborted) throw new Error('REQUEST_CANCELLED')
-  const matches = (store.state.value?.items ?? []).filter(item => matchesRuntimeTarget(item, target))
-  if (matches.length !== 1) throw new Error('APPCENTER_OPEN_UNAVAILABLE')
-  const card = matches[0]
-  if (openIntentV2(card, store.state.stale) !== 'open') {
-    throw new Error('APPCENTER_OPEN_UNAVAILABLE')
-  }
-  if (!card.openBinding) {
-    throw new Error('DASHBOARD_UNAVAILABLE')
-  }
-  if (!store.canExecute(card.cardKey, 'open', card.openBinding.bindingRevision)) {
-    throw new Error('APPCENTER_OPEN_UNAVAILABLE')
-  }
-  return card.openBinding.installationId
+  return resolveDashboardTarget(target, dashboardAccess, signal)
 }
 
 async function openDashboard(id: string, signal?: AbortSignal) {
   return openDashboardWithSingleBindingRetry(id, {
-    getView: () => store.state.value,
-    isStale: () => store.state.stale,
-    canExecute: (cardKey, kind, expectedRevision) => store.canExecute(cardKey, kind, expectedRevision),
-    refreshForce: () => store.refresh(true),
+    ...dashboardAccess,
     openAppCenterV2: (input, targetInstallationId, reqSignal) =>
       dashboardClient.openAppCenterV2(input, targetInstallationId, reqSignal),
     closeSession: sessionId => dashboardClient.close(sessionId, AbortSignal.timeout(5000)),

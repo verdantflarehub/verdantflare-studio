@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AppCenterError, SNAPSHOT_TTL_MS, createAppCenterController, decodeView, selectCards } from '../src/app-center/controller.ts'
-import { createScopedNoticeController, openDashboardWithSingleBindingRetry } from '../src/app-center/open-ux.ts'
+import { createScopedNoticeController, openDashboardWithSingleBindingRetry, resolveDashboardTarget } from '../src/app-center/open-ux.ts'
 import { createAppCenterTransport } from '../src/app-center/transport.ts'
 import { validAppCenterView } from '../src/app-center/schema.generated.ts'
 import type { AppCenterCard, AppCenterView, V2CommandRequest } from '../src/app-center/schema.generated.ts'
@@ -610,5 +610,42 @@ test('D1 & template guard: AppCenterPage never passes directoryMessage into AppD
   assert.ok(pageSource.includes('aria-label="关闭提示"'), 'directoryMessage banner must expose a manual close button')
   for (const src of [pageSource, cardSource]) {
     assert.doesNotMatch(src, /\bpods?\b|副本数|容器数/i)
+  }
+})
+
+test('a first deep link refreshes an expired or suspended view and resolves the fresh installation only', async () => {
+  for (const reason of ['fresh', 'expired', 'clock', 'suspended', 'absent', 'still-stale', 'denied', 'switched', 'cancel']) {
+    let reads = 0, time = now
+    const signal = new AbortController()
+    const controller = createAppCenterController({ read: async () => {
+      const v = view()
+      if (++reads === 1) {
+        if (reason === 'absent') v.items = []
+        if (reason === 'denied') v.items[0].actions[0].enabled = false
+        if (['expired', 'still-stale', 'switched', 'cancel'].includes(reason)) v.stale = true
+      } else {
+        v.items[0].openBinding!.installationId = id(77)
+        v.syncedAt = v.generatedAt = new Date(time).toISOString()
+        if (reason === 'still-stale') v.stale = true
+        if (reason === 'switched') v.scope.authorizationEpoch = 'a'.repeat(64)
+        if (reason === 'cancel') signal.abort()
+      }
+      return v
+    } }, () => time)
+    controller.clear(identity)
+    await controller.join()
+    if (reason === 'suspended') controller.suspend()
+    if (reason === 'clock') time += SNAPSHOT_TTL_MS
+    const resolve = resolveDashboardTarget('sample', {
+      getView: () => controller.state.value,
+      isStale: () => controller.state.stale,
+      canExecute: controller.canExecute,
+      refreshForce: controller.refresh,
+    }, signal.signal)
+    if (['cancel', 'switched'].includes(reason)) await assert.rejects(resolve, /REQUEST_CANCELLED/, reason)
+    else if (['denied', 'still-stale'].includes(reason)) await assert.rejects(resolve, /APPCENTER_OPEN_UNAVAILABLE/, reason)
+    else assert.equal(await resolve, reason === 'fresh' ? view().items[0].openBinding!.installationId : id(77), reason)
+    assert.equal(reads, ['denied', 'fresh'].includes(reason) ? 1 : 2, reason)
+    controller.dispose()
   }
 })

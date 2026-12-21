@@ -11,7 +11,9 @@ func generatedMediaHint(name string) string {
 	case "video.create", "video.generate", "videoh3.generate":
 		return "Raw task only: no shot collection. For an approved shot use video.production_shoot; never switch to reference mode on failure."
 	case "video.production_shoot":
-		return "Only submit via this tool for reviewed nature shots. Use approved input_digest throughout; submit also takes preflight_digest from the preflight response's input_digest. Wait for archived, then verify project.production_read.file_id inside production."
+		return "Only submit via this tool for reviewed nature shots. Use approved input_digest throughout; submit also takes preflight_digest from the preflight response's input_digest. Wait for archived, then verify production.file_id via project.production_read and return the clickable playback_url."
+	case "project.production_read":
+		return "For an archived shot verify production.file_id and return the top-level playback_url as a clickable Studio link."
 	case "image.result", "video.result":
 		return "For VF outputs use references and Studio previews only. Do not fetch download URLs."
 	case "video.import_prepare":
@@ -64,11 +66,11 @@ func mediaDiscoveryHints(query string) map[string]string {
 			"project.production_apply": "同项目首帧。B1 起连续覆盖 [0,144)，至多六拍。决定落在 intent、composition、movement 或 beats。先 draft，核对后按摘要 approve。",
 			"video.production_shoot":   "action 先 preflight，核对首帧和提示，绑定预检摘要只 submit 一次。用原 attempt 和已审摘要查 status。",
 		}
-	case "找回作品", "查看进度", "查询进度":
+	case "播放链接", "预览链接", "拍摄页", "找回作品", "查看进度", "查询进度":
 		return map[string]string{
 			"project.list":            "查本人可见的原项目，重名需核对。",
 			"project.open":            "查原项目的固定版本与任务，返回 Studio 链接。缺件只在服务端恢复。",
-			"project.production_read": "恢复原单镜的尝试、任务和文件引用。",
+			"project.production_read": "回读已归档镜头的任务和文件，直接返回可点击的 playback_url。",
 			"image.status":            "核对原图片任务，状态未知时不重投。",
 			"video.status":            "核对原视频任务，状态未知时不重投。",
 		}
