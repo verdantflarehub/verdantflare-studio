@@ -44,13 +44,10 @@ function models(item: Row): Map<string, Row> {
   return result
 }
 
-function declaresPersonal(schema: Row): boolean {
-  const scope = row(row(schema.properties).scope)
-  const required = schema.required
-  return schema.type === 'object' && scope.type === 'string' &&
-    Array.isArray(scope.enum) && scope.enum.length === 1 && scope.enum[0] === 'personal' &&
-    (required === undefined || (Array.isArray(required) &&
-      required.every(key => typeof key === 'string' && key !== 'project_id')))
+function acceptsString(property: unknown): boolean {
+  const field = row(property)
+  return field.type === 'string' ||
+    (Array.isArray(field.anyOf) && field.anyOf.some(option => row(option).type === 'string'))
 }
 
 function range(bounds: Row[]): CreationCandidate['seconds'] {
@@ -70,7 +67,7 @@ export async function readCreationCatalog(
   const tools = new Map<string, Row>()
   for (const entry of (await list()).map(row)) {
     const name = text(entry.name)
-    if (!name.startsWith(medium + '.')) continue
+    if (name !== 'project.creation_space' && !name.startsWith(medium + '.')) continue
     if (tools.has(name)) throw new Error('工具定义重复：' + name)
     tools.set(name, row(entry.inputSchema))
   }
@@ -81,17 +78,28 @@ export async function readCreationCatalog(
   const items = image ? reply.engines : reply.routes
   if (reply.isError || !Array.isArray(items)) throw new Error('无法读取 ' + discovery)
 
-  const operation = image ? 'image.create' : 'video.generate'
+  const operation = medium + '.create'
   const mode = image ? 'generate' : 'reference_to_video'
-  const required = [operation, ...['status', 'result', 'list', 'cancel'].map(op => medium + '.' + op)]
+  const required = ['project.creation_space', operation, ...['status', 'result', 'list', 'cancel'].map(op => medium + '.' + op)]
   if (!image) required.push('video.preflight', 'video.import_prepare', 'video.import_chunk',
     'video.import_status', 'video.import_commit')
   const blockers = required.flatMap(name => {
     const schema = tools.get(name)
     if (!schema) return ['缺少工具：' + name]
-    if (!declaresPersonal(schema)) return ['未支持个人范围：' + name]
+    const props = row(schema.properties)
+    if (name === 'project.creation_space') {
+      const actions = strings(row(props.action).enum)
+      return actions.includes('lookup') && actions.includes('ensure') && acceptsString(props.action) &&
+        strings(schema.required).every(key => key === 'action') ? [] : ['个人空间契约不兼容']
+    }
+    if (strings(schema.required).includes('scope')) return ['要求额外作用域：' + name]
+    if ((name === operation || name === 'video.preflight' || name.endsWith('.list') ||
+      name.startsWith('video.import_')) && !acceptsString(props.project_id)) return ['缺少项目参数：' + name]
     if ((name === operation || name.endsWith('.status')) &&
-      row(row(schema.properties).idempotency_key).type !== 'string') return ['无法按业务键恢复：' + name]
+      (!acceptsString(props.idempotency_key) || (name.endsWith('.status') &&
+        strings(schema.required).some(key => key !== 'project_id' && key !== 'idempotency_key')))) {
+      return ['无法按业务键恢复：' + name]
+    }
     return []
   })
   const fields = (image ? [operation] : [operation, 'video.preflight'])
@@ -103,23 +111,28 @@ export async function readCreationCatalog(
     const catalog = models(item)
     for (const [model, entry] of catalog) {
       const modes = strings(entry.modes ?? item.modes)
+      const capabilities = strings(entry.capabilities ?? item.capabilities)
+      if (image && !modes.length && capabilities.length) {
+        if (!capabilities.includes('text_to_image')) continue
+        modes.push('generate')
+      }
       // Legacy image engines may expose names but no generation modes.
       if ((modes.length || !image) && !modes.includes(mode)) continue
       const specific = catalog.size === 1 ? { ...item, ...entry } : entry
-      const limits = row(row(specific.mode_constraints)[mode])
+      const limits = { ...row(specific.limits), ...row(row(specific.mode_constraints)[mode]) }
       const reasons = [...blockers]
       const references = image ? 0 : 1
-      if (!modes.includes(mode) || !strings(limits.supported_scopes).includes('personal')) {
-        reasons.push('该模式未声明个人支持')
-      }
-      if (item.project_write_authorization_required || entry.project_write_authorization_required) {
-        reasons.push('需要项目写入权限')
-      }
-      if (item.configured !== true || item.enabled === false || entry.enabled === false || entry.configured === false) {
+      if (!modes.includes(mode)) reasons.push('生成模式未确认')
+      if ((item.configured !== true && item.enabled !== true && entry.configured !== true) ||
+        item.configured === false || item.enabled === false || entry.enabled === false || entry.configured === false) {
         reasons.push('渠道未确认启用')
       }
-      if (typeof limits.min_reference_images !== 'number' || typeof limits.max_reference_images !== 'number' ||
-        limits.min_reference_images > references || limits.max_reference_images < references) {
+      const reference = row(specific.reference_limits)
+      const minimum = limits.min_reference_images ?? (image ? 0 : reference.minimum_total)
+      const maximum = limits.max_reference_images ?? (image ? 0 : reference.images)
+      if (!Number.isSafeInteger(minimum) || !Number.isSafeInteger(maximum) ||
+        Number(minimum) < 0 || Number(minimum) > references || Number(maximum) < references ||
+        (!image && reference.total !== undefined && (!Number.isSafeInteger(reference.total) || Number(reference.total) < 1))) {
         reasons.push('参考数量未确认')
       }
       const readiness = text(entry.readiness ?? item.readiness)

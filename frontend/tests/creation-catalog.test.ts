@@ -34,12 +34,13 @@ test('image options stay with their model and action; a generic schema never sup
   ])
   assert.equal(rows[0].provider, 'xai')
   assert.equal(rows[0].referenceCount, 0)
-  assert.ok(rows[0].personalBlockers.includes('需要项目写入权限'))
+  assert.ok(rows[0].personalBlockers.includes('缺少工具：project.creation_space'))
+  assert.ok(!rows[0].personalBlockers.includes('需要项目写入权限'))
   assert.ok(rows[0].personalBlockers.includes('缺少工具：image.list'))
   assert.equal(rows[3].label, 'Another A')
 })
 
-test('H3 shows route limits, not a synthetic resolution or an alias for video.generate', async () => {
+test('H3 shows route limits, not a synthetic resolution or a fallback to video.generate', async () => {
   const [video] = await readCreationCatalog('video', async () => [
     tool('video.capabilities'), tool('video.create'), tool('video.preflight', {
       resolution: { enum: ['1080p'] }, duration_seconds: { minimum: 1, maximum: 45 }
@@ -54,7 +55,8 @@ test('H3 shows route limits, not a synthetic resolution or an alias for video.ge
   assert.deepEqual(video.qualityProfiles, ['fasth3-nvfp4'])
   assert.equal(video.readiness, 'scaled_to_zero')
   assert.equal(video.referenceCount, 1)
-  assert.ok(video.personalBlockers.includes('缺少工具：video.generate'))
+  assert.ok(video.personalBlockers.includes('缺少项目参数：video.create'))
+  assert.ok(!video.personalBlockers.some(message => message.includes('video.generate')))
 })
 
 test('missing, duplicate and failed discovery are not empty catalogs', async () => {
@@ -67,25 +69,29 @@ test('missing, duplicate and failed discovery are not empty catalogs', async () 
   }
 })
 
-test('personal discovery needs the exact mode, current scope schema and key recovery', async () => {
+test('a project-backed engine needs a compatible resolver and lookup by business key, not a personal flag', async () => {
   const properties = {
-    scope: { type: 'string', enum: ['personal'] }, idempotency_key: { type: 'string' },
+    project_id: { type: 'string' }, idempotency_key: { type: 'string' },
     resolution: { type: 'string', enum: ['2k', '4k'] }
   }
   const tools = ['create', 'status', 'list', 'cancel', 'result', 'capabilities'].map(op => tool('image.' + op, properties))
-  const mode = { supported_scopes: ['personal'], min_reference_images: 0, max_reference_images: 0 }
-  const route = { ...grok, project_write_authorization_required: false, readiness: 'ready' }
-  const read = async (action: string) => {
-    const [candidate] = await readCreationCatalog('image', async () => tools,
-      async () => ({ engines: [{ ...route, mode_constraints: { [action]: mode } }] }))
-    return candidate
-  }
-  assert.ok((await read('edit')).personalBlockers.length)
-  const candidate = await read('generate')
+  const read = async () => readCreationCatalog('image', async () => tools, async name => {
+    assert.equal(name, 'image.capabilities')
+    return { engines: [{ ...grok, readiness: 'ready' }, {
+      engine: 'moss-image', provider: 'self-hosted', model: 'moss-image-sft-int8-convrot',
+      enabled: true, capabilities: ['text_to_image', 'reference_to_image'],
+      limits: { resolutions: ['1k', '2k'], aspect_ratios: ['1:1'], max_reference_images: 3 }
+    }] }
+  })
+  tools.push(tool('project.creation_space', { action: { type: 'string', enum: ['lookup'] } }))
+  assert.deepEqual((await read())[0].personalBlockers, ['个人空间契约不兼容'])
+  tools[6] = tool('project.creation_space', { action: { type: 'string', enum: ['lookup', 'ensure'] } })
+  const [candidate, moss] = await read()
   assert.deepEqual(candidate.personalBlockers, [])
   assert.deepEqual(candidate.resolutions, ['2k'])
-  tools[1] = tool('image.status', { scope: properties.scope })
-  assert.deepEqual((await read('generate')).personalBlockers, ['无法按业务键恢复：image.status'])
-  tools[1] = tool('image.status', { ...properties, scope: { type: 'string' } })
-  assert.deepEqual((await read('generate')).personalBlockers, ['未支持个人范围：image.status'])
+  assert.deepEqual(moss.aspectRatios, ['1:1'])
+  assert.deepEqual(moss.resolutions, ['2k'])
+  assert.deepEqual(moss.personalBlockers, ['就绪状态未确认'])
+  tools[1] = tool('image.status', { task_id: { type: 'string' } })
+  assert.deepEqual((await read())[0].personalBlockers, ['无法按业务键恢复：image.status'])
 })

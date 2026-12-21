@@ -12,6 +12,38 @@ import (
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
+func TestCreationSpaceGateway(t *testing.T) {
+	id := func() string { return uuid.Must(uuid.NewV7()).String() }
+	p := project.Principal{SubjectID: id(), OrganizationID: id(), RequestID: id()}
+	g := NewGatewayWithClient(nil)
+	t.Setenv("STUDIO_CONTENT_SERVICE_MODE", "split")
+	t.Setenv("STUDIO_PROJECT_SERVICE_TOKEN", strings.Repeat("p", 32))
+	t.Setenv("STUDIO_WORLD_SERVICE_TOKEN", strings.Repeat("w", 32))
+	const name = "project.creation_space"
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-User-Id") != p.SubjectID || r.Header.Get("X-Organization-Id") != p.OrganizationID ||
+			len(r.Header.Values("X-Project-Id")) != 0 || r.Header.Get("X-VF-Group-Admin") != "" {
+			t.Error("invalid workspace identity")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]string{"state": "absent"}})
+	}))
+	defer s.Close()
+	g.services["project"] = ServiceRegistration{Domain: "project", Endpoint: s.URL, Tools: []ToolDefinition{{Name: name, InputSchema: map[string]any{"type": "object"}}}}
+	for _, action := range []string{"lookup", "ensure"} {
+		args := map[string]any{"action": action}
+		if _, status, err := g.CallVerified(t.Context(), name, args, p, ""); status != 200 || err != nil {
+			t.Fatalf("verified space request: %d %v", status, err)
+		}
+		if _, status, _ := g.CallVerified(t.Context(), name, args, p, id()); status != 400 {
+			t.Fatal("unexpected project header accepted")
+		}
+		args["user_id"] = id()
+		if _, status, _ := g.CallVerified(t.Context(), name, args, p, ""); status != 400 {
+			t.Fatal("caller-supplied owner accepted")
+		}
+	}
+}
+
 func TestPersonalMediaRouting(t *testing.T) {
 	id := func() string { return uuid.Must(uuid.NewV7()).String() }
 	p := project.Principal{SubjectID: id(), OrganizationID: id(), RequestID: id()}

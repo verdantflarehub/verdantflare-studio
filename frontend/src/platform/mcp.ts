@@ -1,6 +1,7 @@
 import { handleMockRequest } from '../mocks'
 import { isMockEnabled } from '../mocks/config'
 import { readCreationCatalog } from './creation-catalog'
+import { creationSpaceClient } from './creation-space'
 
 interface MCPError {
   code?: number
@@ -77,6 +78,8 @@ async function listWebMCPTools(): Promise<unknown[]> {
 export function loadCreationCatalog(medium: 'image' | 'video') {
   return readCreationCatalog(medium, listWebMCPTools, callTool)
 }
+
+export const personalCreation = creationSpaceClient(callTool, listWebMCPTools)
 
 export async function callTool<T>(name: string, arguments_: Record<string, unknown>, projectID?: string): Promise<T> {
   const payload = {

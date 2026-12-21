@@ -334,7 +334,12 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 		return nil, 403, errors.New("verified identity required")
 	}
 	projectID := projectHeader
-	if HasMediaScope(name, args) {
+	if name == "project.creation_space" {
+		action, _ := args["action"].(string)
+		if projectHeader != "" || len(args) != 1 || (action != "lookup" && action != "ensure") {
+			return nil, http.StatusBadRequest, errors.New("invalid creation space request")
+		}
+	} else if HasMediaScope(name, args) {
 		if projectHeader != "" || !validPersonalMediaCall(name, args) {
 			return nil, http.StatusBadRequest, errors.New("invalid personal media scope")
 		}

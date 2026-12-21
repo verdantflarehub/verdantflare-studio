@@ -149,7 +149,7 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		}
 		// GetHeader would make an explicitly empty project indistinguishable
 		// from an absent header. Check after resolving portable/lite names.
-		if mcp.HasMediaScope(name, args) && len(c.Request.Header.Values("X-Project-Id")) != 0 {
+		if (name == "project.creation_space" || mcp.HasMediaScope(name, args)) && len(c.Request.Header.Values("X-Project-Id")) != 0 {
 			mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Unexpected project header")
 			return
 		}
