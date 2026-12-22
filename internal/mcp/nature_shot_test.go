@@ -207,3 +207,23 @@ func TestManagedShotReadProjectsLinkWithoutRoundingOrMutatingUnrelatedReceipts(t
 		}
 	}
 }
+
+func TestRehearsalDiscoveryWithoutMedia(t *testing.T) {
+	tools := []ToolDefinition{{Name: "project.production_read"}, {Name: "project.skill_guide"}, {Name: "project.production_apply"}}
+	for _, q := range []string{"镜头排演", "导演派单"} {
+		for n := 2; n <= 3; n++ {
+			r, e := Discover(tools[:n], map[string]any{"query": q})
+			if e != nil {
+				t.Fatal(e)
+			}
+			data := r.(map[string]any)["structuredContent"].(map[string]any)
+			workflow, ok := data["workflow"].(string)
+			if ok != (n == 3) || ok && (!strings.Contains(workflow, "stage=plan") || !strings.Contains(workflow, "rehearse") || strings.Contains(workflow, "production_shoot")) {
+				t.Fatal("wrong scope", q, n)
+			}
+		}
+	}
+	if strings.Contains(natureWorkflow, "crew-camera") || strings.Index(natureWorkflow, "stage=plan") > strings.Index(natureWorkflow, "image.create") || !strings.Contains(natureWorkflow, "360") {
+		t.Fatal("forced roles or missing pre-frame direction")
+	}
+}

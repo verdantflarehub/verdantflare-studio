@@ -17,10 +17,14 @@ const natureFrame = "nature_first_frame"
 
 var ErrNatureFrame = errors.New("nature_first_frame requires the complete Studio route and image.create with only project_id and prompt; do not retry via an operator")
 
-const natureWorkflow = `横版约6秒自然景物，要图和视频或只要视频时，先核实本站免费 MOSS、H3 和可写 creative_video 项目。只要图或其他片型不走此流程。
-1. 新首图仅调用一次 studio.invoke_tool {"name":"image.create","preset":"nature_first_frame","arguments":{"project_id":"项目号","prompt":"首帧描述"}}。预设已固定 MOSS、1344×768 和项目幂等键。只用 imgtask 任务号查 image.status、image.result。已有原图先查，不重画。
-2. image.archive_for_video 固定原件；video.import_prepare 引用原项目的 image_task_id、source_content_ref，purpose=reference。video.import_status 确认 committed、station_artifact 和摘要。永不下载补传。
-3. project.production_read 后按同一 revision 调 project.skill_guide 取 director-film、crew-camera、crew-shot 的匹配 ref。project.production_apply 提交 draft，核对首图、提示和动作再 approve。镜头稿 B1 起连续覆盖 [0,144)。
+const rehearsalWorkflow = `先 project.production_read 取当版。导演用 project.skill_guide 传 stage=plan 和原创意 problem，锁定项放 locked。按未决交付选岗，逐题查一条方法，命中后看反例再采用。具体取舍才用 consult，带原问题和取舍证据。引用不算独立会诊。
+只排演用 project.production_apply action=rehearse，shot 不带 frame 和 start_check。新镜建议显式 duration_seconds=15，B1 起连续覆盖 [0,360)，最多六拍，旧稿无时长按 6 秒。decisions 用同版 role、ref、field、reason，beats 可标 beat_id。单镜执行核首帧或首尾连续性，带同版依据。交回文字稿和采用位置，停在排演，不出图或视频。`
+
+const natureWorkflow = rehearsalWorkflow + `
+正式横版自然镜头限 4 至 15 秒，先核实免费 MOSS、H3 和可写 creative_video 项目。只要图或其他片型不走此流程。
+1. 出图前按上述步骤定观众目标、首图要求和第一拍。新首图仅调用一次 studio.invoke_tool {"name":"image.create","preset":"nature_first_frame","arguments":{"project_id":"项目号","prompt":"首帧描述"}}。预设固定 MOSS、1344×768 和项目幂等键。只用 imgtask 任务号查 image.status、image.result。已有原图先查，不重画。
+2. image.archive_for_video 固定原件；video.import_prepare 引用同项目的 image_task_id、source_content_ref，purpose=reference。video.import_status 确认 committed、station_artifact 和摘要。永不下载补传。
+3. 同版核对首图和第一拍，版本变化重查必要方法。单镜核执行，不相容先退回。正式 draft 要 frame 和 start_check={state:所见起势,compatible:true}，决定落在 intent、composition、movement 或 beats。核对预览后再 approve。
 4. 仅 video.production_shoot。preflight 核对已审提示和首图映射。用批准的 input_digest 和预检返回的 input_digest 作为 preflight_digest，submit 一次。不要改调 video.create 或降级 reference。失败查原尝试。
 5. 按原 attempt 查 status 到 archived，再 project.production_read 核对同一项目、attempt、task_id 和 production.file_id。最终回复直接给可点击的 Studio 拍摄页链接，原样使用顶层 playback_url，保留 # 和全部参数，不以搜索路径或任务号代替。`
 
@@ -144,4 +148,12 @@ func attachShotLink(resource, name string, args map[string]any, reply map[string
 	reply["structuredContent"] = result
 	reply["content"] = append([]any{map[string]any{"type": "text", "text": strings.TrimSpace(text.String())}}, content...)
 	return true
+}
+
+func rehearsalAvailable(tools []ToolDefinition) bool {
+	needed := map[string]bool{"project.production_read": true, "project.skill_guide": true, "project.production_apply": true}
+	for _, tool := range tools {
+		delete(needed, registeredBusinessName(tool.Name))
+	}
+	return len(needed) == 0
 }
