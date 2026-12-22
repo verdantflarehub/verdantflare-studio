@@ -218,6 +218,55 @@ test('runOperation transparently recovers capability calls on DASHBOARD_SESSION_
   assert.equal(recovery.sessionId(), renewed.launch.dashboardSessionId)
 })
 
+test('hiding an app aborts an unfinished reference picker without a second submission', async () => {
+  const opened = makeOpened(1, { grantedCapabilities: ['image.creation'] })
+  const calls: AbortSignal[] = []
+  const session = createAppSDK(opened.launch, opened.context, {
+    navigate: async () => {},
+    requestApp: async () => ({ status: 200, data: {}, requestId: 'r' }),
+    callCapability: async (_name, _input, signal) => {
+      calls.push(signal)
+      return new Promise<never>(() => {})
+    },
+    selectFiles: async () => [], openInstance: async () => {},
+    hasUserActivation: () => true, reportListenerError: () => {},
+  })
+  try {
+    const request = session.sdk.capabilities.call('image.creation', { action: 'submit', reference: { source: 'upload' } })
+    session.setVisibility(false)
+    await assert.rejects(request, /REQUEST_CANCELLED/)
+    session.setVisibility(true)
+    assert.equal(calls.length, 1)
+    assert.ok(calls[0].aborted)
+  } finally { session.dispose() }
+})
+
+test('creation is app-bound; submit and cancel require a user gesture', async () => {
+  const opened = makeOpened(1, { grantedCapabilities: ['image.creation', 'video.creation'] })
+  let active = false
+  const calls: string[] = []
+  const session = createAppSDK(opened.launch, opened.context, {
+    navigate: async () => {},
+    requestApp: async () => ({ status: 200, data: {}, requestId: 'r' }),
+    callCapability: async name => { calls.push(name); return null },
+    selectFiles: async () => [],
+    openInstance: async () => {},
+    hasUserActivation: () => active,
+    reportListenerError: () => {},
+  })
+  try {
+    const call = session.sdk.capabilities.call
+    await call('image.creation', { action: 'catalog' })
+    for (const action of ['submit', 'cancel']) {
+      await assert.rejects(call('image.creation', { action }), /USER_ACTIVATION_REQUIRED/)
+    }
+    active = true
+    await assert.rejects(call('video.creation', { action: 'submit' }), /CAPABILITY_DENIED/)
+    await call('image.creation', { action: 'submit' })
+    assert.deepEqual(calls, ['image.creation', 'image.creation'])
+  } finally { session.dispose() }
+})
+
 test('AppSDKSession.extendExpiry reschedules disposal deadline without exposing extendExpiry to child sdk', async () => {
   let clock = Date.parse('2026-12-22T00:00:00Z')
   const opened = makeOpened(1, { expiresAt: '2026-12-22T00:00:00.040Z' })

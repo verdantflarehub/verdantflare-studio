@@ -23,7 +23,8 @@ import { appCenterReturnLocation, appCenterTargetLocation, appTargetLocation, de
 import { nativeTaskLocation, nativeTaskTarget } from '../navigation/native-task-target'
 import { createAppCenterTransport } from '../app-center/transport'
 import { decodeView } from '../app-center/controller'
-import { createFileAccess } from './files'
+import { createFileAccess, pickCreationReference } from './files'
+import { callDashboardCreation } from '../platform/mcp'
 
 const props = defineProps<{
   returnLocation?: RouteLocationRaw;
@@ -168,12 +169,13 @@ function createDashboardBinding(opened: OpenedDashboard) {
     onFatalError: cause => failDashboardAfterSessionError(cause),
   })
   const now = () => Math.max(opened.policy.now?.() ?? -Infinity, Number.isFinite(client!.now()) ? client!.now() : -Infinity)
-  const files = createFileAccess({ now, expiresAt: opened.launch.expiresAt, async authorize(capability, signal) {
+  async function authorizeCapability(capability: string, signal: AbortSignal) {
     const current = await recovery.runOperation(sid => client!.inspect(sid, opened.launch.installationId, signal), signal)
     if (['userId', 'organizationId', 'stationId', 'appId', 'installationId', 'contextRevision'].some(key =>
       current.context[key as keyof typeof current.context] !== opened.context[key as keyof typeof opened.context])) throw new Error('CONTEXT_CHANGED')
     if (!current.launch.grantedCapabilities.includes(capability)) throw new Error('CAPABILITY_DENIED')
-  } })
+  }
+  const files = createFileAccess({ now, expiresAt: opened.launch.expiresAt, authorize: authorizeCapability })
   const adapters: SDKAdapters = {
     now,
     closeMedia() { mediaState.revision++; closeMediaPreview(mediaOwner) },
@@ -205,6 +207,10 @@ function createDashboardBinding(opened: OpenedDashboard) {
     requestApp: (input, signal) => recovery.runRequest(sid => client!.request(sid, input, signal), signal),
     async callCapability(name, input, signal) {
       if (name === 'files.read') return files.read(input, signal)
+      if (name === 'image.creation' || name === 'video.creation') {
+        return callDashboardCreation(name, input, opened.context, signal,
+          () => authorizeCapability(name, signal), () => pickCreationReference(signal))
+      }
       if (name === 'workspace.local' && new URLSearchParams(location.search).get('host') !== 'desktop') throw new Error('DESKTOP_REQUIRED')
       if (name !== 'navigation.openApp') return recovery.runOperation(sid => client!.capability(sid, name, input, signal), signal)
       const target = decodeAppTarget(input)

@@ -119,7 +119,7 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
     listeners.add(listener)
     return () => { listeners.delete(listener) }
   }
-  async function invoke<T>(operation: (signal: AbortSignal) => Promise<T>, read: boolean, caller?: AbortSignal, timeoutMs = 30_000): Promise<T> {
+  async function invoke<T>(operation: (signal: AbortSignal) => Promise<T>, abortOnHide: boolean, caller?: AbortSignal, timeoutMs = 30_000): Promise<T> {
     live()
     if (state === 'hidden') fail('DASHBOARD_HIDDEN')
     if (caller?.aborted) fail('REQUEST_CANCELLED')
@@ -129,7 +129,7 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
     const cancel = () => controller.abort()
     const deadline = setTimeout(cancel, timeoutMs)
     caller?.addEventListener('abort', cancel, { once: true })
-    inflight.set(controller, read)
+    inflight.set(controller, abortOnHide)
     let cancelPromise: (() => void) | undefined
     try {
       // Adapters may ignore AbortSignal; callers must nevertheless settle on revoke.
@@ -202,6 +202,16 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
     capabilities: Object.freeze({ call: async (name: string, input: Json, options?: { signal?: AbortSignal }) => {
       grant(id(name))
       const body = jsonCopy(input)
+      if (name === 'image.creation' || name === 'video.creation') {
+        if (name !== (launch.appId === 'image-mcp' ? 'image.creation' :
+          launch.appId === 'video-mcp' ? 'video.creation' : '')) fail('CAPABILITY_DENIED')
+        if (!body || typeof body !== 'object' || Array.isArray(body)) return fail('INVALID_CREATION_ACTION')
+        if ((body.action === 'submit' || body.action === 'cancel') && !adapters.hasUserActivation()) fail('USER_ACTIVATION_REQUIRED')
+        const ref = body.reference
+        const upload = body.action === 'submit' && ref && typeof ref === 'object' && !Array.isArray(ref) && ref.source === 'upload'
+        // Hiding the application closes an active picker/upload, not an already queued job.
+        return invoke(signal => adapters.callCapability(name, body, signal), true, options?.signal, upload ? 120_000 : 30_000)
+      }
       if (name === 'workspace.local' && body && typeof body === 'object' && !Array.isArray(body)
         && ['openDirectory', 'importFiles'].includes(String(body.operation)) && !adapters.hasUserActivation()) fail('USER_ACTIVATION_REQUIRED')
       return invoke(signal => adapters.callCapability(name, body, signal), name === 'files.read' || name === 'artifact.read' || name === 'image.result.read', options?.signal,
@@ -283,7 +293,7 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
       if (next === state) return
       state = next
       if (!visible) adapters.closeMedia?.()
-      if (!visible) for (const [controller, read] of inflight) if (read) controller.abort()
+      if (!visible) for (const [controller, abortOnHide] of inflight) if (abortOnHide) controller.abort()
       emit(lifecycleListeners, next)
     },
     // Call only AFTER the host coordinates project-dependent dirty forms.

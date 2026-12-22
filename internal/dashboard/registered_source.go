@@ -720,6 +720,7 @@ func (s *RegisteredSource) Lookup(ctx context.Context, actor Actor, id string) (
 		}
 		release = reconciled.effective
 		declaration = reconciled.declaration
+		grantDevCreation(actor, id, &release, declaration)
 	} else {
 		release = cloneRegisteredRelease(*matched)
 		data, _, fetchErr := s.fetch(ctx, actor, release.Backend, "GET", release.Backend.DeclarationPath, nil, 64<<10, "application/json")

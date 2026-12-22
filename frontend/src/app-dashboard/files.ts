@@ -7,12 +7,22 @@ const fail = (code: string): never => { throw new Error(code) }
 
 /** Called synchronously from the SDK's verified user gesture, in the host DOM. */
 export function pickJSONFiles(input: FileSelection, signal: AbortSignal): Promise<readonly File[]> {
+  return pickFiles('.json,application/json', input.multiple === true, signal)
+}
+
+export async function pickCreationReference(signal: AbortSignal): Promise<File> {
+  const [file] = await pickFiles('image/png,image/jpeg,image/webp', false, signal)
+  if (!file) throw new Error('REQUEST_CANCELLED')
+  return file
+}
+
+function pickFiles(accept: string, multiple: boolean, signal: AbortSignal): Promise<readonly File[]> {
   if (signal.aborted) return Promise.reject(new Error('REQUEST_CANCELLED'))
   if (pickerBusy) return Promise.reject(new Error('FILE_PICKER_BUSY'))
   pickerBusy = true
   return new Promise((resolve, reject) => {
     const element = document.createElement('input')
-    element.type = 'file'; element.accept = '.json,application/json'; element.multiple = input.multiple === true
+    element.type = 'file'; element.accept = accept; element.multiple = multiple
     element.hidden = true
     const cleanup = () => {
       pickerBusy = false; element.remove(); signal.removeEventListener('abort', cancelled)

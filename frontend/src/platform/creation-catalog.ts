@@ -13,6 +13,9 @@ export interface CreationCandidate {
   qualityProfiles: string[]
   seconds?: { minimum: number; maximum: number }
   referenceCount: 0 | 1
+  acceptsUpload?: boolean
+  nativeCandidates?: number
+  budgetUnit?: 'gpu_minutes'
   // An empty list only permits further checks, never authorizes a generation.
   personalBlockers: string[]
 }
@@ -96,7 +99,7 @@ export async function readCreationCatalog(
     if ((name === operation || name === 'video.preflight' || name.endsWith('.list') ||
       name.startsWith('video.import_')) && !acceptsString(props.project_id)) return ['缺少项目参数：' + name]
     if ((name === operation || name.endsWith('.status')) &&
-      (!acceptsString(props.idempotency_key) || (name.endsWith('.status') &&
+      (!acceptsString(props.idempotency_key) || !acceptsString(props.project_id) || (name.endsWith('.status') &&
         strings(schema.required).some(key => key !== 'project_id' && key !== 'idempotency_key')))) {
       return ['无法按业务键恢复：' + name]
     }
@@ -138,6 +141,11 @@ export async function readCreationCatalog(
       const readiness = text(entry.readiness ?? item.readiness)
       const wake = !image && readiness === 'scaled_to_zero' && item.operator_managed === true && item.wake_on_task === true
       if (readiness !== 'ready' && !wake) reasons.push('就绪状态未确认')
+      const nativeMJ = image && path === 'midjourney'
+      if (nativeMJ && (specific.native_candidates !== 4 || specific.budget_unit !== 'gpu_minutes' ||
+          !strings(specific.speeds).includes('relax') || specific.execution_state !== 'enabled' ||
+          !acceptsString(fields[0]?.budget_limit) || !acceptsString(fields[0]?.budget_unit) ||
+          !acceptsString(fields[0]?.speed))) reasons.push('原生候选或用量上限未确认')
       function options(key: string, field: string): string[] {
         const choices = strings(limits[key] ?? specific[key])
         const constraints = [specific[key], ...fields.map(f => row(f[field]).enum)]
@@ -155,7 +163,12 @@ export async function readCreationCatalog(
         aspectRatios: options('aspect_ratios', 'aspect_ratio'),
         resolutions: options('resolutions', 'resolution'),
         qualityProfiles: options('quality_profiles', 'quality_profile'),
-        seconds, referenceCount: references, personalBlockers: reasons
+        seconds, referenceCount: references, personalBlockers: reasons,
+        ...(nativeMJ && specific.native_candidates === 4 && specific.budget_unit === 'gpu_minutes'
+          ? { nativeCandidates: 4, budgetUnit: 'gpu_minutes' as const } : {}),
+        acceptsUpload: (!image || (capabilities.includes('reference_to_image') && Number(maximum) >= 1)) &&
+          ['prepare', 'chunk', 'status', 'commit'].every(op =>
+            acceptsString(row(tools.get(medium + '.import_' + op)?.properties).project_id))
       })
     }
   }

@@ -1,0 +1,37 @@
+package dashboard
+
+import (
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/verdantflarehub/verdantflare-studio/internal/buildinfo"
+)
+
+var creationDevVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+-dev\.[1-9][0-9]*$`)
+
+// A temporary platform grant for one user and exact, verified in-cluster
+// bundle. Never mutate the shared probe cache or grant an app API rule.
+func grantDevCreation(actor Actor, id string, release *RegisteredRelease, declaration Declaration) {
+	if !creationDevVersion.MatchString(buildinfo.Version) || declaration.Dashboard == nil ||
+		!isInClusterAppOrigin(release.Backend.Origin) || !slices.Contains(release.Grants, "app.request") {
+		return
+	}
+	var name, env string
+	switch release.AppID {
+	case "image-mcp":
+		name, env = "image.creation", "STUDIO_DEV_IMAGE_CREATION_PIN"
+	case "video-mcp":
+		name, env = "video.creation", "STUDIO_DEV_VIDEO_CREATION_PIN"
+	default:
+		return
+	}
+	if !slices.Contains(declaration.Dashboard.OptionalCapabilities, name) || slices.Contains(release.Grants, name) {
+		return
+	}
+	parts := []string{actor.StationID, actor.OrganizationID, actor.UserID, id, release.AppID, release.AppVersion, release.DeclarationDigest, release.ArtifactDigest}
+	if os.Getenv(env) == sum([]byte(strings.Join(parts, "\x00"))) {
+		release.Grants = append(slices.Clone(release.Grants), name)
+	}
+}

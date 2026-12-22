@@ -2,6 +2,8 @@ import { handleMockRequest } from '../mocks'
 import { isMockEnabled } from '../mocks/config'
 import { readCreationCatalog } from './creation-catalog'
 import { creationSpaceClient } from './creation-space'
+import { runCreation } from './creation-flow'
+import type { AppContext, Json } from '../app-dashboard/types'
 
 interface MCPError {
   code?: number
@@ -81,7 +83,46 @@ export function loadCreationCatalog(medium: 'image' | 'video') {
 
 export const personalCreation = creationSpaceClient(callTool, listWebMCPTools)
 
-export async function callTool<T>(name: string, arguments_: Record<string, unknown>, projectID?: string): Promise<T> {
+export async function callDashboardCreation(name: 'image.creation' | 'video.creation', input: Json,
+  context: AppContext, signal: AbortSignal, authorize: () => Promise<void>, pick: () => Promise<File>): Promise<Json> {
+  const medium = name === 'image.creation' ? 'image' : 'video'
+  function active() {
+    if (signal.aborted || isMockEnabled() || context.appId !== medium + '-mcp' ||
+        new URLSearchParams(location.search).get('host') === 'desktop') throw new Error('CAPABILITY_DENIED')
+  }
+  active()
+  // Renew/inspect only. Never wrap a write in dashboard recovery/replay.
+  const call = async (tool: string, args: Record<string, unknown>, project?: string) => {
+    active()
+    await authorize()
+    active()
+    const response = await callTool(tool, args, project, signal)
+    active()
+    return response
+  }
+  const list = async () => {
+    await authorize()
+    active()
+    return listWebMCPTools()
+  }
+  const response = await runCreation(medium, input, {
+    context, storage: localStorage, uuid: uuidv7, pick, call,
+    space: creationSpaceClient(call, list),
+    catalog: type => readCreationCatalog(type, list, call),
+    async lock<T>(scope: string, op: () => Promise<T>): Promise<T> {
+      if (!navigator.locks) throw new Error('RECOVERY_STORAGE_UNAVAILABLE')
+      return navigator.locks.request(scope, { ifAvailable: true }, async lock => {
+        if (!lock) throw new Error('CREATION_BUSY')
+        return op()
+      })
+    }
+  })
+  await authorize()
+  active()
+  return JSON.parse(JSON.stringify(response)) as Json
+}
+
+export async function callTool<T>(name: string, arguments_: Record<string, unknown>, projectID?: string, signal?: AbortSignal): Promise<T> {
   const payload = {
     jsonrpc: '2.0',
     id: requestID(),
@@ -116,6 +157,7 @@ export async function callTool<T>(name: string, arguments_: Record<string, unkno
       method: 'POST',
       credentials: 'same-origin',
       cache: 'no-store',
+      signal,
       headers,
       body: JSON.stringify(payload)
     })
