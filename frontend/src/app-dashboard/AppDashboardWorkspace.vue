@@ -207,9 +207,9 @@ function createDashboardBinding(opened: OpenedDashboard) {
     requestApp: (input, signal) => recovery.runRequest(sid => client!.request(sid, input, signal), signal),
     async callCapability(name, input, signal) {
       if (name === 'files.read') return files.read(input, signal)
-      if (name === 'image.creation' || name === 'video.creation') {
+      if (name === 'image.creation' || name === 'video.creation' || name === 'speech.creation') {
         return callDashboardCreation(name, input, opened.context, signal,
-          () => authorizeCapability(name, signal), () => pickCreationReference(signal))
+          () => authorizeCapability(name, signal), () => pickCreationReference(signal, name === 'speech.creation'))
       }
       if (name === 'workspace.local' && new URLSearchParams(location.search).get('host') !== 'desktop') throw new Error('DESKTOP_REQUIRED')
       if (name !== 'navigation.openApp') return recovery.runOperation(sid => client!.capability(sid, name, input, signal), signal)

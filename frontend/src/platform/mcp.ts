@@ -3,6 +3,7 @@ import { isMockEnabled } from '../mocks/config'
 import { readCreationCatalog } from './creation-catalog'
 import { creationSpaceClient } from './creation-space'
 import { runCreation } from './creation-flow'
+import { runSpeechCreation } from './creation-speech'
 import type { AppContext, Json } from '../app-dashboard/types'
 
 interface MCPError {
@@ -83,9 +84,9 @@ export function loadCreationCatalog(medium: 'image' | 'video') {
 
 export const personalCreation = creationSpaceClient(callTool, listWebMCPTools)
 
-export async function callDashboardCreation(name: 'image.creation' | 'video.creation', input: Json,
+export async function callDashboardCreation(name: 'image.creation' | 'video.creation' | 'speech.creation', input: Json,
   context: AppContext, signal: AbortSignal, authorize: () => Promise<void>, pick: () => Promise<File>): Promise<Json> {
-  const medium = name === 'image.creation' ? 'image' : 'video'
+  const medium = name === 'image.creation' ? 'image' : name === 'video.creation' ? 'video' : 'speech'
   function active() {
     if (signal.aborted || isMockEnabled() || context.appId !== medium + '-mcp' ||
         new URLSearchParams(location.search).get('host') === 'desktop') throw new Error('CAPABILITY_DENIED')
@@ -105,9 +106,28 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
     active()
     return listWebMCPTools()
   }
+  const space = creationSpaceClient(call, list)
+  if (medium === 'speech') {
+    const result = await runSpeechCreation(input, {
+      space, call, pick, context, uuid: uuidv7, storage: localStorage,
+      async transfer(path, body) {
+        await authorize()
+        active()
+        const response = await fetch(path, {
+          credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal,
+          ...(body ? { method: 'PUT', body, headers: { 'Content-Type': 'audio/wav' } } : {})
+        })
+        if (!response.ok) throw new Error('SPEECH_TRANSFER_FAILED')
+        return body ? new ArrayBuffer(0) : response.arrayBuffer()
+      }
+    })
+    await authorize()
+    active()
+    return JSON.parse(JSON.stringify(result)) as Json
+  }
   const response = await runCreation(medium, input, {
     context, storage: localStorage, uuid: uuidv7, pick, call,
-    space: creationSpaceClient(call, list),
+    space,
     catalog: type => readCreationCatalog(type, list, call),
     async lock<T>(scope: string, op: () => Promise<T>): Promise<T> {
       if (!navigator.locks) throw new Error('RECOVERY_STORAGE_UNAVAILABLE')

@@ -35,6 +35,8 @@ func grantDevCreation(actor Actor, id string, release *RegisteredRelease, declar
 		name, env = "image.creation", "STUDIO_DEV_IMAGE_CREATION_PIN"
 	case "video-mcp":
 		name, env = "video.creation", "STUDIO_DEV_VIDEO_CREATION_PIN"
+	case "speech-mcp":
+		name, env = "speech.creation", "STUDIO_DEV_SPEECH_CREATION_PIN"
 	default:
 		return
 	}

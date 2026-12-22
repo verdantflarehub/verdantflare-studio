@@ -344,7 +344,10 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	projectID := projectHeader
 	if name == "project.creation_space" {
 		action, _ := args["action"].(string)
-		if projectHeader != "" || len(args) != 1 || (action != "lookup" && action != "ensure") {
+		_, audio := args["audio"].(map[string]any)
+		readOrEnsure := len(args) == 1 && (action == "lookup" || action == "ensure")
+		register := len(args) == 2 && action == "register_audio" && audio
+		if projectHeader != "" || (!readOrEnsure && !register) {
 			return nil, http.StatusBadRequest, errors.New("invalid creation space request")
 		}
 	} else if HasMediaScope(name, args) {

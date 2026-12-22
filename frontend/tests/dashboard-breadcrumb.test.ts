@@ -81,16 +81,13 @@ test('World owns complete trails across all valid domain, gallery, collection, r
 })
 
 test('host subroute breadcrumbs provide return links for non-self-owned dashboard apps', () => {
-  assert.deepEqual(dashboardSubrouteBreadcrumb('image-mcp', '/'), [])
-  assert.deepEqual(dashboardSubrouteBreadcrumb('image-mcp', '/tasks'), [
-    { label: '任务' },
-  ])
-  for (const app of ['image-mcp', 'video-mcp']) {
-    assert.deepEqual(dashboardSubrouteBreadcrumb(app, '/studio'), [{ label: '创建与编辑' }])
+  for (const app of ['image-mcp', 'video-mcp', 'speech-mcp']) {
+    for (const path of ['/', '/tasks', '/studio', '/models', '/mcp']) {
+      assert.equal(dashboardOwnsBreadcrumb(app, path), true)
+      assert.deepEqual(dashboardSubrouteBreadcrumb(app, path), [])
+    }
+    assert.equal(dashboardOwnsBreadcrumb(app, '/tasks/task_123'), false)
   }
-  assert.deepEqual(dashboardSubrouteBreadcrumb('image-mcp', '/models'), [
-    { label: '模型' },
-  ])
   assert.deepEqual(dashboardSubrouteBreadcrumb('image-mcp', '/tasks/task_123'), [
     { label: '任务', location: { path: '/apps/image-mcp/tasks', query: {} } },
     { label: 'task_123' },

@@ -122,6 +122,10 @@ function matchesSegmentPrefix(pathname: string, prefixes: ReadonlySet<string>): 
 /** Project and World own their complete internal breadcrumb trails across their route spaces. */
 export function dashboardOwnsBreadcrumb(appId: string | undefined, value: unknown): boolean {
   if (appId === 'jimeng') return true
+  if (appId === 'image-mcp' || appId === 'video-mcp' || appId === 'speech-mcp') {
+    try { return /^\/(?:tasks|studio|models|mcp)?$/.test(dashboardRoutePath(value).split('?')[0]) }
+    catch { return false }
+  }
   if (appId !== 'project' && appId !== 'world') return false
   try {
     const pathname = new URL(dashboardRoutePath(value), 'https://app.invalid').pathname

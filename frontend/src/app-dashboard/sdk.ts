@@ -202,13 +202,14 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
     capabilities: Object.freeze({ call: async (name: string, input: Json, options?: { signal?: AbortSignal }) => {
       grant(id(name))
       const body = jsonCopy(input)
-      if (name === 'image.creation' || name === 'video.creation') {
+      if (name === 'image.creation' || name === 'video.creation' || name === 'speech.creation') {
         if (name !== (launch.appId === 'image-mcp' ? 'image.creation' :
-          launch.appId === 'video-mcp' ? 'video.creation' : '')) fail('CAPABILITY_DENIED')
+          launch.appId === 'video-mcp' ? 'video.creation' :
+          launch.appId === 'speech-mcp' ? 'speech.creation' : '')) fail('CAPABILITY_DENIED')
         if (!body || typeof body !== 'object' || Array.isArray(body)) return fail('INVALID_CREATION_ACTION')
-        if ((body.action === 'submit' || body.action === 'cancel') && !adapters.hasUserActivation()) fail('USER_ACTIVATION_REQUIRED')
+        if ((body.action === 'submit' || body.action === 'cancel' || body.action === 'import') && !adapters.hasUserActivation()) fail('USER_ACTIVATION_REQUIRED')
         const ref = body.reference
-        const upload = body.action === 'submit' && ref && typeof ref === 'object' && !Array.isArray(ref) && ref.source === 'upload'
+        const upload = body.action === 'import' || body.action === 'submit' && ref && typeof ref === 'object' && !Array.isArray(ref) && ref.source === 'upload'
         // Hiding the application closes an active picker/upload, not an already queued job.
         return invoke(signal => adapters.callCapability(name, body, signal), true, options?.signal, upload ? 120_000 : 30_000)
       }

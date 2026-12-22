@@ -1,0 +1,221 @@
+import { digest } from './creation-reference.ts'
+import { fields, record, selected, type Row } from './creation-request.ts'
+import type { creationSpaceClient } from './creation-space'
+import type { AppContext } from '../app-dashboard/types'
+
+type Host = {
+  space: ReturnType<typeof creationSpaceClient>
+  context: AppContext
+  storage: Storage
+  uuid: () => string
+  call: (name: string, args: Row, project?: string) => Promise<unknown>
+  pick: () => Promise<File>
+  transfer: (path: string, bytes?: ArrayBuffer) => Promise<ArrayBuffer>
+}
+const engines = ['indextts2', 'cosyvoice3']
+const sha = /^[a-f0-9]{64}$/
+const id = (v: unknown) => {
+  if (typeof v !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v))
+    throw new Error('INVALID_SPEECH_ID')
+  return v
+}
+function ref(v: unknown) {
+  const r = record(v)
+  return { store_id: id(r.store_id), artifact_id: id(r.artifact_id), version_id: id(r.version_id) }
+}
+function rows(v: unknown): Row[] {
+  if (!Array.isArray(v)) throw new Error('INVALID_SPEECH_RESPONSE')
+  return v.map(record)
+}
+
+async function audio(host: Host, entry: Row) {
+  const content_ref = ref(entry.content_ref)
+  const response = record(await host.call('artifact.read', { mode: 'download', content_ref }))
+  const v = record(response.version)
+  const { store_id, artifact_id, version_id } = content_ref
+  const path = '/v2/artifacts/' + version_id + '/content?store_id=' + store_id + '&artifact_id=' + artifact_id
+  if (response.content_path !== path || JSON.stringify(ref(v)) !== JSON.stringify(content_ref) ||
+      v.mime !== 'audio/wav' || typeof v.size !== 'number' || v.size <= 0 || v.size > 32 * 1024 * 1024 ||
+      v.sha256 !== entry.sha256 || (entry.size !== undefined && v.size !== entry.size)) throw new Error('INVALID_SPEECH_AUDIO')
+  const data = await host.transfer(path)
+  if (data.byteLength !== v.size || await digest(data) !== entry.sha256) throw new Error('INVALID_SPEECH_AUDIO')
+  let raw = ''
+  const bytes = new Uint8Array(data)
+  for (let i = 0; i < bytes.length; i += 8192) raw += String.fromCharCode(...bytes.subarray(i, i + 8192))
+  return { url: 'data:audio/wav;base64,' + btoa(raw) }
+}
+
+async function models(host: Host) {
+  const caps = record(await host.call('speech.capabilities', {}))
+  return rows(caps.engines).filter(e => engines.includes(String(e.engine)) &&
+    typeof e.model_manifest_sha256 === 'string' && sha.test(e.model_manifest_sha256) && !/^0+$/.test(e.model_manifest_sha256))
+    .map(e => ({
+      engine: String(e.engine), ready: e.ready === true, model: e.model_manifest_sha256,
+      languages: Array.isArray(e.languages) ? e.languages.filter(l => typeof l === 'string') : [],
+      limit: typeof e.max_text_chars === 'number' ? Math.min(500, e.max_text_chars) : 300,
+      emotion: Array.isArray(e.emotion_inputs) && e.emotion_inputs.includes('emotion_reference')
+    }))
+}
+
+async function openSpace(host: Host, project_id: string, write: boolean) {
+  const opened = record(await host.call('project.open', { project_id, ...(write ? { require_write: true } : {}) }, project_id))
+  if (opened.project_id !== project_id || (write && !opened.can_write)) throw new Error('INVALID_SPEECH_SPACE')
+  const scope = { project_id, revision_id: id(opened.revision_id) }
+  const list = record(await host.call('speech.voices', scope, project_id))
+  if (list.project_id !== project_id || list.revision_id !== scope.revision_id) throw new Error('INVALID_SPEECH_SPACE')
+  const voices = rows(list.voices).filter(v => v.voice_source === 'project_candidate' && v.compatible === true &&
+    typeof v.voice_id === 'string' && v.path === 'speech/voices/' + v.voice_id + '/profile.json')
+  return { scope, voices, files: rows(record(opened.manifest).files) }
+}
+
+async function importAudio(input: Row, host: Host) {
+  fields(input, ['action', 'kind', 'engine', 'label'])
+  const kind = selected(input.kind, ['emotion', 'voice'])
+  const engine = selected(input.engine, engines)
+  const label = typeof input.label === 'string' ? input.label.trim() : ''
+  if (kind === 'voice' && (!label || label.length > 64)) throw new Error('INVALID_VOICE_NAME')
+  const file = await host.pick()
+  if (!/\.wav$/i.test(file.name) || file.size < 44 || file.size > 2 * 1024 * 1024) throw new Error('INVALID_WAV')
+  const data = await file.arrayBuffer()
+  if (new DataView(data).getUint32(0) !== 0x52494646 || new DataView(data).getUint32(8) !== 0x57415645)
+    throw new Error('INVALID_WAV')
+  const sha256 = await digest(data)
+  const model = (await models(host)).find(m => m.engine === engine)
+  if (!model || (kind === 'emotion' && !model.emotion)) throw new Error('INVALID_SPEECH_MODEL')
+  const project_id = await host.space.beginWrite()
+  const { scope, voices } = await openSpace(host, project_id, true)
+  if (kind === 'voice') {
+    const existing = voices.find(v => v.engine === engine && record(v.reference).sha256 === sha256)
+    if (existing) return { voiceId: existing.voice_id }
+    if (voices.length >= 64) throw new Error('SPEECH_VOICE_LIMIT')
+  }
+  const prepared = record(await host.call('artifact.write', {
+    mode: 'prepare', write_id: host.uuid(), source: { kind: 'user_import', project_id },
+    mime: 'audio/wav', size: data.byteLength, sha256
+  }))
+  const upload = record(prepared.upload)
+  const upload_id = id(upload.upload_id)
+  const path = '/v2/artifacts/uploads/' + upload_id + '/content'
+  if (upload.content_path !== path) throw new Error('INVALID_UPLOAD_PATH')
+  await host.transfer(path, data)
+  const version = record(record(await host.call('artifact.write', { mode: 'commit', upload_id })).version)
+  if (version.mime !== 'audio/wav' || version.sha256 !== sha256 || version.size !== data.byteLength)
+    throw new Error('INVALID_SPEECH_AUDIO')
+  const commit_id = host.uuid()
+  const registered = record(await host.call('project.creation_space', {
+    action: 'register_audio',
+    audio: { kind, content_ref: ref(version), expected_revision_id: scope.revision_id, commit_id, sha256,
+      ...(kind === 'voice' ? { label, engine, model_manifest_sha256: model.model } : {}) }
+  }))
+  if (registered.state !== 'ready' || registered.project_id !== project_id) throw new Error('INVALID_SPEECH_SPACE')
+  return kind === 'voice' ? { voiceId: 'v-' + commit_id } : { emotionId: commit_id }
+}
+
+function summary(row: Row, project: string) {
+  if (row.project_id !== project) throw new Error('INVALID_SPEECH_SPACE')
+  return { taskId: id(row.task_id), status: row.status, phase: row.phase, createdAt: row.created_at,
+    title: typeof row.title === 'string' ? row.title : '' }
+}
+
+export async function runSpeechCreation(value: unknown, host: Host) {
+  const input = record(value)
+  const { action } = input
+  if (action === 'import') return importAudio(input, host)
+  const space = await host.space.lookup()
+  if (action === 'catalog') {
+    fields(input, ['action'])
+    const options = await models(host)
+    const voices = space.state === 'ready' ? (await openSpace(host, space.projectID, false)).voices : []
+    return { engines: options.map(({ engine, ready, languages, limit, emotion }) => ({ engine, ready, languages, limit, emotion })),
+      voices: voices.map(v => ({ id: v.voice_id, label: v.label, engine: v.engine })) }
+  }
+  if (space.state !== 'ready') {
+    if (action === 'history') return { tasks: [], total: 0 }
+    throw new Error('SPEECH_VOICE_REQUIRED')
+  }
+  const project_id = space.projectID
+  const call = async (name: string, args: Row) => record(await host.call('speech.' + name, { project_id, ...args }, project_id))
+  if (action === 'history') {
+    fields(input, ['action'])
+    const page = await call('list', { limit: 20, offset: 0 })
+    return { tasks: rows(page.tasks).map(t => summary(t, project_id)), total: page.total }
+  }
+  if (action === 'preview') {
+    fields(input, ['action', 'voiceId'])
+    const voice = (await openSpace(host, project_id, false)).voices.find(v => v.voice_id === input.voiceId)
+    if (!voice) throw new Error('SPEECH_VOICE_REQUIRED')
+    return audio(host, record(voice.reference))
+  }
+  if (action === 'result') {
+    fields(input, ['action', 'taskId', 'version'])
+    const task_id = id(input.taskId)
+    const output = await call('result', { task_id })
+    const name = selected(input.version, ['original', 'editing']) + '.wav'
+    const entry = rows(output.outputs).find(o => o.name === name)
+    if (summary(output, project_id).taskId !== task_id || output.status !== 'succeeded' || !entry)
+      throw new Error('INVALID_SPEECH_AUDIO')
+    return audio(host, entry)
+  }
+
+if (action === 'status' && input.taskId) {
+    fields(input, ['action', 'taskId'])
+    const task_id = id(input.taskId)
+    const result = summary(await call('status', { task_id }), project_id)
+    if (task_id !== result.taskId) throw new Error('INVALID_SPEECH_ID')
+    return result
+  }
+  const c = host.context
+  const key = ['vf.speech', c.stationId, c.organizationId, c.userId, c.installationId, project_id].join(':')
+  if (action === 'status') {
+    fields(input, ['action'])
+    const intent = host.storage.getItem(key)
+    if (!intent) return null
+    let result
+    try {
+      result = summary(await call('status', { idempotency_key: 'speech:' + id(intent) }), project_id)
+    } catch (error) {
+      // A confirmed miss allows a new explicit submission; never retry a write.
+      if (!(error instanceof Error && /\btask_not_found\b/i.test(error.message))) throw error
+      result = null
+    }
+    if (host.storage.getItem(key) === intent) host.storage.removeItem(key)
+    return result
+  }
+  if (action !== 'submit') throw new Error('INVALID_CREATION_ACTION')
+  fields(input, ['action', 'voiceId', 'engine', 'language', 'text', 'emotionText', 'emotionId', 'alpha'])
+  const engine = selected(input.engine, engines)
+  const model = (await models(host)).find(m => m.engine === engine)
+  if (!model) throw new Error('INVALID_SPEECH_MODEL')
+  const language = selected(input.language, model.languages)
+  const text = typeof input.text === 'string' ? input.text.trim() : ''
+  const note = typeof input.emotionText === 'string' ? input.emotionText.trim() : ''
+  if (!text || Array.from(text).length > model.limit || Array.from(note).length > 200 || (note && input.emotionId))
+    throw new Error('INVALID_SPEECH_SCRIPT')
+  const { scope, voices, files } = await openSpace(host, project_id, true)
+  const voice = voices.find(v => v.voice_id === input.voiceId && v.engine === engine && v.model_manifest_sha256 === model.model)
+  if (!voice) throw new Error('SPEECH_VOICE_REQUIRED')
+  const args: Row = { revision_id: scope.revision_id, voice_profile: ref(voice.voice_profile), engine, text, language }
+  if (note) args.emotion_text = note
+  if (input.emotionId) {
+    const path = 'speech/emotions/' + id(input.emotionId) + '.wav'
+    const file = files.find(f => f.path === path)
+    const alpha = input.alpha
+    if (!file || !model.emotion || typeof alpha !== 'number' || !(alpha > 0 && alpha <= 1))
+      throw new Error('INVALID_SPEECH_EMOTION')
+    args.emotion_reference = { content_ref: ref(file.content_ref), alpha }
+  }
+  if (host.storage.getItem(key)) throw new Error('CHECK_PREVIOUS_SUBMISSION')
+  const intent = host.uuid()
+  host.storage.setItem(key, intent)
+  try {
+    const receipt = summary(await call('create', {
+      ...args, idempotency_key: 'speech:' + intent, utterance_id: 'studio-' + intent
+    }), project_id)
+    if (host.storage.getItem(key) === intent) host.storage.removeItem(key)
+    return receipt
+  } catch (error) {
+    const status = (error as { status?: number })?.status
+    if (status && [400, 403, 422].includes(status) && host.storage.getItem(key) === intent) host.storage.removeItem(key)
+    throw error
+  }
+}

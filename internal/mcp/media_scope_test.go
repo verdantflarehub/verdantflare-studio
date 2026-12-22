@@ -29,8 +29,11 @@ func TestCreationSpaceGateway(t *testing.T) {
 	}))
 	defer s.Close()
 	g.services["project"] = ServiceRegistration{Domain: "project", Endpoint: s.URL, Tools: []ToolDefinition{{Name: name, InputSchema: map[string]any{"type": "object"}}}}
-	for _, action := range []string{"lookup", "ensure"} {
+	for _, action := range []string{"lookup", "ensure", "register_audio"} {
 		args := map[string]any{"action": action}
+		if action == "register_audio" {
+			args["audio"] = map[string]any{"kind": "voice"}
+		}
 		if _, status, err := g.CallVerified(t.Context(), name, args, p, ""); status != 200 || err != nil {
 			t.Fatalf("verified space request: %d %v", status, err)
 		}
