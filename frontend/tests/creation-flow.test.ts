@@ -89,6 +89,21 @@ function fixture(medium: 'image' | 'video' = 'image') {
   return { op, overrides, context, calls, deps, data }
 }
 
+test('video: references are read only, confined to personal MOSS output, never return prompts or paths', async () => {
+  const { op, overrides, calls } = fixture('video')
+  assert.deepEqual(await op({ action: 'references' }), [])
+  overrides['project.creation_space'] = () => ({ state: 'ready', project_id: project })
+  const item = { project_id: project, engine: 'moss-image', status: 'completed', task_id: imageId, prompt }
+  overrides['image.list'] = () => ({ tasks: [item] })
+  const output = { artifact_id: 'art-0123456789abcdef', sha256: hash, index: 0, size_bytes: 8 }
+  overrides['image.result'] = () => ({ ...item, ...output, received_count: 1, outputs: [output] })
+  assert.deepEqual(await op({ action: 'references' }), [{ taskId: imageId, sha256: hash }])
+  item.project_id = 'different'
+  await assert.rejects(op({ action: 'references' }), /REFERENCE_MISMATCH/)
+  await assert.rejects(op({ action: 'references', projectId: project }), /INVALID_CREATION_FIELD/)
+  assert.ok(calls.every(([, args]) => args.action !== 'ensure'))
+})
+
 test('image: only user submission ensures, exact key survives reload; cancellation is not instant success', async () => {
   const { op, overrides, calls, data } = fixture()
   await op({ action: 'history' })

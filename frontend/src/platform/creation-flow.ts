@@ -57,6 +57,28 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     fields(input, ['action'])
     return (await deps.catalog(medium)).filter(c => supported(medium, c))
   }
+  if (action === 'references' && medium === 'video') {
+    fields(input, ['action'])
+    const spaceNow = await space.lookup()
+    if (spaceNow.state !== 'ready') return []
+    const project = spaceNow.projectID
+    const records = record(await call('image.list', {
+      project_id: project, engine: 'moss-image', status: 'completed', offset: 0, limit: 6
+    }, project))
+    if (records.isError || records.error || !Array.isArray(records.tasks) || records.tasks.length > 6) {
+      throw new Error('INVALID_REFERENCE_LIST')
+    }
+    const choices = []
+    for (const item of records.tasks) {
+      const task = record(item)
+      if (task.project_id !== project || task.engine !== 'moss-image' || task.status !== 'completed' ||
+          !validTask('image', task.task_id)) throw new Error('REFERENCE_MISMATCH')
+      const source = record(await call('image.result', { task_id: task.task_id }, project))
+      const { outputs } = resultSummary('image', source, project, task.task_id)
+      if (outputs.length === 1) choices.push({ taskId: task.task_id, sha256: outputs[0].sha256 })
+    }
+    return choices
+  }
   if (action === 'history') {
     fields(input, ['action', 'offset', 'limit'])
     const page = await space.history(medium, input.offset as number | undefined, input.limit as number | undefined)
