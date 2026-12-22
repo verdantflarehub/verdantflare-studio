@@ -29,3 +29,11 @@ test('AppIcon renders dedicated Midjourney and APIMart brand marks', async () =>
   assert.ok(channelIconSfc.includes("brand === 'brand:midjourney'"), 'ChannelBrandIcon must draw brand:midjourney')
   assert.ok(channelIconSfc.includes("brand === 'brand:apimart'"), 'ChannelBrandIcon must draw brand:apimart')
 })
+
+test('AppIcon renders dedicated Jimeng official brand mark', async () => {
+  const iconSfc = await readFile(new URL('../src/app-center/AppIcon.vue', import.meta.url), 'utf8')
+  assert.ok(iconSfc.includes("import jimengLogo from '../assets/jimeng.svg'"), 'must import jimeng logo')
+  assert.ok(iconSfc.includes("iconRef === 'brand:jimeng'"), 'must handle brand:jimeng')
+  const jimengSvg = await readFile(new URL('../src/assets/jimeng.svg', import.meta.url), 'utf8')
+  assert.ok(jimengSvg.includes('<svg') && jimengSvg.includes('#27B2F0'), 'jimeng svg must be valid')
+})

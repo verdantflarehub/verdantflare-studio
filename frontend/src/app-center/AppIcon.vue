@@ -2,6 +2,7 @@
 import { computed, useId } from 'vue'
 import { vfLogo, brandPaths } from '../pages/brands'
 import higgsfieldLogo from '../assets/higgsfield.svg'
+import jimengLogo from '../assets/jimeng.svg'
 import falLogo from '../assets/fal.png'
 import blenderLogo from '../assets/blender.svg'
 import comfyuiLogo from '../assets/comfyui.svg'
@@ -24,6 +25,7 @@ const path = computed(() => props.iconRef && Object.hasOwn(paths, props.iconRef)
   >
     <img v-if="iconRef === 'brand:vf'" :src="vfLogo" alt="" />
     <img v-else-if="iconRef === 'brand:higgsfield'" :src="higgsfieldLogo" alt="" />
+    <img v-else-if="iconRef === 'brand:jimeng'" :src="jimengLogo" alt="" />
     <img v-else-if="iconRef === 'brand:fal'" :src="falLogo" alt="" />
     <img v-else-if="iconRef === 'brand:blender'" :src="blenderLogo" alt="" />
     <img v-else-if="iconRef === 'brand:comfyui'" :src="comfyuiLogo" alt="" />
