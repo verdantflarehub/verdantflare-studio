@@ -95,6 +95,8 @@ const actorScope = computed(() => !identity.connected ? '' : JSON.stringify([ide
   [...(identity.identity.roles ?? [])].sort(), [...(identity.identity.scopes ?? [])].sort()]))
 const visible = computed(() => props.active && !workspaceId.value && ['resolved', 'ready'].includes(state.value))
 const ownsBreadcrumb = computed(() => visible.value && dashboardOwnsBreadcrumb(currentAppId.value, currentAppPath.value))
+const mediaCreator = computed(() => visible.value && currentAppPath.value.split('?')[0] === '/studio'
+  && ['image-mcp', 'video-mcp', 'speech-mcp'].includes(currentAppId.value ?? ''))
 const workspaceIdentity = shallowRef<{ sessionId: string; installationId: string; appId: string; name: string }>()
 const currentWorkspace = computed(() => workspaceId.value && workspaceIdentity.value?.sessionId === workspaceId.value
   && workspaceIdentity.value.installationId === props.installationId ? workspaceIdentity.value : undefined)
@@ -385,7 +387,7 @@ onBeforeUnmount(() => { clearSkeletonTimer(); revision++; pending?.abort(); void
 </script>
 
 <template>
-  <main v-show="active" class="main embed-active" :class="{ 'workspace-active': Boolean(workspaceId) }">
+  <main v-show="active" class="main embed-active" :class="{ 'workspace-active': Boolean(workspaceId), 'media-creator': mediaCreator }">
     <div class="workspace">
       <slot name="notice" />
       <div v-if="showHostBreadcrumb" class="dashboard-context"><nav class="dashboard-breadcrumb" aria-label="面包屑">
@@ -424,6 +426,15 @@ onBeforeUnmount(() => { clearSkeletonTimer(); revision++; pending?.abort(); void
 .dashboard-context{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:6px}.dashboard-context .dashboard-breadcrumb{margin:0}
 .main.embed-active.workspace-active {
   padding: 16px 24px 16px 24px;
+}
+@media (min-width: 921px) {
+  .main.embed-active.media-creator {
+    /* The dashboard lays out its own header inside the remaining height. */
+    --creator-top: 24px;
+    --creator-bottom: 12px;
+    --vf-creator-height: calc(100dvh - var(--creator-top) - var(--creator-bottom));
+    padding-block: var(--creator-top) var(--creator-bottom);
+  }
 }
 .dashboard-breadcrumb {
   display: flex;
