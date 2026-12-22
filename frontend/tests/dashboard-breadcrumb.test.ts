@@ -39,6 +39,8 @@ test('Project lists, searches and fixed objects own one complete breadcrumb', ()
 })
 
 test('other applications, fallback routes and invalid navigation keep host breadcrumb', () => {
+  assert.equal(dashboardOwnsBreadcrumb('jimeng', '/'), true)
+  assert.deepEqual(dashboardSubrouteBreadcrumb('jimeng', '/'), [])
   for (const app of [undefined, 'resources', 'network', 'viewer', 'tryon', 'world']) assert.equal(dashboardOwnsBreadcrumb(app, '/projects'), false)
   for (const path of [undefined, '/', '/workspace', '/create', '//outside.invalid/projects', '/projects#fragment', '/projects-extra', ['projects']]) assert.equal(dashboardOwnsBreadcrumb('project', path), false)
 })

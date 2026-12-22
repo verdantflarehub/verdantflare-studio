@@ -121,6 +121,7 @@ function matchesSegmentPrefix(pathname: string, prefixes: ReadonlySet<string>): 
 
 /** Project and World own their complete internal breadcrumb trails across their route spaces. */
 export function dashboardOwnsBreadcrumb(appId: string | undefined, value: unknown): boolean {
+  if (appId === 'jimeng') return true
   if (appId !== 'project' && appId !== 'world') return false
   try {
     const pathname = new URL(dashboardRoutePath(value), 'https://app.invalid').pathname
