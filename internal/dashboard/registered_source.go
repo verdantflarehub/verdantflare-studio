@@ -720,7 +720,7 @@ func (s *RegisteredSource) Lookup(ctx context.Context, actor Actor, id string) (
 		}
 		release = reconciled.effective
 		declaration = reconciled.declaration
-		grantDevCreation(actor, id, &release, declaration)
+
 	} else {
 		release = cloneRegisteredRelease(*matched)
 		data, _, fetchErr := s.fetch(ctx, actor, release.Backend, "GET", release.Backend.DeclarationPath, nil, 64<<10, "application/json")
@@ -763,7 +763,7 @@ func (s *RegisteredSource) Lookup(ctx context.Context, actor Actor, id string) (
 		Grants: slices.Clone(release.Grants), Rules: rules, Backend: &backendCopy,
 	}
 	binding.InstallationRevision = installed.Revision
-	binding.ReleaseRevision = releaseRevision(release)
+	bindCreationGrants(actor, &binding, release)
 	// Editing workspaces require the current manage permission. Removing it
 	// changes the binding and retires any previously opened workspace.
 	if installed.CanManage && len(release.InstanceEntries) > 0 {
@@ -776,7 +776,7 @@ func (s *RegisteredSource) Lookup(ctx context.Context, actor Actor, id string) (
 	}
 	// The full installation revision and reconciled release revision invalidate
 	// sessions after management operations or rolling package updates.
-	binding.Revision = sum([]byte(revision + ":" + binding.ReleaseRevision + ":" + fmtRevision(installed.Revision)))
+	binding.Revision = sum([]byte(binding.Revision + ":" + binding.ReleaseRevision + ":" + fmtRevision(installed.Revision)))
 	if _, err = validate(actor, binding, id); err != nil {
 		return Binding{}, err
 	}

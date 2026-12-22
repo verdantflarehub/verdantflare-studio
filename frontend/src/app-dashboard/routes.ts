@@ -164,6 +164,9 @@ export function dashboardSubrouteBreadcrumb(appId: string | undefined, value: un
   } catch { return [] }
   const segments = pathname.split('/').filter(Boolean)
   if (segments.length === 0) return []
+  if ((appId === 'image-mcp' || appId === 'video-mcp') && segments.length === 1 && segments[0] === 'studio') {
+    return [{ label: '创建与编辑' }]
+  }
   return segments.map((segment, index) => {
     const decoded = decodeBreadcrumbSegment(segment)
     const isLast = index === segments.length - 1

@@ -11,6 +11,17 @@ import (
 
 var creationDevVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+-dev\.[1-9][0-9]*$`)
 
+// A per-actor permission changes the session binding, never the release
+// revision shared by AppCenter and OpenChecked. Do not mutate either cache.
+func bindCreationGrants(actor Actor, binding *Binding, release RegisteredRelease) {
+	binding.ReleaseRevision = releaseRevision(release)
+	grantDevCreation(actor, binding.InstallationID, &release, binding.Declaration)
+	if !slices.Equal(binding.Grants, release.Grants) {
+		binding.Grants = release.Grants
+		binding.Revision = sum([]byte(binding.Revision + ":" + releaseRevision(release)))
+	}
+}
+
 // A temporary platform grant for one user and exact, verified in-cluster
 // bundle. Never mutate the shared probe cache or grant an app API rule.
 func grantDevCreation(actor Actor, id string, release *RegisteredRelease, declaration Declaration) {

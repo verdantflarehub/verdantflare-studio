@@ -43,6 +43,11 @@ func TestDevCreationPinIsBoundToActorAndVerifiedBundle(t *testing.T) {
 			case "not-optional":
 				decl.Dashboard.OptionalCapabilities = nil
 			}
+			binding := Binding{InstallationID: id, Revision: "registry", Declaration: decl, Grants: base.Grants}
+			bindCreationGrants(actor, &binding, base)
+			if binding.ReleaseRevision != releaseRevision(base) || (binding.Revision != "registry") != (test == "exact") {
+				t.Fatalf("AppCenter release or per-user session revision mismatch: %s", test)
+			}
 			release := base
 			grantDevCreation(actor, id, &release, decl)
 			if slices.Contains(release.Grants, cap) != (test == "exact") || slices.Contains(base.Grants, cap) {

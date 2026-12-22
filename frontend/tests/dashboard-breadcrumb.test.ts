@@ -85,6 +85,9 @@ test('host subroute breadcrumbs provide return links for non-self-owned dashboar
   assert.deepEqual(dashboardSubrouteBreadcrumb('image-mcp', '/tasks'), [
     { label: '任务' },
   ])
+  for (const app of ['image-mcp', 'video-mcp']) {
+    assert.deepEqual(dashboardSubrouteBreadcrumb(app, '/studio'), [{ label: '创建与编辑' }])
+  }
   assert.deepEqual(dashboardSubrouteBreadcrumb('image-mcp', '/models'), [
     { label: '模型' },
   ])
