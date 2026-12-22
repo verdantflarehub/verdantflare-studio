@@ -55,7 +55,11 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
   const action = input.action
   if (action === 'catalog') {
     fields(input, ['action'])
-    return (await deps.catalog(medium)).filter(c => supported(medium, c))
+    return (await deps.catalog(medium)).map(c => supported(medium, c) ? c :
+      { ...c, acceptsUpload: false, personalBlockers: [
+        c.readiness === 'catalog_only' ? '仅目录 · 暂不可提交' : c.personalBlockers.includes('渠道未确认启用')
+          ? '渠道尚未确认启用' : '个人空间尚未开放此渠道'
+      ] })
   }
   if (action === 'references' && medium === 'video') {
     fields(input, ['action'])

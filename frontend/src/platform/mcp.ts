@@ -3,6 +3,7 @@ import { isMockEnabled } from '../mocks/config'
 import { readCreationCatalog } from './creation-catalog'
 import { creationSpaceClient } from './creation-space'
 import { runCreation } from './creation-flow'
+import { runMusicCreation } from './creation-music'
 import { runSpeechCreation } from './creation-speech'
 import type { AppContext, Json } from '../app-dashboard/types'
 
@@ -84,9 +85,9 @@ export function loadCreationCatalog(medium: 'image' | 'video') {
 
 export const personalCreation = creationSpaceClient(callTool, listWebMCPTools)
 
-export async function callDashboardCreation(name: 'image.creation' | 'video.creation' | 'speech.creation', input: Json,
+export async function callDashboardCreation(name: 'image.creation' | 'video.creation' | 'speech.creation' | 'music.creation', input: Json,
   context: AppContext, signal: AbortSignal, authorize: () => Promise<void>, pick: () => Promise<File>): Promise<Json> {
-  const medium = name === 'image.creation' ? 'image' : name === 'video.creation' ? 'video' : 'speech'
+  const medium = name === 'image.creation' ? 'image' : name === 'video.creation' ? 'video' : name === 'music.creation' ? 'music' : 'speech'
   function active() {
     if (signal.aborted || isMockEnabled() || context.appId !== medium + '-mcp' ||
         new URLSearchParams(location.search).get('host') === 'desktop') throw new Error('CAPABILITY_DENIED')
@@ -107,6 +108,18 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
     return listWebMCPTools()
   }
   const space = creationSpaceClient(call, list)
+  if (medium === 'music') {
+    const result = await runMusicCreation(input, {
+      space, call, list, storage: localStorage, uuid: uuidv7,
+      scope: 'vf.song.v1:' + JSON.stringify([context.stationId, context.organizationId, context.userId, context.installationId]),
+      async lock<T>(name: string, op: () => Promise<T>): Promise<T> {
+        return navigator.locks.request(name, async () => op())
+      }
+    })
+    await authorize()
+    active()
+    return JSON.parse(JSON.stringify(result)) as Json
+  }
   if (medium === 'speech') {
     const result = await runSpeechCreation(input, {
       space, call, pick, context, uuid: uuidv7, storage: localStorage,
@@ -128,7 +141,7 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
   const response = await runCreation(medium, input, {
     context, storage: localStorage, uuid: uuidv7, pick, call,
     space,
-    catalog: type => readCreationCatalog(type, list, call),
+    catalog: type => readCreationCatalog(type, list, call, true),
     async lock<T>(scope: string, op: () => Promise<T>): Promise<T> {
       if (!navigator.locks) throw new Error('RECOVERY_STORAGE_UNAVAILABLE')
       return navigator.locks.request(scope, { ifAvailable: true }, async lock => {

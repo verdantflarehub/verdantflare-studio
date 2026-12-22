@@ -11,7 +11,7 @@ import (
 func TestDevCreationPinIsBoundToActorAndVerifiedBundle(t *testing.T) {
 	old := buildinfo.Version
 	t.Cleanup(func() { buildinfo.Version = old })
-	for _, medium := range []string{"image", "video", "speech"} {
+	for _, medium := range []string{"image", "video", "speech", "music"} {
 		app := medium + "-mcp"
 		cap := medium + ".creation"
 		pin := sum([]byte(strings.Join([]string{"s", "o", "u", "install", app, "1.0.0", "decl", "assets"}, "\x00")))

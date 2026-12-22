@@ -96,7 +96,7 @@ const actorScope = computed(() => !identity.connected ? '' : JSON.stringify([ide
 const visible = computed(() => props.active && !workspaceId.value && ['resolved', 'ready'].includes(state.value))
 const ownsBreadcrumb = computed(() => visible.value && dashboardOwnsBreadcrumb(currentAppId.value, currentAppPath.value))
 const mediaCreator = computed(() => visible.value && currentAppPath.value.split('?')[0] === '/studio'
-  && ['image-mcp', 'video-mcp', 'speech-mcp'].includes(currentAppId.value ?? ''))
+  && ['image-mcp', 'video-mcp', 'speech-mcp', 'music-mcp'].includes(currentAppId.value ?? ''))
 const workspaceIdentity = shallowRef<{ sessionId: string; installationId: string; appId: string; name: string }>()
 const currentWorkspace = computed(() => workspaceId.value && workspaceIdentity.value?.sessionId === workspaceId.value
   && workspaceIdentity.value.installationId === props.installationId ? workspaceIdentity.value : undefined)
@@ -209,7 +209,7 @@ function createDashboardBinding(opened: OpenedDashboard) {
     requestApp: (input, signal) => recovery.runRequest(sid => client!.request(sid, input, signal), signal),
     async callCapability(name, input, signal) {
       if (name === 'files.read') return files.read(input, signal)
-      if (name === 'image.creation' || name === 'video.creation' || name === 'speech.creation') {
+      if (name === 'image.creation' || name === 'video.creation' || name === 'speech.creation' || name === 'music.creation') {
         return callDashboardCreation(name, input, opened.context, signal,
           () => authorizeCapability(name, signal), () => pickCreationReference(signal, name === 'speech.creation'))
       }

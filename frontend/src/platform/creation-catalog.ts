@@ -7,6 +7,12 @@ export interface CreationCandidate {
   model: string
   label: string
   mode: 'generate' | 'reference_to_video'
+  revision?: string
+  endpoint?: string
+  capability?: string
+  operations?: string[]
+  summary?: string
+  promptLimit?: number
   readiness: string
   aspectRatios: string[]
   resolutions: string[]
@@ -65,7 +71,8 @@ function range(bounds: Row[]): CreationCandidate['seconds'] {
 export async function readCreationCatalog(
   medium: Medium,
   list: () => Promise<unknown[]>,
-  call: (name: string, args: Row) => Promise<unknown>
+  call: (name: string, args: Row) => Promise<unknown>,
+  includeDirectory = false
 ): Promise<CreationCandidate[]> {
   const tools = new Map<string, Row>()
   for (const entry of (await list()).map(row)) {
@@ -120,7 +127,9 @@ export async function readCreationCatalog(
         modes.push('generate')
       }
       // Legacy image engines may expose names but no generation modes.
-      if ((modes.length || !image) && !modes.includes(mode)) continue
+      if (!includeDirectory && (modes.length || !image) && !modes.includes(mode)) continue
+      const operations = strings(entry.operations)
+      if (image && operations.length && !operations.some(o => ['image.generate','image.edit','generate','edit'].includes(o))) continue
       const specific = catalog.size === 1 ? { ...item, ...entry } : entry
       const limits = { ...row(specific.limits), ...row(row(specific.mode_constraints)[mode]) }
       const reasons = [...blockers]
@@ -157,11 +166,19 @@ export async function readCreationCatalog(
         ? range([bounds, row(limits.duration_seconds), ...fields.map(f => row(f.duration_seconds))])
         : undefined
       if (!image && !seconds) reasons.push('缺少可用时长')
+      const props = row(row(item.parameter_schema).properties)
+      const promptMax = [row(props.prompt).maxLength, limits.max_prompt_chars, ...fields.map(f => row(f.prompt).maxLength)]
+        .filter((v): v is number => Number.isSafeInteger(v) && Number(v)>0)
       result.push({
+        ...(includeDirectory ? {
+          operations: modes.length ? modes : operations, endpoint: text(specific.endpoint_id), capability: text(specific.capability_id),
+          summary: text(entry.input_summary) || text(item.input_summary),
+          promptLimit: promptMax.length ? Math.min(...promptMax) : 2000
+        } : {}),
         provider: text(entry.provider) || text(item.provider) || text(item.channel_name) || text(item.channel) || path,
-        path, model, label: text(entry.display_name) || model, mode, readiness,
+        path, model, label: text(entry.display_name) || text(specific.display_name) || model, mode, readiness,
         aspectRatios: options('aspect_ratios', 'aspect_ratio'),
-        resolutions: options('resolutions', 'resolution'),
+        resolutions: options('resolutions', 'resolution').length || !includeDirectory ? options('resolutions', 'resolution') : strings(specific.output_resolutions),
         qualityProfiles: options('quality_profiles', 'quality_profile'),
         seconds, referenceCount: references, personalBlockers: reasons,
         ...(nativeMJ && specific.native_candidates === 4 && specific.budget_unit === 'gpu_minutes'
@@ -172,5 +189,50 @@ export async function readCreationCatalog(
       })
     }
   }
+  if (includeDirectory) {
+    supplement(reply, result, image)
+    // Bind the draft to the exact public constraints rather than the label.
+    await Promise.all(result.map(async item => {
+      const data = new TextEncoder().encode(JSON.stringify(item))
+      const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', data))
+      item.revision = Array.from(bytes, x => x.toString(16).padStart(2, '0')).join('')
+    }))
+  }
   return result
+}
+
+// Non-submittable endpoints are *descriptions*, not alternative execution paths.
+// Only project public display fields. Do not pass adapter URLs or raw schemas to apps.
+function supplement(reply: Row, result: CreationCandidate[], image: boolean) {
+  if (image) return
+  const channels = row(reply.channel_capabilities ?? row(reply.catalog).channel_capabilities)
+  for (const [path, raw] of Object.entries(channels)) {
+    const entries = row(raw).capabilities
+    if (!Array.isArray(entries)) continue
+    for (const cap of entries.map(row)) {
+      const model = text(cap.model_id)
+      const endpoint = text(cap.endpoint_id) || text(cap.capability_id)
+      if (!model || !endpoint) continue
+      const match = result.find(c => c.path === path &&
+        (c.endpoint === endpoint || (c.capability && c.capability === cap.capability_id) ||
+          (!cap.endpoint_id && c.model === model)))
+      if (match) {
+        if (!match.summary) match.summary = text(cap.input_summary)
+        if (!match.endpoint) match.endpoint = endpoint
+        continue
+      }
+      const props = row(row(cap.parameter_schema).properties)
+      const operation = text(cap.operation).split('.').at(-1) || ''
+      result.push({
+        provider: path, path, model, label: text(cap.display_name) || model,
+        mode: 'reference_to_video', operations: [operation], endpoint,
+        summary: text(cap.input_summary), readiness: text(cap.execution_state),
+        aspectRatios: strings(row(props.aspect_ratio).enum ?? cap.aspect_ratios),
+        resolutions: strings(cap.output_resolutions ?? row(props.resolution).enum),
+        qualityProfiles: [], seconds: range([row(props.duration_seconds), row(cap.duration_seconds)]),
+        referenceCount: 0, acceptsUpload: false,
+        personalBlockers: [cap.execution_state === 'catalog_only' ? '仅目录 · 暂不可提交' : '个人空间尚未开放此操作']
+      })
+    }
+  }
 }

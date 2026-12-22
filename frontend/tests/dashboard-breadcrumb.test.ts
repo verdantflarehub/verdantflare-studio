@@ -83,7 +83,7 @@ test('World owns complete trails across all valid domain, gallery, collection, r
 test('media tabs and self-rendered task titles never get a second host trail', () => {
   for (const app of ['image-mcp', 'video-mcp', 'speech-mcp', 'music-mcp']) {
     const paths = ['/', '/tasks', '/models', '/mcp?view=tools']
-    if (app !== 'music-mcp') paths.push('/studio')
+    paths.push('/studio')
     if (app !== 'image-mcp') paths.push('/tasks/task_123', '/tasks/task-123?from=history')
     if (app === 'video-mcp') paths.push('/dashboard/tasks/task_123')
     for (const path of paths) {

@@ -202,10 +202,11 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
     capabilities: Object.freeze({ call: async (name: string, input: Json, options?: { signal?: AbortSignal }) => {
       grant(id(name))
       const body = jsonCopy(input)
-      if (name === 'image.creation' || name === 'video.creation' || name === 'speech.creation') {
+      if (name === 'image.creation' || name === 'video.creation' || name === 'speech.creation' || name === 'music.creation') {
         if (name !== (launch.appId === 'image-mcp' ? 'image.creation' :
           launch.appId === 'video-mcp' ? 'video.creation' :
-          launch.appId === 'speech-mcp' ? 'speech.creation' : '')) fail('CAPABILITY_DENIED')
+          launch.appId === 'speech-mcp' ? 'speech.creation' :
+          launch.appId === 'music-mcp' ? 'music.creation' : '')) fail('CAPABILITY_DENIED')
         if (!body || typeof body !== 'object' || Array.isArray(body)) return fail('INVALID_CREATION_ACTION')
         if ((body.action === 'submit' || body.action === 'cancel' || body.action === 'import') && !adapters.hasUserActivation()) fail('USER_ACTIVATION_REQUIRED')
         const ref = body.reference

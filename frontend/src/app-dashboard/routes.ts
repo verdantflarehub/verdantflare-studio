@@ -129,7 +129,7 @@ export function dashboardOwnsBreadcrumb(appId: string | undefined, value: unknow
     const pathname = dashboardRoutePath(value).split('?')[0]
     if (mediaDashboards.has(appId)) {
       if (/^\/(?:tasks|models|mcp)?$/.test(pathname)) return true
-      if (pathname === '/studio') return appId !== 'music-mcp'
+      if (pathname === '/studio') return true
       // Embedded Image hides its own trail. The other task views include the task title and list link.
       if (appId === 'image-mcp') return false
       return /^\/tasks\/[^/]+$/.test(pathname)

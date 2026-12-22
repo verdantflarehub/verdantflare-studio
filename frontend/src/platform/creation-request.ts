@@ -31,14 +31,16 @@ export function supported(medium: Medium, option: CreationCandidate) {
 export function creationInput(medium: Medium, input: Row, catalog: CreationCandidate[]) {
   const image = medium === 'image'
   const mj = image && input.path === 'midjourney'
-  fields(input, ['action', 'intentId', 'prompt', 'model', 'path', 'aspectRatio', 'reference',
+  fields(input, ['action', 'intentId', 'revision', 'prompt', 'model', 'path', 'aspectRatio', 'reference',
     ...(mj ? ['budgetLimit'] : image ? ['resolution'] : ['durationSeconds', 'qualityProfile'])])
   const options = catalog.filter(c => c.path === input.path && c.model === input.model)
   const option = options[0]
   if (options.length !== 1 || option.personalBlockers.length || !supported(medium, option)) {
     throw new Error('CREATION_UNAVAILABLE')
   }
+  if (input.revision !== undefined && input.revision !== option.revision) throw new Error('CREATION_OPTIONS_CHANGED')
   if (typeof input.prompt !== 'string' || !input.prompt.trim()) throw new Error('PROMPT_REQUIRED')
+  if (option.promptLimit && input.prompt.length > option.promptLimit) throw new Error('PROMPT_TOO_LONG')
   const args: Row = {
     model: option.model, prompt: input.prompt, aspect_ratio: selected(input.aspectRatio, option.aspectRatios)
   }
