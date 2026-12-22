@@ -80,14 +80,35 @@ test('World owns complete trails across all valid domain, gallery, collection, r
   }
 })
 
-test('host subroute breadcrumbs provide return links for non-self-owned dashboard apps', () => {
-  for (const app of ['image-mcp', 'video-mcp', 'speech-mcp']) {
-    for (const path of ['/', '/tasks', '/studio', '/models', '/mcp']) {
+test('media tabs and self-rendered task titles never get a second host trail', () => {
+  for (const app of ['image-mcp', 'video-mcp', 'speech-mcp', 'music-mcp']) {
+    const paths = ['/', '/tasks', '/models', '/mcp?view=tools']
+    if (app !== 'music-mcp') paths.push('/studio')
+    if (app !== 'image-mcp') paths.push('/tasks/task_123', '/tasks/task-123?from=history')
+    if (app === 'video-mcp') paths.push('/dashboard/tasks/task_123')
+    for (const path of paths) {
+      assert.equal(dashboardOwnsBreadcrumb(app, path), true, app + path)
+      assert.deepEqual(dashboardSubrouteBreadcrumb(app, path), [], app + path)
+    }
+    for (const path of ['/tasks-other/1', '/tasks/1/extra', '/models/1', '/tasks/%2F', '/tasks/../mcp', '//outside.invalid/tasks', '/tasks/1#bad', ['tasks']]) {
+      assert.equal(dashboardOwnsBreadcrumb(app, path), false, app + String(path))
+    }
+  }
+})
+
+test('the reconstruction page owns its trail in World MCP and World', () => {
+  for (const app of ['world-mcp', 'world']) {
+    for (const path of ['/', '/reconstruct-jobs', '/reconstruct-jobs?job=1']) {
       assert.equal(dashboardOwnsBreadcrumb(app, path), true)
       assert.deepEqual(dashboardSubrouteBreadcrumb(app, path), [])
     }
-    assert.equal(dashboardOwnsBreadcrumb(app, '/tasks/task_123'), false)
+    assert.equal(dashboardOwnsBreadcrumb(app, '/reconstruct-jobs-other'), false)
   }
+  assert.equal(dashboardOwnsBreadcrumb('world-mcp', '/character'), false)
+})
+
+test('host subroute breadcrumbs provide return links for non-self-owned dashboard apps', () => {
+  assert.equal(dashboardOwnsBreadcrumb('image-mcp', '/tasks/task_123'), false)
   assert.deepEqual(dashboardSubrouteBreadcrumb('image-mcp', '/tasks/task_123'), [
     { label: '任务', location: { path: '/apps/image-mcp/tasks', query: {} } },
     { label: 'task_123' },

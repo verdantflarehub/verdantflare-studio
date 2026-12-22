@@ -119,20 +119,27 @@ function matchesSegmentPrefix(pathname: string, prefixes: ReadonlySet<string>): 
   return first.length > 0 && prefixes.has(first) && (pathname === '/' + first || pathname.startsWith('/' + first + '/'))
 }
 
-/** Project and World own their complete internal breadcrumb trails across their route spaces. */
+const mediaDashboards = new Set(['image-mcp', 'video-mcp', 'speech-mcp', 'music-mcp'])
+
+/** Only suppress the host on routes where the visible dashboard takes over navigation. */
 export function dashboardOwnsBreadcrumb(appId: string | undefined, value: unknown): boolean {
   if (appId === 'jimeng') return true
-  if (appId === 'image-mcp' || appId === 'video-mcp' || appId === 'speech-mcp') {
-    try { return /^\/(?:tasks|studio|models|mcp)?$/.test(dashboardRoutePath(value).split('?')[0]) }
-    catch { return false }
-  }
-  if (appId !== 'project' && appId !== 'world') return false
+  if (!appId) return false
   try {
-    const pathname = new URL(dashboardRoutePath(value), 'https://app.invalid').pathname
-    if (appId === 'world') {
-      return pathname === '/' || pathname === '/publish' || pathname.startsWith('/item/') || matchesSegmentPrefix(pathname, worldOwnedBreadcrumbPrefixes)
+    const pathname = dashboardRoutePath(value).split('?')[0]
+    if (mediaDashboards.has(appId)) {
+      if (/^\/(?:tasks|models|mcp)?$/.test(pathname)) return true
+      if (pathname === '/studio') return appId !== 'music-mcp'
+      // Embedded Image hides its own trail. The other task views include the task title and list link.
+      if (appId === 'image-mcp') return false
+      return /^\/tasks\/[^/]+$/.test(pathname)
+        || (appId === 'video-mcp' && /^\/dashboard\/tasks\/[^/]+$/.test(pathname))
     }
-    return pathname === '/projects' || matchesSegmentPrefix(pathname, projectCategories)
+    if (appId === 'world-mcp') return pathname === '/' || pathname === '/reconstruct-jobs'
+    if (appId === 'world') {
+      return pathname === '/' || pathname === '/reconstruct-jobs' || pathname === '/publish' || pathname.startsWith('/item/') || matchesSegmentPrefix(pathname, worldOwnedBreadcrumbPrefixes)
+    }
+    return appId === 'project' && (pathname === '/projects' || matchesSegmentPrefix(pathname, projectCategories))
   } catch { return false }
 }
 
