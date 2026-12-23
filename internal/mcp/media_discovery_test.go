@@ -74,7 +74,11 @@ func TestMediaDiscovery(t *testing.T) {
 }
 
 func TestGeneratedMediaHandoffGuidance(t *testing.T) {
-	for _, rule := range []string{"VF-generated images and videos", "Studio preview links", "Never download", "resume server-side only"} {
+	for _, rule := range []string{
+		"Studio preview links by default", "fixed references", "resume server-side only",
+		"do not download, relay or re-upload", "explicitly requests a download or export",
+		"authorized tools", "only the requested files",
+	} {
 		if !strings.Contains(ProjectArchiveInstructions, rule) {
 			t.Fatalf("missing initialization rule %q", rule)
 		}
@@ -82,8 +86,8 @@ func TestGeneratedMediaHandoffGuidance(t *testing.T) {
 	g := NewGatewayWithClient(nil)
 	schema := map[string]any{"type": "object"}
 	cases := []struct{ domain, name, query, original, exact, short string }{
-		{"image", "image.result", "出图", "Returns a download path.", "Do not fetch download URLs", "不下载"},
-		{"video", "video.result", "", "Returns download URLs.", "Do not fetch download URLs", "Studio previews"},
+		{"image", "image.result", "出图", "Returns a download path.", "on explicit user request only", "用户明确要求下载或导出"},
+		{"video", "video.result", "", "Returns download URLs.", "on explicit user request only", "never for handoff or recovery"},
 		{"video", "video.import_prepare", "图生视频", "Prepare a resumable upload.", "Never fall back", "不得转本地上传"},
 		{"video", "video.import_status", "图生视频", "Read upload status.", "Resume the same server import", "禁止客户端补传"},
 	}

@@ -15,7 +15,7 @@ func generatedMediaHint(name string) string {
 	case "project.production_read":
 		return "For an archived shot verify production.file_id and return the top-level playback_url as a clickable Studio link."
 	case "image.result", "video.result":
-		return "For VF outputs use references and Studio previews only. Do not fetch download URLs."
+		return "Use fixed references and Studio previews by default. Allow authorized download or export on explicit user request only, never for handoff or recovery."
 	case "video.import_prepare":
 		return "For MOSS pass image_task_id and source_content_ref together. Never fall back to a client upload."
 	case "video.import_status":
@@ -39,7 +39,7 @@ func mediaDiscoveryHints(query string) map[string]string {
 			"image.capabilities":     check,
 			"image.create":           frame,
 			"image.status":           "用原任务号查进度。",
-			"image.result":           "原图留在 VF，保留项目、任务和版本。只交付 Studio 预览链接，不下载。",
+			"image.result":           "保留项目、任务和原图版本，默认交付 Studio 预览链接。用户明确要求下载或导出时，按权限交付指定文件，不能用于制作中转。",
 		}
 	case "出视频", "生成视频", "制作视频", "文生视频", "拍视频":
 		return map[string]string{
