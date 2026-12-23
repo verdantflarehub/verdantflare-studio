@@ -68,7 +68,7 @@ func (s *Server) mcpHandler(c *gin.Context) {
 	lite := standard && len(catalog) == 0
 	var directory mcp.PortableToolDirectory
 	var meta map[string]any
-	instructions := mcp.ProjectArchiveInstructions
+	instructions := mcp.CreationModes + "\n" + mcp.ProjectArchiveInstructions
 	if lite {
 		instructions += " Use studio.discover_tools to find additional Studio tools and exact schemas, then studio.invoke_tool with name and arguments. Check before running writes or paid operations."
 	}
@@ -251,7 +251,7 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		if actor != nil && status == 200 {
 			body, _ := result.(map[string]any)
 			if failed, present := body["isError"]; !present || failed == false {
-				if lite && (name == "video.production_shoot" || name == "project.production_read") {
+				if lite && (name == "video.production_shoot" || name == "project.production_read" || name == "video.status" || name == "video.result") {
 					result = mcp.AddShotLink(actor.Resource, name, args, result)
 				}
 				actor.RecordCall(ctx)

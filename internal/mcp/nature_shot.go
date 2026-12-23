@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
@@ -18,7 +19,7 @@ const natureFrame = "nature_first_frame"
 var ErrNatureFrame = errors.New("nature_first_frame requires the complete Studio route and image.create with only project_id and prompt; do not retry via an operator")
 
 const rehearsalWorkflow = `先 project.production_read 取当版。导演用 project.skill_guide 传 stage=plan 和原创意 problem，锁定项放 locked。按未决交付选岗，逐题查一条方法，命中后看反例再采用。具体取舍才用 consult，带原问题和取舍证据。引用不算独立会诊。
-只排演用 project.production_apply action=rehearse，shot 不带 frame 和 start_check。新镜建议显式 duration_seconds=15，B1 起连续覆盖 [0,360)，最多六拍，旧稿无时长按 6 秒。decisions 用同版 role、ref、field、reason，beats 可标 beat_id。单镜执行核首帧或首尾连续性，带同版依据。交回文字稿和采用位置，停在排演，不出图或视频。`
+只排演用 project.production_apply action=rehearse，shot 不带 frame 和 start_check。优先按指定时长写 duration_seconds，B1 起按 24fps 连续覆盖全段。6 秒为 [0,144)，未指定时建议 15 秒 [0,360)，最多六拍，旧稿无时长按 6 秒。decisions 用同版 role、ref、field、reason，beats 可标 beat_id。单镜执行核首帧或首尾连续性，带同版依据。仅委托排演时交回文字稿和采用位置，停在排演。委托实拍时继续正式流程。`
 
 const natureWorkflow = rehearsalWorkflow + `
 正式横版自然镜头限 4 至 15 秒，先核实免费 MOSS、H3 和可写 creative_video 项目。只要图或其他片型不走此流程。
@@ -66,6 +67,37 @@ func IsShotFallback(name string, args map[string]any) bool {
 	return false
 }
 
+// Only use a returned, matching task ID as a single Studio route segment.
+// A task page is not a formal shot archive or a signed provider URL.
+var videoTaskID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
+
+func directVideoTask(args, data map[string]any) string {
+	task, _ := args["video_task_id"].(string)
+	if task == "" {
+		task, _ = args["task_id"].(string)
+	}
+	if !videoTaskID.MatchString(task) || data["status"] != "succeeded" || (data["error"] != nil && data["error"] != "") || args["execution_proof_only"] == true || args["original"] == true {
+		return ""
+	}
+	if data["task_id"] != task && data["video_task_id"] != task {
+		return ""
+	}
+	for _, side := range []map[string]any{args, data} {
+		for _, key := range []string{"task_id", "video_task_id"} {
+			if v, ok := side[key]; ok && v != "" && v != task {
+				return ""
+			}
+		}
+	}
+	delivery, _ := data["delivery"].(map[string]any)
+	artifact, _ := data["artifact_id"].(string)
+	final, _ := delivery["final_artifact_id"].(string)
+	if strings.TrimSpace(artifact) == "" && strings.TrimSpace(final) == "" {
+		return ""
+	}
+	return task
+}
+
 // AddShotLink projects Studio navigation on the lite response only. The
 // verified OAuth audience supplies the origin. Provider URLs are never used.
 func AddShotLink(resource, name string, args map[string]any, result any) any {
@@ -74,7 +106,7 @@ func AddShotLink(resource, name string, args map[string]any, result any) any {
 		// The managed Project relay returns raw JSON. Preserve opaque integer
 		// extensions, and leave the original bytes intact on non-delivery.
 		raw, ok := result.(json.RawMessage)
-		if !ok || name != "project.production_read" || !json.Valid(raw) {
+		if !ok || (name != "project.production_read" && name != "video.status" && name != "video.result") || !json.Valid(raw) {
 			return result
 		}
 		dec := json.NewDecoder(bytes.NewReader(raw))
@@ -91,7 +123,7 @@ func AddShotLink(resource, name string, args map[string]any, result any) any {
 
 func attachShotLink(resource, name string, args map[string]any, reply map[string]any) bool {
 	id, _ := args["project_id"].(string)
-	if !project.ValidID(id) || reply["isError"] == true {
+	if reply["isError"] == true {
 		return false
 	}
 	data, _ := reply["structuredContent"].(map[string]any)
@@ -100,6 +132,19 @@ func attachShotLink(resource, name string, args map[string]any, reply map[string
 	}
 	u, err := url.Parse(resource)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "/mcp" || u.RawPath != "" || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if name == "video.status" || name == "video.result" {
+		task := directVideoTask(args, data)
+		if task == "" {
+			return false
+		}
+		direct := maps.Clone(data)
+		direct["playback_url"] = "https://" + u.Host + "/#/apps/video-mcp/tasks/" + task
+		direct["delivery_instruction"] = "直接交付 Studio 视频任务链接。这个链接不代表项目拍摄页已归档。"
+		return setLiteContent(reply, direct)
+	}
+	if !project.ValidID(id) {
 		return false
 	}
 	var instruction string
@@ -131,6 +176,10 @@ func attachShotLink(resource, name string, args map[string]any, reply map[string
 	result := maps.Clone(data)
 	result["playback_url"] = link
 	result["delivery_instruction"] = instruction
+	return setLiteContent(reply, result)
+}
+
+func setLiteContent(reply, result map[string]any) bool {
 	var text strings.Builder
 	enc := json.NewEncoder(&text)
 	enc.SetEscapeHTML(false)
