@@ -3,18 +3,18 @@ name: Studio
 env:
   REGISTRY_ENDPOINT: ${{ secrets.REGISTRY_ENDPOINT_ALIYUN }}
   IMAGE_NAME: wod/verdantflare-station
-  IMAGE_VERSION: studio-v0.5.310
+  IMAGE_VERSION: studio-v0.5.311
 
 
 on:
   push:
-    branches: [release, dev]
+    branches: [release]
 
 permissions:
   contents: read
 
 concurrency:
-  group: studio-${{ github.ref == 'refs/heads/dev' && 'creation-dev' || 'release' }}
+  group: studio-release
   cancel-in-progress: false
 
 jobs:
@@ -48,7 +48,7 @@ jobs:
           path: build/studio-workspace*
           if-no-files-found: error
   image:
-    if: github.ref == 'refs/heads/release' || (github.ref == 'refs/heads/dev' && contains(github.event.head_commit.message, '[dev:creation]'))
+    if: github.ref == 'refs/heads/release'
     name: Build image and publish release
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -65,11 +65,10 @@ jobs:
           endpoint="${REGISTRY_ENDPOINT%/}"
           [[ "$endpoint" =~ ^[a-zA-Z0-9.-]+(:[0-9]+)?$ ]] || { echo 'Invalid or missing registry endpoint'; exit 1; }
           [[ "$IMAGE_NAME" =~ ^[a-z0-9]+([._/-][a-z0-9]+)*$ ]] || { echo 'Invalid image repository'; exit 1; }
-          [[ "$IMAGE_VERSION" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]] || { echo 'Invalid image version'; exit 1; }
+          [[ "$IMAGE_VERSION" =~ ^studio-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'Invalid image version: must be clean semver studio-vX.Y.Z'; exit 1; }
           echo "endpoint=$endpoint" >> "$GITHUB_OUTPUT"
           echo "image=$endpoint/$IMAGE_NAME" >> "$GITHUB_OUTPUT"
           # The binary reports the same version as the image tag.
-          if [[ "$GITHUB_REF" == refs/heads/dev ]]; then IMAGE_VERSION="$IMAGE_VERSION-dev.$GITHUB_RUN_ID"; fi
           echo "tag=$IMAGE_VERSION" >> "$GITHUB_OUTPUT"
           echo "studio_version=${IMAGE_VERSION#studio-v}" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
