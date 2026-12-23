@@ -215,6 +215,10 @@ export async function readCreationCatalog(
   }
   if (includeDirectory) {
     supplement(reply, result, image)
+    // Prefer a usable local default. This only orders choices; the user's
+    // explicit channel and revision must still match at submission.
+    const rank = (c: CreationCandidate) => c.personalBlockers.length ? 2 : c.channel ? 1 : 0
+    result.sort((a, b) => rank(a) - rank(b))
     // Bind the draft to the exact public constraints rather than the label.
     await Promise.all(result.map(async item => {
       const data = new TextEncoder().encode(JSON.stringify(item))

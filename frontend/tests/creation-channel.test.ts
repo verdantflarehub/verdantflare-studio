@@ -18,6 +18,10 @@ test('organization engine needs no personal allowlist; reject stale revisions, a
   const read = (extra = {}) => readCreationCatalog('image', async () => tools('image'),
     async () => ({engines: [{...item, ...extra}]}), true)
   const rows = await read()
+  const local = {engine:'local', model:'private', enabled:true, modes:['generate'], aspect_ratios:['1:1'], readiness:'ready'}
+  const ordered = await readCreationCatalog('image', async () => tools('image'),
+    async () => ({engines:[item, local]}), true)
+  assert.deepEqual(ordered.map(c => c.path), ['local','another'])
   const input = {revision: rows[0].revision, model: 'model', path: 'another', aspectRatio: '1:1', prompt: 'test'}
   assert.deepEqual(creationInput('image', input, rows).args,
     {engine: 'another', model: 'model', aspect_ratio: '1:1', prompt: 'test', wait_seconds: 0})
