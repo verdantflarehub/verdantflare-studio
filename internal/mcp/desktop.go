@@ -113,6 +113,14 @@ func desktopPinnedDefinitions(r ServiceRegistration, domain string, pin DesktopD
 	if err == nil && hash == pin.ToolsSHA256 {
 		return tools, hash, nil
 	}
+	if domain == "artifact" {
+		// Existing desktop releases retain their exact directory. Only explicitly
+		// pinned new releases may expose the additional lookup capability.
+		tools, hash, err = desktopNamedDefinitions(r, domain, []string{"artifact.lookup", "artifact.read", "artifact.write"})
+		if err == nil && hash == pin.ToolsSHA256 {
+			return tools, hash, nil
+		}
+	}
 	if domain == "project" {
 		for _, names := range [][]string{desktopProjectNames, desktopProductionNames, desktopCharacterNames, desktopFullProductionNames} {
 			tools, hash, err = desktopNamedDefinitions(r, domain, names)

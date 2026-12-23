@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -75,6 +76,15 @@ func desktopRealArtifactUsingRegistry(t *testing.T, registry *desktopconnection.
 	done := make(chan error, 1)
 	go func() { done <- command.Wait() }()
 	t.Cleanup(func() {
+		// Windows cannot send os.Interrupt to a child process. Reap only
+		// the disposable test server that this fixture started.
+		if runtime.GOOS == "windows" {
+			if err := command.Process.Kill(); err != nil {
+				t.Errorf("test server shutdown: %v", err)
+			}
+			<-done
+			return
+		}
 		_ = command.Process.Signal(os.Interrupt)
 		select {
 		case e := <-done:

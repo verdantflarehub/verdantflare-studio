@@ -68,6 +68,9 @@ func artifactMIME(s string) bool {
 // json calls only server-built private paths. No retries, redirects, arbitrary
 // caller URL, Cookie or external bearer are admitted at this boundary.
 func (d *DesktopArtifact) json(ctx context.Context, p project.Principal, method, path string, input, out any) error {
+	return d.projectJSON(ctx, p, method, path, "", input, out)
+}
+func (d *DesktopArtifact) projectJSON(ctx context.Context, p project.Principal, method, path, projectID string, input, out any) error {
 	if !p.Valid() {
 		return project.ErrForbidden
 	}
@@ -97,6 +100,12 @@ func (d *DesktopArtifact) json(ctx context.Context, p project.Principal, method,
 	req.Header.Set("X-User-Id", p.SubjectID)
 	req.Header.Set("X-Organization-Id", p.OrganizationID)
 	req.Header.Set("X-Request-Id", p.RequestID)
+	if projectID != "" {
+		if !project.ValidID(projectID) {
+			return project.ErrInvalid
+		}
+		req.Header.Set("X-Project-Id", projectID)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept-Encoding", "identity")
 	client := &http.Client{Transport: d.gateway.httpClient.Transport, Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

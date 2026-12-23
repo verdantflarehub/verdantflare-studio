@@ -32,7 +32,7 @@ func (d *DesktopArtifact) Tool(ctx context.Context, a *desktopconnection.Credent
 	if name == "artifact.delete" {
 		return nil, project.ErrForbidden
 	}
-	if name != "artifact.write" && name != "artifact.read" {
+	if name != "artifact.write" && name != "artifact.read" && name != "artifact.lookup" {
 		return nil, project.ErrInvalid
 	}
 	if len(args) > desktopArtifactArgsLimit {
@@ -40,6 +40,15 @@ func (d *DesktopArtifact) Tool(ctx context.Context, a *desktopconnection.Credent
 	}
 	if e := d.registry.CheckRequest(ctx, a); e != nil {
 		return nil, e
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(args, &fields) != nil {
+		return nil, project.ErrInvalid
+	}
+	var mode string
+	_ = json.Unmarshal(fields["mode"], &mode)
+	if name == "artifact.lookup" || name == "artifact.write" && (mode == "prepare_media" || mode == "commit_media") || name == "artifact.read" && fields["artifact_id"] != nil {
+		return d.mediaTool(ctx, a, name, args)
 	}
 	if name == "artifact.write" {
 		return d.writeTool(ctx, a, args)
@@ -81,6 +90,11 @@ func (d *DesktopArtifact) writeTool(ctx context.Context, a *desktopconnection.Cr
 			if strictjson.Decode(bytes.NewReader(args), desktopArtifactArgsLimit, &in) != nil || !desktopArtifactTextMIME(in.MIME) || len(in.Text) > desktopArtifactTextLimit || !utf8.ValidString(in.Text) {
 				return nil, project.ErrInvalid
 			}
+			bound, err := d.gateway.bindVoiceDraft(ctx, a.Principal(), d, a, in.Source.ProjectID, in.MIME, in.Text)
+			if err != nil {
+				return nil, err
+			}
+			in.Text = bound
 			sum := sha256.Sum256([]byte(in.Text))
 			hash, size = hex.EncodeToString(sum[:]), int64(len(in.Text))
 		} else {

@@ -342,6 +342,9 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 		return nil, 403, errors.New("verified identity required")
 	}
 	projectID := projectHeader
+	if isMediaArtifactCall(name, args) {
+		return g.callMediaArtifact(ctx, p, name, args, projectHeader)
+	}
 	if name == "project.creation_space" {
 		action, _ := args["action"].(string)
 		_, audio := args["audio"].(map[string]any)
@@ -418,6 +421,22 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 			}
 			if name != "artifact.import" && projectHeader != "" && (projectID == "" || projectID != projectHeader) {
 				return nil, 400, errors.New("project scope mismatch")
+			}
+		}
+		if name == "artifact.write" && args["mode"] == "text" && args["mime"] == "application/json" {
+			raw, _ := args["text"].(string)
+			bound, err := g.bindVoiceDraft(ctx, p, nil, nil, projectID, "application/json", raw)
+			if err != nil {
+				status, _ := desktopArtifactHTTPError(err)
+				return nil, status, err
+			}
+			if bound != raw {
+				copyArgs := make(map[string]any, len(args))
+				for k, v := range args {
+					copyArgs[k] = v
+				}
+				copyArgs["text"] = bound
+				args = copyArgs
 			}
 		}
 		key := ""

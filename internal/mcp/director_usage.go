@@ -104,7 +104,7 @@ func (d DirectorUsage) Record(ctx context.Context, p project.Principal, tool str
 	}
 	// Do not log arbitrary names, including rejected/unknown tools.
 	switch tool {
-	case "project.list", "project.open", "project.create", "project.commit", "project.commit_status", "project.crew_task", "project.crew_task_list", "project.crew_task_opinions", "project.review_open", "project.review_append", "project.review_status", "artifact.read", "artifact.write",
+	case "project.list", "project.open", "project.create", "project.commit", "project.commit_status", "project.crew_task", "project.crew_task_list", "project.crew_task_opinions", "project.review_open", "project.review_append", "project.review_status", "artifact.lookup", "artifact.read", "artifact.write",
 		"image.capabilities", "image.create", "image.edit", "image.status", "image.result", "image.rate_content", "video.capabilities", "video.preflight", "video.create", "video.status", "video.result", "video.list", "video.rate_content":
 	default:
 		return
