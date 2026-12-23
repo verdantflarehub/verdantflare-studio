@@ -193,6 +193,19 @@ test('lost response: readonly recovery checks exact project and business key; no
   assert.equal(calls.filter(([name]) => name.endsWith('.create') || name.endsWith('.cancel')).length, 1)
 })
 
+test('video: staged file is consumed without another picker, expired handles cannot dispatch', async () => {
+  const { deps, calls } = fixture('video')
+  const pickedImages = new Map([[intentId, await deps.pick()]])
+  const host = { ...deps, pickedImages, pick: async (): Promise<File> => { throw Error('DUPLICATE_PICKER') } }
+  const args = { ...video, reference:{ source:'picked', handle:intentId } }
+  await assert.rejects(runCreation('video', args, { ...host, pickedImages:new Map() }), /INVALID_HANDLE/)
+  assert.equal(calls.some(([name]) => name === 'video.create' || name === 'video.import_chunk'), false)
+  await runCreation('video', args, host)
+  assert.equal(calls.filter(([name]) => name === 'video.create').length, 1)
+  await runCreation('video', {action:'release',handle:intentId}, host)
+  assert.equal(pickedImages.size, 0)
+})
+
 test('video: host-selected reference, preflight and create use identical inputs; report measured duration', async () => {
   const { op, overrides, calls } = fixture('video')
   await op(video)

@@ -214,6 +214,9 @@ func NewServer(station *application.Station, origin string, assets fs.FS, video 
 		c.JSON(200, gin.H{"status": "ok", "service": "verdantflare-studio", "entrypoint": "gin", "version": buildinfo.Version, "revision": buildinfo.Revision})
 	})
 	r.POST("/mcp", s.mcpHandler)
+	r.POST("/studio/creation-gallery/:medium", s.gallery)
+	r.GET("/studio/creation-gallery/:medium", s.gallery)
+	r.GET("/studio/creation-gallery/:medium/:id/:index", s.gallery)
 	r.POST("/studio/mcp", s.mcpHandler)
 	r.POST("/studio/mcp/portable-v1", func(c *gin.Context) {
 		if len(c.Request.Header.Values("X-VF-MCP-Tool-Names")) == 0 {

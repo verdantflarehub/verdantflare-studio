@@ -50,7 +50,7 @@ export function creationInput(medium: Medium, input: Row, catalog: CreationCandi
     ...(mj ? ['budgetLimit'] : option.resolutions.length ? ['resolution'] : []),
     ...(!image ? ['durationSeconds', ...(option.qualityProfiles.length ? ['qualityProfile'] : [])] : [])])
   if (typeof input.prompt !== 'string' || !input.prompt.trim()) throw new Error('PROMPT_REQUIRED')
-  if (option.promptLimit && input.prompt.length > option.promptLimit) throw new Error('PROMPT_TOO_LONG')
+  if (Array.from(input.prompt).length > Math.min(5000, option.promptLimit || 2000)) throw new Error('PROMPT_TOO_LONG')
   const args: Row = {
     model: option.model, prompt: input.prompt,
     ...(inherit ? {} : {aspect_ratio: selected(input.aspectRatio, option.aspectRatios)})
@@ -101,6 +101,10 @@ export function creationInput(medium: Medium, input: Row, catalog: CreationCandi
   if (ref.source === 'upload' && option.acceptsUpload) {
     fields(ref, ['source'])
     return { args, upload: true, channel: option.channel }
+  }
+  if (!image && ref.source === 'picked') {
+    const image = imageReference(ref)
+    if (image.source === 'picked') return { args, picked: image.handle, channel: option.channel }
   }
   if (!image && ref.source === 'moss') {
     fields(ref, ['source', 'taskId', 'sha256'])

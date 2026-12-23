@@ -4,6 +4,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vu
 import type { RouteLocationNormalized, RouteLocationRaw } from 'vue-router'
 import { useHostStore } from '../platform/hostStore'
 import AppDashboardHost from './AppDashboardHost.vue'
+import CreationGallery from './CreationGallery.vue'
 import AppInstanceHost from './AppInstanceHost.vue'
 import DashboardLoadingSkeleton from './DashboardLoadingSkeleton.vue'
 import { createDashboardWebClient } from './web-client'
@@ -153,6 +154,33 @@ async function failDashboardAfterSessionError(cause: unknown) {
   showError(cause)
 }
 
+// File objects never travel in dashboard JSON. Issue single-use tickets only
+// for a browser drop inside the currently visible app's picker.
+const gallery = ref<InstanceType<typeof CreationGallery>>()
+watch([visible, actorScope, () => props.installationId], () => gallery.value?.clear())
+const drops = new Map<string, File>()
+function captureDrop(event: DragEvent) {
+  if (!mediaCreator.value) return
+  event.preventDefault()
+  if (!event.isTrusted) return
+  const zone = event.composedPath().find((node): node is HTMLElement =>
+    (node as HTMLElement).classList?.contains('vf-drop') === true)
+  if (!zone || !event.dataTransfer) return
+  const files = Array.from(event.dataTransfer.files)
+  if (!files.length || files.length > 12) return
+  drops.clear()
+  const tickets = files.map(file => {
+    const ticket = crypto.randomUUID()
+    drops.set(ticket, file)
+    return ticket
+  })
+  zone.dataset.dropTickets = tickets.join(',')
+  setTimeout(() => {
+    tickets.forEach(ticket => drops.delete(ticket))
+    if (zone.dataset.dropTickets === tickets.join(',')) delete zone.dataset.dropTickets
+  }, 1000)
+}
+
 function createDashboardBinding(opened: OpenedDashboard) {
   const mediaOwner = {}, mediaState = { revision: 0 }
   const expiryListeners = new Set<(expiresAt: string) => void>()
@@ -211,6 +239,20 @@ function createDashboardBinding(opened: OpenedDashboard) {
     async callCapability(name, input, signal) {
       if (name === 'files.read') return files.read(input, signal)
       if (name === 'image.creation' || name === 'video.creation' || name === 'speech.creation' || name === 'music.creation') {
+        if (input && typeof input === 'object' && !Array.isArray(input) && input.action === 'gallery') {
+          await authorizeCapability('app.request', signal)
+          if (signal.aborted || !visible.value || !gallery.value) throw new Error('CONTEXT_CHANGED')
+          gallery.value.open(opened.context)
+          return true
+        }
+        if (input && typeof input === 'object' && !Array.isArray(input) && input.action === 'drop') {
+          const ticket = String(input.ticket)
+          const file = drops.get(ticket)
+          drops.delete(ticket)
+          if (!file || !mediaCreator.value || name === 'music.creation') throw new Error('INVALID_DROP')
+          return callDashboardCreation(name, { action: 'pick' }, opened.context, signal,
+            () => authorizeCapability(name, signal), async () => file, pickedImages)
+        }
         return callDashboardCreation(name, input, opened.context, signal,
           () => authorizeCapability(name, signal), () => pickCreationReference(signal, name === 'speech.creation'), pickedImages)
       }
@@ -247,7 +289,7 @@ function createDashboardBinding(opened: OpenedDashboard) {
       return null
     },
     selectFiles: files.select,
-    releaseFiles: () => { pickedImages.clear(); files.clear() },
+    releaseFiles: () => { drops.clear(); pickedImages.clear(); files.clear() },
     async openInstance(input, signal) {
       const launch = await recovery.runOperation(sid => client!.openInstance(sid, opened.launch.installationId, input, signal), signal)
       try {
@@ -388,7 +430,7 @@ onBeforeUnmount(() => { clearSkeletonTimer(); revision++; pending?.abort(); void
 </script>
 
 <template>
-  <main v-show="active" class="main embed-active" :class="{ 'workspace-active': Boolean(workspaceId), 'media-creator': mediaCreator }">
+  <main v-show="active" @drop.capture="captureDrop" class="main embed-active" :class="{ 'workspace-active': Boolean(workspaceId), 'media-creator': mediaCreator }">
     <div class="workspace">
       <slot name="notice" />
       <div v-if="showHostBreadcrumb" class="dashboard-context"><nav class="dashboard-breadcrumb" aria-label="面包屑">
@@ -412,6 +454,7 @@ onBeforeUnmount(() => { clearSkeletonTimer(); revision++; pending?.abort(); void
         :title="navigationChild?.title ?? title"
       />
       <div v-if="state === 'error'" class="dashboard-error" role="alert"><p>{{ error }}</p><button class="btn" @click="retry++">重试</button></div>
+      <CreationGallery ref="gallery" />
       <AppDashboardHost ref="host" v-show="visible && !skeletonVisible" :selection="selection" :visible="visible"
         :hide-loading-skeleton="true" :title="navigationChild?.title ?? title"
         :confirm-discard="confirmDiscard"

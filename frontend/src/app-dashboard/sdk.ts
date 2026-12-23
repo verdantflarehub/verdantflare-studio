@@ -200,8 +200,14 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
       }, true, undefined, 120_000)
     } }),
     capabilities: Object.freeze({ call: async (name: string, input: Json, options?: { signal?: AbortSignal }) => {
-      grant(id(name))
       const body = jsonCopy(input)
+      // Viewing already published results requires the installed dashboard,
+      // not the personal generation grant. Never forward an extra argument.
+      const gallery = ['image','video','music','speech'].some(kind =>
+        launch.appId === kind + '-mcp' && name === kind + '.creation') &&
+        body && typeof body === 'object' && !Array.isArray(body) && body.action === 'gallery' && Object.keys(body).length === 1
+      grant(gallery ? 'app.request' : id(name))
+      if (gallery && !adapters.hasUserActivation()) fail('USER_ACTIVATION_REQUIRED')
       if (name === 'image.creation' || name === 'video.creation' || name === 'speech.creation' || name === 'music.creation') {
         if (name !== (launch.appId === 'image-mcp' ? 'image.creation' :
           launch.appId === 'video-mcp' ? 'video.creation' :

@@ -90,7 +90,7 @@ export async function runMusicCreation(value: unknown, host: Host) {
       const spec = await catalog(host)
       const within = (n: unknown, b: { min: number; max: number }) =>
         typeof n === 'number' && Number.isSafeInteger(n) && n >= b.min && n <= b.max
-      if (!spec.accepting || typeof input.lyrics !== 'string' || !input.lyrics.trim() || input.lyrics.length > spec.lyrics ||
+      if (!spec.accepting || typeof input.lyrics !== 'string' || !input.lyrics.trim() || Array.from(input.lyrics).length > Math.min(5000, spec.lyrics) ||
           typeof input.style !== 'string' || !input.style.trim() || input.style.length > spec.style ||
           !within(input.seconds, spec.seconds) || !within(input.candidate, spec.candidate) ||
           (input.seed !== undefined && !within(input.seed, spec.seed))) throw Error('INVALID_SONG')

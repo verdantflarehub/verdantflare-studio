@@ -10,6 +10,7 @@ type Host = {
   uuid: () => string
   call: (name: string, args: Row, project?: string) => Promise<unknown>
   pick: () => Promise<File>
+  pickedAudio?: Map<string, File>
   transfer: (path: string, bytes?: ArrayBuffer) => Promise<ArrayBuffer>
 }
 function engineId(value: unknown) {
@@ -72,17 +73,35 @@ async function openSpace(host: Host, project_id: string, write: boolean) {
   return { scope, voices, files: rows(record(opened.manifest).files) }
 }
 
+async function checkWav(file?: File) {
+  if (!file || !/\.wav$/i.test(file.name) || file.size < 44 || file.size > 2 * 1024 * 1024) throw Error('INVALID_WAV')
+  const data = await file.arrayBuffer()
+  const view = new DataView(data)
+  if (view.getUint32(0) !== 0x52494646 || view.getUint32(8) !== 0x57415645) throw Error('INVALID_WAV')
+  let rate = 0, size = 0
+  for (let pos = 12; pos + 8 <= data.byteLength;) {
+    const type = view.getUint32(pos), length = view.getUint32(pos + 4, true)
+    pos += 8
+    if (length > data.byteLength - pos) throw Error('INVALID_WAV')
+    if (type === 0x666d7420 && length >= 16) {
+      if (view.getUint16(pos, true) !== 1 || view.getUint16(pos + 2, true) !== 1) throw Error('INVALID_WAV')
+      rate = view.getUint32(pos + 8, true)
+    }
+    if (type === 0x64617461) size = length
+    pos += length + (length % 2)
+  }
+  if (!rate || size / rate < 3 || size / rate > 15) throw Error('INVALID_WAV')
+  return data
+}
+
 async function importAudio(input: Row, host: Host) {
-  fields(input, ['action', 'kind', 'engine', 'label'])
+  fields(input, ['action', 'kind', 'engine', 'label', 'handle'])
   const kind = selected(input.kind, ['emotion', 'voice'])
   const engine = engineId(input.engine)
   const label = typeof input.label === 'string' ? input.label.trim() : ''
   if (kind === 'voice' && (!label || label.length > 64)) throw new Error('INVALID_VOICE_NAME')
-  const file = await host.pick()
-  if (!/\.wav$/i.test(file.name) || file.size < 44 || file.size > 2 * 1024 * 1024) throw new Error('INVALID_WAV')
-  const data = await file.arrayBuffer()
-  if (new DataView(data).getUint32(0) !== 0x52494646 || new DataView(data).getUint32(8) !== 0x57415645)
-    throw new Error('INVALID_WAV')
+  const file = input.handle === undefined ? await host.pick() : host.pickedAudio?.get(String(input.handle))
+  const data = await checkWav(file)
   const sha256 = await digest(data)
   const model = (await models(host)).find(m => m.engine === engine)
   if (!model || (kind === 'emotion' && !model.emotion)) throw new Error('INVALID_SPEECH_MODEL')
@@ -124,6 +143,21 @@ function summary(row: Row, project: string) {
 export async function runSpeechCreation(value: unknown, host: Host) {
   const input = record(value)
   const { action } = input
+  if (action === 'pick' && host.pickedAudio) {
+    fields(input, ['action'])
+    const file = await host.pick()
+    const bytes = new Uint8Array(await checkWav(file))
+    let raw = ''
+    for (let i = 0; i < bytes.length; i += 8192) raw += String.fromCharCode(...bytes.subarray(i, i + 8192))
+    if (host.pickedAudio.size >= 2) throw Error('REFERENCE_LIMIT')
+    const handle = host.uuid()
+    host.pickedAudio.set(handle, file)
+    return { handle, url: 'data:audio/wav;base64,' + btoa(raw) }
+  }
+  if (action === 'release' && host.pickedAudio) {
+    fields(input, ['action', 'handle'])
+    return host.pickedAudio.delete(String(input.handle))
+  }
   if (action === 'import') return importAudio(input, host)
   const space = await host.space.lookup()
   if (action === 'catalog') {

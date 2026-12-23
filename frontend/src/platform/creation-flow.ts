@@ -105,18 +105,19 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     return {items:rows.flatMap(r => r.status === 'fulfilled' ? r.value : []), total:page.total,
       unavailable:rows.some(r => r.status === 'rejected')}
   }
-  if (medium === 'image' && action === 'release' && deps.pickedImages) {
+  if (action === 'release' && deps.pickedImages) {
     fields(input, ['action','handle'])
     if (typeof input.handle !== 'string') throw Error('INVALID_HANDLE')
     return deps.pickedImages.delete(input.handle)
   }
-  if (medium === 'image' && action === 'pick' && deps.pickedImages) {
+  if (action === 'pick' && deps.pickedImages) {
     const store = deps.pickedImages
     let file: File
     if (input.taskId === undefined) {
       fields(input,['action'])
       file = await deps.pick()
     } else {
+      if (medium !== 'image') throw Error('INVALID_REFERENCE')
       fields(input,['action','taskId','index'])
       const state = await space.lookup()
       if (state.state !== 'ready' || !deps.videoFile || !Number.isSafeInteger(input.index)) throw Error('INVALID_REFERENCE')
@@ -192,13 +193,19 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     }
     if (action !== 'submit') throw new Error('NO_CREATION_RECEIPT')
     const request = creationInput(medium, input, await deps.catalog(medium))
+    let picked
+    if (request.picked) {
+      const staged = deps.pickedImages?.get(request.picked)
+      if (!staged) throw Error('INVALID_HANDLE')
+      picked = await readReference(staged)
+    }
     const project = await space.beginWrite()
     if (initial.state === 'ready' && project !== initial.projectID) throw new Error('CREATION_SPACE_CHANGED')
     const ledger = journal(deps, medium, scope, project)
     if (ledger.read().some(r => r.intentId === intentId)) throw new Error('INTENT_ALREADY_SUBMITTED')
     let reference
-    if (request.upload && file) {
-      reference = await uploadReference(medium, call, project, file)
+    if (picked || (request.upload && file)) {
+      reference = await uploadReference(medium, call, project, picked ?? file!)
     } else if (request.moss) {
       reference = await space.importMossReference({
         ...request.moss, projectID: project, importKey: mossImportKey(request.moss.taskID, request.moss.sha256)
