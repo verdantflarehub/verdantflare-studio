@@ -310,11 +310,24 @@ func TestDecodeDeclarationRejectsUnknownMissingAndDuplicateFields(t *testing.T) 
 		strings.Replace(valid, `"schemaVersion":1`, `"schemaVersion":1,"schemaVersion":1`, 1),
 		strings.Replace(valid, `"keepAlive":true`, `"keepAlive":null`, 1),
 		strings.Replace(valid, `,"keepAlive":true`, ``, 1),
+		strings.Replace(valid, `"keepAlive":true`, `"keepAlive":true,"ownsBreadcrumb":"yes"`, 1),
 		strings.Replace(valid, `"appId"`, `"AppId"`, 1),
 		valid + `{}`, strings.Repeat(" ", 64<<10) + valid,
 	} {
 		if _, err := DecodeDeclaration(strings.NewReader(invalid)); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("invalid wire shape accepted: %v", err)
 		}
+	}
+	withBreadcrumb := strings.Replace(valid, `"keepAlive":true`, `"keepAlive":true,"ownsBreadcrumb":true`, 1)
+	decoded, err := DecodeDeclaration(strings.NewReader(withBreadcrumb))
+	if err != nil || decoded.Dashboard == nil || !decoded.Dashboard.OwnsBreadcrumb {
+		t.Fatalf("ownsBreadcrumb declaration failed: %+v, %v", decoded.Dashboard, err)
+	}
+	actor, ownedBinding := fixture()
+	ownedBinding.Declaration.Dashboard.OwnsBreadcrumb = true
+	r := resolverFor(&ownedBinding)
+	launch, err := r.Open(context.Background(), actor, "install-a")
+	if err != nil || !launch.OwnsBreadcrumb {
+		t.Fatalf("expected ownsBreadcrumb in launch, got %+v, %v", launch, err)
 	}
 }

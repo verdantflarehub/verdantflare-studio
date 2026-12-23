@@ -20,6 +20,7 @@ export interface LaunchPolicy {
 
 const fields = ['dashboardSessionId', 'installationId', 'appId', 'appVersion', 'artifactDigest', 'adapter',
   'entryUrl', 'sdkVersion', 'grantedCapabilities', 'contextRevision', 'expiresAt']
+const optionalFields = new Set(['ownsBreadcrumb'])
 const identifier = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const fail = (code: string): never => { throw new DashboardLaunchError(code) }
@@ -28,7 +29,10 @@ const fail = (code: string): never => { throw new DashboardLaunchError(code) }
 export function validateLaunch(input: unknown, policy: LaunchPolicy, now = policy.now?.() ?? Date.now()): DashboardLaunch {
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail('INVALID_LAUNCH')
   const value = input as Record<string, unknown>
-  if (Object.keys(value).length !== fields.length || fields.some(key => !Object.hasOwn(value, key))) fail('INVALID_LAUNCH')
+  const keys = Object.keys(value)
+  if (fields.some(key => !Object.hasOwn(value, key))
+    || keys.some(key => !fields.includes(key) && !optionalFields.has(key))) fail('INVALID_LAUNCH')
+  if (value.ownsBreadcrumb !== undefined && typeof value.ownsBreadcrumb !== 'boolean') fail('INVALID_LAUNCH')
   for (const key of fields.filter(key => key !== 'grantedCapabilities')) {
     if (typeof value[key] !== 'string' || !value[key]) fail('INVALID_LAUNCH')
   }

@@ -18,7 +18,10 @@ const policy: LaunchPolicy = { assetBaseUrl: 'https://studio.example/apps/sample
 
 test('launch rejects unknown fields, untrusted pages, mismatched scope and grants before execution', () => {
   assert.equal(validateLaunch(launch, policy).appId, 'sample')
+  assert.equal(validateLaunch({ ...launch, ownsBreadcrumb: true }, policy).ownsBreadcrumb, true)
+  assert.equal(validateLaunch({ ...launch, ownsBreadcrumb: false }, policy).ownsBreadcrumb, false)
   for (const changed of [{ ...launch, instanceId: 'wrong-identity' }, { ...launch, installationId: 'other' },
+    { ...launch, ownsBreadcrumb: 'true' },
     { ...launch, sdkVersion: '2.0.0' }, { ...launch, adapter: 'isolated-iframe' },
     { ...launch, artifactDigest: `sha256:${'b'.repeat(64)}` }, { ...launch, grantedCapabilities: [] },
     { ...launch, grantedCapabilities: ['app.request', 'admin'] }, { ...launch, expiresAt: '2000-01-01T00:00:00Z' }]) {

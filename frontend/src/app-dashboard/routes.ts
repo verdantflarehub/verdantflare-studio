@@ -121,9 +121,11 @@ function matchesSegmentPrefix(pathname: string, prefixes: ReadonlySet<string>): 
 
 const mediaDashboards = new Set(['image-mcp', 'video-mcp', 'speech-mcp', 'music-mcp'])
 
+const selfOwnedBreadcrumbApps = new Set(['jimeng', 'midjourney', 'apimart'])
+
 /** Only suppress the host on routes where the visible dashboard takes over navigation. */
 export function dashboardOwnsBreadcrumb(appId: string | undefined, value: unknown): boolean {
-  if (appId === 'jimeng') return true
+  if (appId && selfOwnedBreadcrumbApps.has(appId)) return true
   if (!appId) return false
   try {
     const pathname = dashboardRoutePath(value).split('?')[0]

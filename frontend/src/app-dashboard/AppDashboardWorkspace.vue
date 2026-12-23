@@ -95,7 +95,7 @@ const actorScope = computed(() => !identity.connected ? '' : JSON.stringify([ide
   props.authorizationEpoch ?? '',
   [...(identity.identity.roles ?? [])].sort(), [...(identity.identity.scopes ?? [])].sort()]))
 const visible = computed(() => props.active && !workspaceId.value && ['resolved', 'ready'].includes(state.value))
-const ownsBreadcrumb = computed(() => visible.value && dashboardOwnsBreadcrumb(currentAppId.value, currentAppPath.value))
+const ownsBreadcrumb = computed(() => visible.value && (Boolean(selection.value?.launch.ownsBreadcrumb) || dashboardOwnsBreadcrumb(currentAppId.value, currentAppPath.value)))
 const mediaCreator = computed(() => visible.value && currentAppPath.value.split('?')[0] === '/studio'
   && ['image-mcp', 'video-mcp', 'speech-mcp', 'music-mcp'].includes(currentAppId.value ?? ''))
 const workspaceIdentity = shallowRef<{ sessionId: string; installationId: string; appId: string; name: string }>()

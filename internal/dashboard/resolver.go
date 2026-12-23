@@ -54,6 +54,7 @@ type Dashboard struct {
 	OptionalCapabilities []string `json:"optionalCapabilities"`
 	AppAPIPolicyRef      string   `json:"appApiPolicyRef"`
 	KeepAlive            bool     `json:"keepAlive"`
+	OwnsBreadcrumb       bool     `json:"ownsBreadcrumb,omitempty"`
 }
 
 type Rule struct {
@@ -106,6 +107,7 @@ type Launch struct {
 	SDKVersion          string    `json:"sdkVersion"`
 	GrantedCapabilities []string  `json:"grantedCapabilities"`
 	ContextRevision     string    `json:"contextRevision"`
+	OwnsBreadcrumb      bool      `json:"ownsBreadcrumb,omitempty"`
 	ExpiresAt           time.Time `json:"expiresAt"`
 }
 
@@ -278,7 +280,8 @@ func (r *Resolver) OpenChecked(ctx context.Context, actor Actor, installationID 
 		AppVersion: binding.AppVersion, ArtifactDigest: binding.ArtifactDigest, Adapter: "wujie",
 		EntryURL:   "/studio/dashboards/" + id + "/assets/" + binding.Declaration.Dashboard.EntryRef,
 		SDKVersion: "1.2.0", GrantedCapabilities: grants, ContextRevision: actor.AuthorizationEpoch,
-		ExpiresAt: r.now().UTC().Add(15 * time.Minute),
+		OwnsBreadcrumb: binding.Declaration.Dashboard.OwnsBreadcrumb,
+		ExpiresAt:      r.now().UTC().Add(15 * time.Minute),
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

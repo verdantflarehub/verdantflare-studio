@@ -28,6 +28,7 @@ export interface DashboardLaunch {
   sdkVersion: string
   grantedCapabilities: string[]
   contextRevision: string
+  ownsBreadcrumb?: boolean
   expiresAt: string
 }
 
