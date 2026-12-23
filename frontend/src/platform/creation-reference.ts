@@ -6,6 +6,24 @@ export async function digest(bytes: ArrayBuffer): Promise<string> {
   return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('')
 }
 
+// Only a reduced preview crosses into the app. The original stays in this
+// dashboard session until the user explicitly submits, removes it or leaves.
+export async function referenceThumbnail(file: File) {
+  await readReference(file)
+  const bitmap = await createImageBitmap(file)
+  try {
+    if (bitmap.width * bitmap.height > 50_000_000) throw Error('INVALID_REFERENCE_IMAGE')
+    const scale = Math.min(1, 144 / Math.max(bitmap.width, bitmap.height))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw Error('INVALID_REFERENCE_IMAGE')
+    ctx.drawImage(bitmap,0,0,canvas.width,canvas.height)
+    return canvas.toDataURL('image/png')
+  } finally { bitmap.close() }
+}
+
 function encode(bytes: ArrayBuffer) {
   const view = new Uint8Array(bytes)
   let text = ''

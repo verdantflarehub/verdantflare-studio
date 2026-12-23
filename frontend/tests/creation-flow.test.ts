@@ -89,6 +89,57 @@ function fixture(medium: 'image' | 'video' = 'image') {
   return { op, overrides, context, calls, deps, data }
 }
 
+test('image: a proven pre-dispatch rejection does not survive as an unresolved intent', async () => {
+  const f=fixture()
+  f.overrides['image.create']=()=>({isError:true,status:'failed',code:'channel_unavailable',error_code:'APP_STOPPED'})
+  await assert.rejects(f.op(image), /CHANNEL_UNAVAILABLE/)
+  assert.deepEqual((await f.op({action:'history'})).intents, [])
+  delete f.overrides['image.create']
+  assert.equal((await f.op(image)).taskId,imageId)
+  assert.equal(f.calls.filter(([name])=>name==='image.create').length,2)
+})
+
+test('image: selected candidate is checked on a new browser and only edit uses the base artifact', async () => {
+  for (const edit of [true,false]) {
+    const f=fixture()
+    await f.deps.space.beginWrite()
+    const other = 'art-0000000000000003'
+    const sha = '3'.repeat(64)
+    const group = {project_id:project,task_id:imageId,artifact_id:imageArtifact,sha256:hash,received_count:2,
+      outputs:[{index:0,artifact_id:imageArtifact,sha256:hash,size_bytes:42},{index:2,artifact_id:other,sha256:sha,size_bytes:38}]}
+    f.overrides['image.result']=()=>group
+    assert.equal((await f.op({action:'imageResult',taskId:imageId})).outputs[1].index,2)
+    const args={...image,...(edit?{edit}:{}), references:[{source:'history',taskId:imageId,index:2,sha256:sha}]}
+    const options=await f.deps.catalog()
+    Object.assign(options[0],{maxImages:3,edit:{max:2,scene:true,inheritAspect:false}})
+    f.deps.catalog=async()=>options
+    await assert.rejects(f.op({...args,references:[{...args.references[0],index:0}]}),/REFERENCE_MISMATCH/)
+    f.overrides['image.edit']=()=>({task_id:imageId,status:'queued'})
+    await f.op(args)
+    const sent=f.calls.filter(([n])=>['image.create','image.edit'].includes(n))
+    assert.equal(sent.length,1)
+    assert.equal(sent[0][0],edit?'image.edit':'image.create')
+    assert.equal(sent[0][1].source_artifact_id,edit?other:undefined)
+    assert.equal(sent[0][1].moss_mode,edit?'edit':undefined)
+    assert.deepEqual(sent[0][1].reference_artifact_ids,edit?undefined:[other])
+    group.project_id='unrelated'
+    await assert.rejects(f.op({action:'imageResult',taskId:imageId}), /RESULT_MISMATCH/)
+  }
+})
+
+test('image: reject missing base, unsupported edit and caller supplied file paths before writing', async () => {
+  const f=fixture()
+  await assert.rejects(f.op({...image,edit:true}),/EDIT_UNAVAILABLE/)
+  const options=await f.deps.catalog()
+  Object.assign(options[0],{maxImages:0,edit:{max:1,inheritAspect:true,scene:false}})
+  f.deps.catalog=async()=>options
+  const base={...image,edit:true,aspectRatio:undefined}
+  await assert.rejects(f.op(base),/INVALID_REFERENCE_COUNT/)
+  await assert.rejects(f.op({...base,references:[{source:'picked',handle:intentId,path:'x'}]}),/INVALID_CREATION_FIELD/)
+  await assert.rejects(f.op({...base,aspectRatio:'16:9'}),/INHERITED_ASPECT/)
+  assert.equal(f.calls.some(([n,args])=>n.endsWith('create')||args.action==='ensure'),false)
+})
+
 test('video: references are read only, confined to personal MOSS output, never return prompts or paths', async () => {
   const { op, overrides, calls } = fixture('video')
   assert.deepEqual(await op({ action: 'references' }), [])

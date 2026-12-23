@@ -1,6 +1,6 @@
 import type { CreationCandidate } from './creation-catalog'
 import type { creationSpaceClient } from './creation-space'
-import { digest, readReference, uploadReference } from './creation-reference.ts'
+import { digest, readReference, uploadReference, referenceThumbnail } from './creation-reference.ts'
 import { creationInput, fields, record, verifiedChannel, verifiedOutput, type Medium, type Row } from './creation-request.ts'
 import { receipt, resultSummary, validTask } from './creation-receipt.ts'
 
@@ -13,6 +13,8 @@ interface Dependencies {
   space: ReturnType<typeof creationSpaceClient>
   call: (name: string, args: Row, project: string) => Promise<unknown>
   pick: () => Promise<File>
+  pickedImages?: Map<string, File>
+  videoFile?: (id: string, project: string) => Promise<File>
   uuid: () => string
 }
 
@@ -43,7 +45,35 @@ function journal(deps: Dependencies, medium: Medium, scope: string, project: str
     deps.storage.setItem(name, body)
     if (deps.storage.getItem(name) !== body) throw new Error('RECOVERY_STORAGE_UNAVAILABLE')
   }
-  return { read, save }
+  function rejected(intentId: string, key: string) {
+    const retained = read().filter(r => r.intentId !== intentId || r.key !== key || r.taskId)
+    deps.storage.setItem(name, JSON.stringify(retained))
+  }
+  return { read, save, rejected }
+}
+
+// Keep provider errors out of the dashboard. Only this pre-admission
+// response proves that the image service did not create a task.
+export class ChannelNotAdmitted extends Error {}
+export function stoppedChannel(value: unknown) {
+  if (!value || typeof value !== 'object') return false
+  const row = value as Row
+  return row.status === 'failed' && !row.task_id && row.error_code === 'APP_STOPPED' && row.code === 'channel_unavailable'
+}
+
+async function readImage(call: Dependencies['call'], project: string, id: unknown) {
+  if (!validTask('image', id)) throw Error('INVALID_TASK')
+  const row = record(await call('image.result', { task_id:id }, project))
+  return resultSummary('image', row, project, id)
+}
+
+async function videoImages(call: Dependencies['call'], project: string, id: unknown) {
+  if (!validTask('video', id)) throw Error('INVALID_TASK')
+  const task = record(await call('video.status', {task_id:id}, project))
+  if (task.task_id !== id || task.project_id !== project || task.isError || task.error ||
+      !Array.isArray(task.reference_mapping)) throw Error('REFERENCE_MISMATCH')
+  return task.reference_mapping.map(record).filter(r => r.role === 'images' &&
+    typeof r.artifact_id === 'string' && /^art_[a-f0-9]{32}$/.test(r.artifact_id)).map(r => String(r.artifact_id))
 }
 
 export async function runCreation(medium: Medium, value: unknown, deps: Dependencies) {
@@ -56,6 +86,49 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
   if (action === 'catalog') {
     fields(input, ['action'])
     return deps.catalog(medium)
+  }
+  if (medium === 'image' && action === 'imageResult') {
+    fields(input, ['action','taskId'])
+    const state = await space.lookup()
+    if (state.state !== 'ready') throw Error('REFERENCE_UNAVAILABLE')
+    return readImage(call, state.projectID, input.taskId)
+  }
+  if (medium === 'image' && action === 'videoReferences') {
+    fields(input, ['action','offset'])
+    const page = await space.history('video', input.offset as number, 6)
+    if (page.state !== 'ready') return {items:[], total:0}
+    const rows = await Promise.allSettled(page.tasks.map(async t => {
+      const ids = await videoImages(call, page.projectID, t.task_id)
+      return ids.map((_,index) => ({taskId:t.task_id, index}))
+    }))
+    return {items:rows.flatMap(r => r.status === 'fulfilled' ? r.value : []), total:page.total,
+      unavailable:rows.some(r => r.status === 'rejected')}
+  }
+  if (medium === 'image' && action === 'release' && deps.pickedImages) {
+    fields(input, ['action','handle'])
+    if (typeof input.handle !== 'string') throw Error('INVALID_HANDLE')
+    return deps.pickedImages.delete(input.handle)
+  }
+  if (medium === 'image' && action === 'pick' && deps.pickedImages) {
+    const store = deps.pickedImages
+    let file: File
+    if (input.taskId === undefined) {
+      fields(input,['action'])
+      file = await deps.pick()
+    } else {
+      fields(input,['action','taskId','index'])
+      const state = await space.lookup()
+      if (state.state !== 'ready' || !deps.videoFile || !Number.isSafeInteger(input.index)) throw Error('INVALID_REFERENCE')
+      const ids = await videoImages(call, state.projectID, input.taskId)
+      const id = ids[Number(input.index)]
+      if (!id) throw Error('REFERENCE_MISMATCH')
+      file = await deps.videoFile(id, state.projectID)
+    }
+    const thumbnail = await referenceThumbnail(file)
+    if (store.size >= 12 || [...store.values()].reduce((n,f) => n+f.size,file.size) > 160*1024*1024) throw Error('REFERENCE_LIMIT')
+    const handle = deps.uuid()
+    store.set(handle,file)
+    return {handle,thumbnail}
   }
   if (action === 'references' && medium === 'video') {
     fields(input, ['action'])
@@ -141,6 +214,27 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     } else if (reference) {
       args.reference_artifact_ids = [reference.artifactID]
     }
+    if (request.images) {
+      const ids: string[] = []
+      const hashes = new Set<string>()
+      for (const source of request.images) {
+        let original
+        if (source.source === 'picked') {
+          const chosen = deps.pickedImages?.get(source.handle)
+          if (!chosen) throw Error('REFERENCE_EXPIRED')
+          const uploaded = await uploadReference('image', call, project, await readReference(chosen))
+          original = {artifactId:uploaded.artifactID, sha256:uploaded.sha256}
+        } else {
+          const group = await readImage(call, project, source.taskId)
+          original = group.outputs.find(o => 'index' in o && o.index === source.index && o.sha256 === source.sha256)
+        }
+        if (!original || hashes.has(original.sha256)) throw Error('REFERENCE_MISMATCH')
+        hashes.add(original.sha256)
+        ids.push(original.artifactId)
+      }
+      if (request.editing) args.source_artifact_id = ids.shift()
+      if (ids.length) args.reference_artifact_ids = ids
+    }
     const payload = new TextEncoder().encode(JSON.stringify([args, reference?.sha256])).buffer
     const key = deps.uuid() + ':' + await digest(payload)
     const confirmed = await space.lookup()
@@ -148,13 +242,18 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     // Persist before dispatch. There is deliberately no retry on timeout or a malformed receipt.
     ledger.save({ intentId, key })
     try {
-      const row = record(await call(medium + '.create', { ...args, idempotency_key: key }, project))
+      const row = record(await call(request.editing ? 'image.edit' : medium + '.create', { ...args, idempotency_key: key }, project))
+      if (medium === 'image' && stoppedChannel(row)) throw new ChannelNotAdmitted()
       if ((row.request_id !== undefined && row.request_id !== key) ||
           (row.idempotency_key !== undefined && row.idempotency_key !== key)) throw new Error('CREATION_RECEIPT_CHANGED')
       const task = receipt(medium, row, project)
       ledger.save({ intentId, key, taskId: task.taskId })
       return { ...task, intentId, ...(output ? { preflight: output } : {}) }
-    } catch {
+    } catch (error) {
+      if (medium === 'image' && error instanceof ChannelNotAdmitted) {
+        ledger.rejected(intentId, key)
+        throw Error('CHANNEL_UNAVAILABLE')
+      }
       throw new Error('CREATION_RECEIPT_UNKNOWN')
     }
   })

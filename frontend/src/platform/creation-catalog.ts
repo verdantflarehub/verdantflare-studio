@@ -23,6 +23,9 @@ export interface CreationCandidate {
   seconds?: { minimum: number; maximum: number }
   referenceCount: 0 | 1
   acceptsUpload?: boolean
+  maxImages?: number
+  edit?: { max: number; inheritAspect: boolean; scene: boolean }
+  resolutionHint?: string
   nativeCandidates?: number
   budgetUnit?: 'gpu_minutes'
   // An empty list only permits further checks, never authorizes a generation.
@@ -117,6 +120,9 @@ export async function readCreationCatalog(
   })
   const fields = (image ? [operation] : [operation, 'video.preflight'])
     .filter(name => tools.has(name)).map(name => row(tools.get(name)?.properties))
+  const editFields = row(tools.get('image.edit')?.properties)
+  const imageInputs = image && ['prepare', 'chunk', 'status', 'commit'].every(op =>
+    acceptsString(row(tools.get('image.import_' + op)?.properties).project_id))
   const result: CreationCandidate[] = []
   for (const item of items.map(row)) {
     const path = text(image ? item.engine : item.route)
@@ -190,7 +196,32 @@ export async function readCreationCatalog(
         const props = row(row(item.parameter_schema).properties)
         const promptMax = [row(props.prompt).maxLength, limits.max_prompt_chars, ...fields.map(f => row(f.prompt).maxLength)]
           .filter((v): v is number => Number.isSafeInteger(v) && Number(v)>0)
+        const imageOptions: Partial<CreationCandidate> = {}
+        if (image && includeDirectory) {
+          const scene = row(item.scene_edit)
+          const moss = path === 'moss-image'
+          const sceneEdit = moss && scene.configured === true && scene.entrypoint === 'image.edit' &&
+            scene.mode === 'edit' && strings(row(editFields.moss_mode).enum).includes('edit')
+          const canEdit = moss ? sceneEdit : operations.length
+            ? operations.some(o => o === 'image.edit' || o === 'edit') : modes.includes('edit')
+          const count = Number.isSafeInteger(maximum) ? Math.min(Number(maximum), 6) : 0
+          const referencesAllowed = capabilities.includes('reference_to_image') || specific.accepts_reference_artifacts === true
+          imageOptions.maxImages = referencesAllowed && fields[0]?.reference_artifact_ids &&
+            !(path === 'apimart' && model === 'midjourney-v9') ? count : 0
+          if (canEdit && !nativeMJ && count > 0 && imageInputs &&
+              ['project_id','idempotency_key','engine','model','source_artifact_id','prompt'].every(k => acceptsString(editFields[k]))) {
+            imageOptions.edit = {
+              scene: sceneEdit, inheritAspect: path === 'grok',
+              max: !editFields.reference_artifact_ids ? 1 : sceneEdit ? Math.min(count, scene.max_style_references === 1 ? 2 : 1) : count
+            }
+          }
+          if (!options('resolutions','resolution').length) {
+            imageOptions.resolutionHint = path === 'codex' || path === 'gemini'
+              ? '默认请求 2K · 以原图尺寸为准' : '渠道默认 · 以原图尺寸为准'
+          }
+        }
         result.push({
+          ...imageOptions,
           ...(includeDirectory ? {
             channel, durations, fixedResolution: !image && !specific.resolutions && !!specific.output_resolutions,
             operations: variants.length ? [mode] : modes.length ? modes : operations, endpoint: text(specific.endpoint_id), capability: text(specific.capability_id),

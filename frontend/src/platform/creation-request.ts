@@ -17,6 +17,24 @@ export function selected(value: unknown, options: string[]) {
   return value
 }
 
+export type ImageReference = { source: 'picked'; handle: string } |
+  { source: 'history'; taskId: string; index: number; sha256: string }
+
+function imageReference(input: unknown): ImageReference {
+  const ref = record(input)
+  if (ref.source === 'picked') {
+    fields(ref, ['source','handle'])
+    if (typeof ref.handle === 'string' && /^[0-9a-f-]{36}$/.test(ref.handle)) return { source:'picked', handle:ref.handle }
+  } else if (ref.source === 'history') {
+    fields(ref, ['source','taskId','index','sha256'])
+    if (typeof ref.taskId === 'string' && /^imgtask-[a-f0-9]{16}$/.test(ref.taskId) &&
+        Number.isSafeInteger(ref.index) && Number(ref.index) >= 0 && typeof ref.sha256 === 'string' && /^[a-f0-9]{64}$/.test(ref.sha256)) {
+      return { source:'history', taskId:ref.taskId, index:Number(ref.index), sha256:ref.sha256 }
+    }
+  }
+  throw Error('INVALID_REFERENCE')
+}
+
 export function creationInput(medium: Medium, input: Row, catalog: CreationCandidate[]) {
   const image = medium === 'image'
   const candidates = catalog.filter(c => c.path === input.path && c.model === input.model)
@@ -24,16 +42,22 @@ export function creationInput(medium: Medium, input: Row, catalog: CreationCandi
   if (candidates.length && !options.length) throw new Error('CREATION_OPTIONS_CHANGED')
   const option = options[0]
   if (options.length !== 1 || option.personalBlockers.length) throw new Error('CREATION_UNAVAILABLE')
+  const editing = image && input.edit === true
+  if (image && input.edit !== undefined && (!editing || !option.edit)) throw Error('EDIT_UNAVAILABLE')
+  const inherit = editing && option.edit?.inheritAspect
   const mj = image && option.budgetUnit === 'gpu_minutes'
-  fields(input, ['action', 'intentId', 'revision', 'prompt', 'model', 'path', 'aspectRatio', 'reference',
+  fields(input, ['action', 'intentId', 'revision', 'prompt', 'model', 'path', 'aspectRatio', 'reference', ...(image ? ['edit','references'] : []),
     ...(mj ? ['budgetLimit'] : option.resolutions.length ? ['resolution'] : []),
     ...(!image ? ['durationSeconds', ...(option.qualityProfiles.length ? ['qualityProfile'] : [])] : [])])
   if (typeof input.prompt !== 'string' || !input.prompt.trim()) throw new Error('PROMPT_REQUIRED')
   if (option.promptLimit && input.prompt.length > option.promptLimit) throw new Error('PROMPT_TOO_LONG')
   const args: Row = {
-    model: option.model, prompt: input.prompt, aspect_ratio: selected(input.aspectRatio, option.aspectRatios)
+    model: option.model, prompt: input.prompt,
+    ...(inherit ? {} : {aspect_ratio: selected(input.aspectRatio, option.aspectRatios)})
   }
   if (image) {
+    if (inherit && input.aspectRatio !== undefined) throw Error('INHERITED_ASPECT')
+    if (editing && option.edit?.scene) args.moss_mode = 'edit'
     args.engine = option.path
     if (mj) {
       if (typeof input.budgetLimit !== 'string' || !/^(0|[1-9][0-9]{0,4})(\.[0-9]{1,4})?$/.test(input.budgetLimit) ||
@@ -62,6 +86,14 @@ export function creationInput(medium: Medium, input: Row, catalog: CreationCandi
   if (!image && option.mode === 'text_to_video') {
     if (input.reference !== undefined) throw new Error('INVALID_REFERENCE')
     return { args, channel: option.channel }
+  }
+  if (image && (editing || input.references !== undefined)) {
+    const max = editing ? option.edit!.max : option.maxImages ?? 0
+    if (input.reference !== undefined || !Array.isArray(input.references) || !input.references.length ||
+        input.references.length > max) throw Error('INVALID_REFERENCE_COUNT')
+    const images = input.references.map(imageReference)
+    if (new Set(images.map(r => r.source === 'picked' ? r.handle : r.sha256)).size !== images.length) throw Error('DUPLICATE_REFERENCE')
+    return { args, images, editing }
   }
   if (input.reference === undefined && image) return { args }
   if (!option.acceptsUpload) throw new Error('INVALID_REFERENCE')

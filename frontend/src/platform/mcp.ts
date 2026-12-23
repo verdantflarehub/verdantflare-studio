@@ -2,7 +2,8 @@ import { handleMockRequest } from '../mocks'
 import { isMockEnabled } from '../mocks/config'
 import { readCreationCatalog } from './creation-catalog'
 import { creationSpaceClient } from './creation-space'
-import { runCreation } from './creation-flow'
+import { runCreation, stoppedChannel, ChannelNotAdmitted } from './creation-flow'
+import { digest } from './creation-reference'
 import { runMusicCreation } from './creation-music'
 import { runSpeechCreation } from './creation-speech'
 import type { AppContext, Json } from '../app-dashboard/types'
@@ -86,7 +87,8 @@ export function loadCreationCatalog(medium: 'image' | 'video') {
 export const personalCreation = creationSpaceClient(callTool, listWebMCPTools)
 
 export async function callDashboardCreation(name: 'image.creation' | 'video.creation' | 'speech.creation' | 'music.creation', input: Json,
-  context: AppContext, signal: AbortSignal, authorize: () => Promise<void>, pick: () => Promise<File>): Promise<Json> {
+  context: AppContext, signal: AbortSignal, authorize: () => Promise<void>, pick: () => Promise<File>,
+  pickedImages?: Map<string, File>): Promise<Json> {
   const medium = name === 'image.creation' ? 'image' : name === 'video.creation' ? 'video' : name === 'music.creation' ? 'music' : 'speech'
   function active() {
     if (signal.aborted || isMockEnabled() || context.appId !== medium + '-mcp' ||
@@ -139,7 +141,22 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
     return JSON.parse(JSON.stringify(result)) as Json
   }
   const response = await runCreation(medium, input, {
-    context, storage: localStorage, uuid: uuidv7, pick, call,
+    context, storage: localStorage, uuid: uuidv7, pick, call, pickedImages,
+    async videoFile(id, project) {
+      await authorize()
+      active()
+      if (!/^art_[a-f0-9]{32}$/.test(id)) throw Error('INVALID_REFERENCE')
+      const response = await fetch('/apps/video/artifacts/' + id + '/content', {
+        headers: {'X-Project-Id':project}, credentials:'same-origin', cache:'no-store', redirect:'error', signal
+      })
+      const size = Number(response.headers.get('Content-Length'))
+      const sha = response.headers.get('ETag')?.replace(/^"([a-f0-9]{64})"$/, '$1')
+      if (!response.ok || !Number.isSafeInteger(size) || size < 1 || size > 20*1024*1024 || !sha || !/^[a-f0-9]{64}$/.test(sha)) throw Error('INVALID_REFERENCE')
+      const blob = await response.blob()
+      const ext = new Map([['image/jpeg','jpg'],['image/png','png'],['image/webp','webp']]).get(blob.type)
+      if (!ext || blob.size !== size || await digest(await blob.arrayBuffer()) !== sha) throw Error('REFERENCE_MISMATCH')
+      return new File([blob], 'reference.' + ext, {type:blob.type})
+    },
     space,
     catalog: type => readCreationCatalog(type, list, call, true),
     async lock<T>(scope: string, op: () => Promise<T>): Promise<T> {
@@ -196,10 +213,10 @@ export async function callTool<T>(name: string, arguments_: Record<string, unkno
     })
   }
 
-  return readResult<T>(response)
+  return readResult<T>(response, name)
 }
 
-async function readResult<T>(response: Response): Promise<T> {
+async function readResult<T>(response: Response, toolName?: string): Promise<T> {
   let envelope: MCPEnvelope<T>
   try {
     envelope = await response.json() as MCPEnvelope<T>
@@ -219,6 +236,9 @@ async function readResult<T>(response: Response): Promise<T> {
   if (tool && typeof tool === 'object' && 'structuredContent' in tool) {
     const wrapped = tool as MCPToolResult<T>
     if (wrapped.isError) {
+      if ((toolName === 'image.create' || toolName === 'image.edit') && stoppedChannel(wrapped.structuredContent)) {
+        throw new ChannelNotAdmitted('CHANNEL_UNAVAILABLE')
+      }
       const details = wrapped.structuredContent as { message?: string } | undefined
       throw new MCPRequestError(details?.message || 'MCP tool request failed', response.status >= 400 ? response.status : 400)
     }

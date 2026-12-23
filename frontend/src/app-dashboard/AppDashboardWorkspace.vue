@@ -177,6 +177,7 @@ function createDashboardBinding(opened: OpenedDashboard) {
       current.context[key as keyof typeof current.context] !== opened.context[key as keyof typeof opened.context])) throw new Error('CONTEXT_CHANGED')
     if (!current.launch.grantedCapabilities.includes(capability)) throw new Error('CAPABILITY_DENIED')
   }
+  const pickedImages = new Map<string, File>()
   const files = createFileAccess({ now, expiresAt: opened.launch.expiresAt, authorize: authorizeCapability })
   const adapters: SDKAdapters = {
     now,
@@ -211,7 +212,7 @@ function createDashboardBinding(opened: OpenedDashboard) {
       if (name === 'files.read') return files.read(input, signal)
       if (name === 'image.creation' || name === 'video.creation' || name === 'speech.creation' || name === 'music.creation') {
         return callDashboardCreation(name, input, opened.context, signal,
-          () => authorizeCapability(name, signal), () => pickCreationReference(signal, name === 'speech.creation'))
+          () => authorizeCapability(name, signal), () => pickCreationReference(signal, name === 'speech.creation'), pickedImages)
       }
       if (name === 'workspace.local' && new URLSearchParams(location.search).get('host') !== 'desktop') throw new Error('DESKTOP_REQUIRED')
       if (name !== 'navigation.openApp') return recovery.runOperation(sid => client!.capability(sid, name, input, signal), signal)
@@ -246,7 +247,7 @@ function createDashboardBinding(opened: OpenedDashboard) {
       return null
     },
     selectFiles: files.select,
-    releaseFiles: files.clear,
+    releaseFiles: () => { pickedImages.clear(); files.clear() },
     async openInstance(input, signal) {
       const launch = await recovery.runOperation(sid => client!.openInstance(sid, opened.launch.installationId, input, signal), signal)
       try {
