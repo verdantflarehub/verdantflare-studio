@@ -3,7 +3,9 @@ import { isMockEnabled } from '../mocks/config'
 import { readCreationCatalog } from './creation-catalog'
 import { creationSpaceClient } from './creation-space'
 import { runCreation, stoppedChannel, ChannelNotAdmitted } from './creation-flow'
-import { digest } from './creation-reference'
+import { digest, referenceThumbnail } from './creation-reference'
+import { imageTransfer } from './creation-transfer'
+import { record } from './creation-request'
 import { runMusicCreation } from './creation-music'
 import { runSpeechCreation } from './creation-speech'
 import type { AppContext, Json } from '../app-dashboard/types'
@@ -85,6 +87,7 @@ export function loadCreationCatalog(medium: 'image' | 'video') {
 }
 
 export const personalCreation = creationSpaceClient(callTool, listWebMCPTools)
+const transfer = imageTransfer()
 
 export async function callDashboardCreation(name: 'image.creation' | 'video.creation' | 'speech.creation' | 'music.creation', input: Json,
   context: AppContext, signal: AbortSignal, authorize: () => Promise<void>, pick: () => Promise<File>,
@@ -110,6 +113,29 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
     return listWebMCPTools()
   }
   const space = creationSpaceClient(call, list)
+  if (medium === 'image' || medium === 'video') {
+    const body = record(input)
+    const actions = medium === 'image' ? ['offerVideo','resumeImage','dismissImage'] : ['pendingImage','acceptImage','dismissImage']
+    if (typeof body.action === 'string' && actions.includes(body.action)) {
+      await authorize()
+      active()
+      const result = await transfer(body, {context, call, space, async thumbnail(id, project, sha) {
+        await authorize()
+        active()
+        const res = await fetch('/apps/image/artifacts/' + id + '/content', {
+          headers: {'X-Project-Id':project}, credentials:'same-origin', cache:'no-store', redirect:'error', signal
+        })
+        const max = 20 * 1024 * 1024
+        if (!res.ok || Number(res.headers.get('Content-Length')) > max) throw Error('INVALID_REFERENCE')
+        const blob = await res.blob()
+        if (blob.size > max || await digest(await blob.arrayBuffer()) !== sha) throw Error('REFERENCE_MISMATCH')
+        return referenceThumbnail(new File([blob], 'still.png', {type:blob.type}))
+      }})
+      await authorize()
+      active()
+      return JSON.parse(JSON.stringify(result)) as Json
+    }
+  }
   if (medium === 'music') {
     const result = await runMusicCreation(input, {
       space, call, list, storage: localStorage, uuid: uuidv7,

@@ -208,9 +208,9 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
           launch.appId === 'speech-mcp' ? 'speech.creation' :
           launch.appId === 'music-mcp' ? 'music.creation' : '')) fail('CAPABILITY_DENIED')
         if (!body || typeof body !== 'object' || Array.isArray(body)) return fail('INVALID_CREATION_ACTION')
-        if ((body.action === 'submit' || body.action === 'cancel' || body.action === 'pick' || body.action === 'import') && !adapters.hasUserActivation()) fail('USER_ACTIVATION_REQUIRED')
+        if ((body.action === 'submit' || body.action === 'cancel' || body.action === 'pick' || body.action === 'import' || body.action === 'offerVideo' || body.action === 'acceptImage') && !adapters.hasUserActivation()) fail('USER_ACTIVATION_REQUIRED')
         const ref = body.reference
-        const upload = body.action === 'pick' || Array.isArray(body.references) || body.action === 'import' || body.action === 'submit' && ref && typeof ref === 'object' && !Array.isArray(ref) && ref.source === 'upload'
+        const upload = body.action === 'acceptImage' || body.action === 'pick' || Array.isArray(body.references) || body.action === 'import' || body.action === 'submit' && ref && typeof ref === 'object' && !Array.isArray(ref) && ref.source === 'upload'
         // Hiding the application closes an active picker/upload, not an already queued job.
         return invoke(signal => adapters.callCapability(name, body, signal), true, options?.signal, upload ? 120_000 : 30_000)
       }
