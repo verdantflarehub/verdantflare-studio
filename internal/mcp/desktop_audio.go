@@ -36,6 +36,9 @@ type DesktopAudio struct {
 }
 
 func audioToolAllowed(name string) bool {
+	if name == "music.audio.bind" {
+		return true
+	}
 	name = musicOperation(name)
 	for _, names := range [][]string{desktopMusicNames, desktopSpeechNames} {
 		i := sort.SearchStrings(names, name)
@@ -57,12 +60,21 @@ func (g *Gateway) audioSnapshot() map[string]ServiceRegistration {
 }
 
 func audioDefinitions(registrations map[string]ServiceRegistration, music bool) ([]ToolDefinition, string, string, error) {
+	return audioDefinitionsFor(registrations, music, false)
+}
+
+// A newly discovered binding never expands a previously pinned catalog.
+func audioDefinitionsFor(registrations map[string]ServiceRegistration, music, binding bool) ([]ToolDefinition, string, string, error) {
 	domains, names := []string{"speech"}, desktopSpeechNames
 	if music {
 		domains, names = desktopMusicDomains, desktopMusicNames
 		for _, t := range registrations["music"].Tools {
 			if musicOperation(t.Name) != t.Name {
 				domains, names = []string{"music"}, currentDesktopMusicNames()
+				if binding {
+					names = append(names, "music.audio.bind")
+					sort.Strings(names)
+				}
 				break
 			}
 		}
@@ -113,6 +125,24 @@ func audioDefinitions(registrations map[string]ServiceRegistration, music bool) 
 	return tools, version, hex.EncodeToString(sum[:]), nil
 }
 
+func (d *DesktopAudio) pinnedAudio(regs map[string]ServiceRegistration, music bool) ([]ToolDefinition, error) {
+	pin := d.policy.Speech
+	if music {
+		pin = d.policy.Music
+	}
+	if !versionPattern.MatchString(pin.Version) || !projectTransferSHA(pin.ToolsSHA256) {
+		return nil, project.ErrInvalid
+	}
+	tools, version, digest, err := audioDefinitions(regs, music)
+	if music && err == nil && digest != pin.ToolsSHA256 {
+		tools, version, digest, err = audioDefinitionsFor(regs, music, true)
+	}
+	if err != nil || version != pin.Version || digest != pin.ToolsSHA256 {
+		return nil, project.ErrDependency
+	}
+	return tools, nil
+}
+
 func NewDesktopAudio(g *Gateway, c *desktopconnection.CredentialConsumer, p DesktopAudioPolicy) (*DesktopAudio, error) {
 	if g == nil || c == nil || g.httpClient == nil {
 		return nil, project.ErrInvalid
@@ -122,7 +152,10 @@ func NewDesktopAudio(g *Gateway, c *desktopconnection.CredentialConsumer, p Desk
 		return nil, err
 	}
 	for _, music := range []bool{true, false} {
-		tools, _, _, _ := audioDefinitions(g.audioSnapshot(), music)
+		tools, err := d.pinnedAudio(g.audioSnapshot(), music)
+		if err != nil {
+			return nil, err
+		}
 		for _, tool := range tools {
 			compiler := desktopSchemaCompiler()
 			id := "vf://desktop-audio/" + tool.Name
@@ -145,16 +178,8 @@ func NewDesktopAudio(g *Gateway, c *desktopconnection.CredentialConsumer, p Desk
 func (d *DesktopAudio) current() error {
 	registrations := d.gateway.audioSnapshot()
 	for _, music := range []bool{true, false} {
-		pin := d.policy.Speech
-		if music {
-			pin = d.policy.Music
-		}
-		if !versionPattern.MatchString(pin.Version) || !projectTransferSHA(pin.ToolsSHA256) {
-			return project.ErrInvalid
-		}
-		_, version, digest, err := audioDefinitions(registrations, music)
-		if err != nil || version != pin.Version || digest != pin.ToolsSHA256 {
-			return project.ErrDependency
+		if _, err := d.pinnedAudio(registrations, music); err != nil {
+			return err
 		}
 	}
 	return nil

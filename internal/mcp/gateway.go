@@ -359,6 +359,12 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 		}
 		// An explicit personal request must never enter the legacy project fallback.
 		projectID = ""
+	} else if name == "music.audio.bind" {
+		value, ok := args["project_id"].(string)
+		if !ok || !project.ValidID(value) || (projectHeader != "" && projectHeader != value) {
+			return nil, 400, project.ErrInvalid
+		}
+		projectID = value
 	} else if videoOperatorTool(name) {
 		id, status, err := g.videoOperatorProject(ctx, name, args, p, projectHeader)
 		if err != nil {

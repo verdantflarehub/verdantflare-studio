@@ -60,6 +60,31 @@ func TestMusicMigrationPinnedDesktop(t *testing.T) {
 			t.Fatal(n)
 		}
 	}
+	bind := ToolDefinition{Name: "music.audio.bind", Description: "Bind verified WAV", InputSchema: map[string]any{"type": "object"}}
+	r.Tools = append(r.Tools, bind)
+	regs["music"] = r
+	if d.current() != nil || !audioToolAllowed(bind.Name) {
+		t.Fatal("prior pin disturbed")
+	}
+	old, err := NewDesktopAudio(g, c, d.policy)
+	if err != nil || old.definitions[bind.Name].Name != "" {
+		t.Fatal("old pin expanded", err)
+	}
+	_, version, sum, err := audioDefinitionsFor(regs, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := d.policy
+	policy.Music = DesktopDomainPolicy{version, sum}
+	next, err := NewDesktopAudio(g, c, policy)
+	if err != nil || next.definitions[bind.Name].Name == "" {
+		t.Fatal("binding pin not honored", err)
+	}
+	r.Tools = r.Tools[:len(r.Tools)-1]
+	regs["music"] = r
+	if next.current() == nil {
+		t.Fatal("missing binding accepted")
+	}
 	r.Tools = r.Tools[:len(r.Tools)-1]
 	regs["music"] = r
 	if d.current() == nil {
