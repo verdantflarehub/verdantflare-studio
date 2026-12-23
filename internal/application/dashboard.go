@@ -398,6 +398,19 @@ func (d *Dashboards) Request(ctx context.Context, token, sessionID string, in da
 		}
 		ctx = dashboard.WithVerifiedGroupAdmin(ctx, admin)
 	}
+	if personalHistory(binding.AppID, in.Path) {
+		if gateway, ok := ctx.Value(runStatusKey{}).(DashboardContentGateway); ok {
+			who := project.Principal{SubjectID: actor.UserID, OrganizationID: actor.OrganizationID, RequestID: result.RequestID}
+			space, err := personalProject(ctx, gateway, who)
+			if err != nil {
+				return dashboardError(dashboard.ErrUnavailable, result.RequestID)
+			}
+			ctx = dashboard.WithPersonalProject(ctx, space)
+		} else {
+			// Without the resolver we may still narrow to explicit authors, never all projects.
+			ctx = dashboard.WithPersonalProject(ctx, "none")
+		}
+	}
 	data, status, err := d.source.Request(ctx, actor, binding, in, result.RequestID)
 	if err != nil {
 		return dashboardError(err, result.RequestID)

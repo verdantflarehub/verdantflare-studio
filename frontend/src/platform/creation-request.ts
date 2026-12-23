@@ -17,28 +17,17 @@ export function selected(value: unknown, options: string[]) {
   return value
 }
 
-export function supported(medium: Medium, option: CreationCandidate) {
-  if (medium === 'image' && option.path === 'midjourney') {
-    return ['midjourney-v9', 'midjourney-v8.2', 'midjourney-niji-8'].includes(option.model) &&
-      option.mode === 'generate' && option.nativeCandidates === 4 && option.budgetUnit === 'gpu_minutes'
-  }
-  return medium === 'image'
-    ? option.path === 'moss-image' && option.model === 'moss-image-sft-int8-convrot' && option.mode === 'generate'
-    : ['h3-fasth3', 'h3-singularity'].includes(option.path) &&
-      option.model === 'minimax-h3-ref2va' && option.mode === 'reference_to_video'
-}
-
 export function creationInput(medium: Medium, input: Row, catalog: CreationCandidate[]) {
   const image = medium === 'image'
-  const mj = image && input.path === 'midjourney'
-  fields(input, ['action', 'intentId', 'revision', 'prompt', 'model', 'path', 'aspectRatio', 'reference',
-    ...(mj ? ['budgetLimit'] : image ? ['resolution'] : ['durationSeconds', 'qualityProfile'])])
-  const options = catalog.filter(c => c.path === input.path && c.model === input.model)
+  const candidates = catalog.filter(c => c.path === input.path && c.model === input.model)
+  const options = candidates.filter(c => c.revision === input.revision)
+  if (candidates.length && !options.length) throw new Error('CREATION_OPTIONS_CHANGED')
   const option = options[0]
-  if (options.length !== 1 || option.personalBlockers.length || !supported(medium, option)) {
-    throw new Error('CREATION_UNAVAILABLE')
-  }
-  if (input.revision !== undefined && input.revision !== option.revision) throw new Error('CREATION_OPTIONS_CHANGED')
+  if (options.length !== 1 || option.personalBlockers.length) throw new Error('CREATION_UNAVAILABLE')
+  const mj = image && option.budgetUnit === 'gpu_minutes'
+  fields(input, ['action', 'intentId', 'revision', 'prompt', 'model', 'path', 'aspectRatio', 'reference',
+    ...(mj ? ['budgetLimit'] : option.resolutions.length ? ['resolution'] : []),
+    ...(!image ? ['durationSeconds', ...(option.qualityProfiles.length ? ['qualityProfile'] : [])] : [])])
   if (typeof input.prompt !== 'string' || !input.prompt.trim()) throw new Error('PROMPT_REQUIRED')
   if (option.promptLimit && input.prompt.length > option.promptLimit) throw new Error('PROMPT_TOO_LONG')
   const args: Row = {
@@ -52,33 +41,58 @@ export function creationInput(medium: Medium, input: Row, catalog: CreationCandi
       args.budget_limit = input.budgetLimit
       args.budget_unit = 'gpu_minutes'
       args.speed = 'relax'
-    } else {
+    } else if (option.resolutions.length) {
       args.resolution = selected(input.resolution, option.resolutions)
     }
     args.wait_seconds = 0
   } else {
     const seconds = input.durationSeconds
     if (!option.seconds || typeof seconds !== 'number' || !Number.isSafeInteger(seconds) ||
-        seconds < option.seconds.minimum || seconds > option.seconds.maximum) throw new Error('INVALID_DURATION')
+        seconds < option.seconds.minimum || seconds > option.seconds.maximum ||
+        (option.durations && !option.durations.includes(seconds))) throw new Error('INVALID_DURATION')
     args.route = option.path
     args.duration_seconds = seconds
-    args.quality_profile = selected(input.qualityProfile, option.qualityProfiles)
+    if (option.qualityProfiles.length) args.quality_profile = selected(input.qualityProfile, option.qualityProfiles)
+    if (option.resolutions.length && option.channel) {
+      const resolution = selected(input.resolution, option.resolutions)
+      if (!option.fixedResolution) args.resolution = resolution
+    }
     args.mode = option.mode
   }
+  if (!image && option.mode === 'text_to_video') {
+    if (input.reference !== undefined) throw new Error('INVALID_REFERENCE')
+    return { args, channel: option.channel }
+  }
   if (input.reference === undefined && image) return { args }
+  if (!option.acceptsUpload) throw new Error('INVALID_REFERENCE')
   const ref = record(input.reference)
   if (ref.source === 'upload' && option.acceptsUpload) {
     fields(ref, ['source'])
-    return { args, upload: true }
+    return { args, upload: true, channel: option.channel }
   }
   if (!image && ref.source === 'moss') {
     fields(ref, ['source', 'taskId', 'sha256'])
     if (typeof ref.taskId === 'string' && /^imgtask-[a-f0-9]{16}$/.test(ref.taskId) &&
         typeof ref.sha256 === 'string' && /^[a-f0-9]{64}$/.test(ref.sha256)) {
-      return { args, moss: { taskID: ref.taskId, sha256: ref.sha256 } }
+      return { args, channel: option.channel, moss: { taskID: ref.taskId, sha256: ref.sha256 } }
     }
   }
   throw new Error('INVALID_REFERENCE')
+}
+
+// Channel preflight uses the organization's account. No local GPU assumptions.
+export function verifiedChannel(value: unknown, args: Row) {
+  const reply = record(value)
+  if (reply.isError || reply.error || reply.status !== 'validated' || reply.can_submit !== true ||
+      typeof reply.input_digest !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(reply.input_digest) ||
+      (reply.route !== undefined && reply.route !== args.route) ||
+      (reply.model !== undefined && reply.model !== args.model)) throw Error('PREFLIGHT_DENIED')
+  // fal binds its normalized payload in the price receipt, without resolved_output.
+  if (args.route === 'fal' && reply.route === args.route && reply.model === args.model) return
+  const output = record(reply.resolved_output)
+  if (output.mode !== args.mode || output.duration_seconds !== args.duration_seconds ||
+      output.aspect_ratio !== args.aspect_ratio || (output.model !== undefined && output.model !== args.model) ||
+      (args.resolution !== undefined && output.resolution !== args.resolution)) throw Error('PREFLIGHT_MISMATCH')
 }
 
 export function verifiedOutput(value: unknown, args: Row, artifact: string) {

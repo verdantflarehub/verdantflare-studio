@@ -12,7 +12,10 @@ type Host = {
   pick: () => Promise<File>
   transfer: (path: string, bytes?: ArrayBuffer) => Promise<ArrayBuffer>
 }
-const engines = ['indextts2', 'cosyvoice3']
+function engineId(value: unknown) {
+  if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(value)) throw Error('INVALID_SPEECH_MODEL')
+  return value
+}
 const sha = /^[a-f0-9]{64}$/
 const id = (v: unknown) => {
   if (typeof v !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v))
@@ -47,7 +50,8 @@ async function audio(host: Host, entry: Row) {
 
 async function models(host: Host) {
   const caps = record(await host.call('speech.capabilities', {}))
-  return rows(caps.engines).filter(e => engines.includes(String(e.engine)) &&
+  return rows(caps.engines).filter(e => typeof e.engine === 'string' && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(e.engine) &&
+    e.enabled !== false && e.configured !== false && e.can_submit !== false && e.execution_state !== 'catalog_only' &&
     typeof e.model_manifest_sha256 === 'string' && sha.test(e.model_manifest_sha256) && !/^0+$/.test(e.model_manifest_sha256))
     .map(e => ({
       engine: String(e.engine), ready: e.ready === true, model: e.model_manifest_sha256,
@@ -71,7 +75,7 @@ async function openSpace(host: Host, project_id: string, write: boolean) {
 async function importAudio(input: Row, host: Host) {
   fields(input, ['action', 'kind', 'engine', 'label'])
   const kind = selected(input.kind, ['emotion', 'voice'])
-  const engine = selected(input.engine, engines)
+  const engine = engineId(input.engine)
   const label = typeof input.label === 'string' ? input.label.trim() : ''
   if (kind === 'voice' && (!label || label.length > 64)) throw new Error('INVALID_VOICE_NAME')
   const file = await host.pick()
@@ -183,7 +187,7 @@ if (action === 'status' && input.taskId) {
   }
   if (action !== 'submit') throw new Error('INVALID_CREATION_ACTION')
   fields(input, ['action', 'voiceId', 'engine', 'language', 'text', 'emotionText', 'emotionId', 'alpha'])
-  const engine = selected(input.engine, engines)
+  const engine = engineId(input.engine)
   const model = (await models(host)).find(m => m.engine === engine)
   if (!model) throw new Error('INVALID_SPEECH_MODEL')
   const language = selected(input.language, model.languages)

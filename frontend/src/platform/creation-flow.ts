@@ -1,7 +1,7 @@
 import type { CreationCandidate } from './creation-catalog'
 import type { creationSpaceClient } from './creation-space'
 import { digest, readReference, uploadReference } from './creation-reference.ts'
-import { creationInput, fields, record, supported, verifiedOutput, type Medium, type Row } from './creation-request.ts'
+import { creationInput, fields, record, verifiedChannel, verifiedOutput, type Medium, type Row } from './creation-request.ts'
 import { receipt, resultSummary, validTask } from './creation-receipt.ts'
 
 type Context = { stationId: string; organizationId: string; userId: string; installationId: string; appId: string }
@@ -55,11 +55,7 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
   const action = input.action
   if (action === 'catalog') {
     fields(input, ['action'])
-    return (await deps.catalog(medium)).map(c => supported(medium, c) ? c :
-      { ...c, acceptsUpload: false, personalBlockers: [
-        c.readiness === 'catalog_only' ? '仅目录 · 暂不可提交' : c.personalBlockers.includes('渠道未确认启用')
-          ? '渠道尚未确认启用' : '个人空间尚未开放此渠道'
-      ] })
+    return deps.catalog(medium)
   }
   if (action === 'references' && medium === 'video') {
     fields(input, ['action'])
@@ -137,9 +133,11 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     const args: Row = { ...request.args, project_id: project }
     let output
     if (medium === 'video') {
-      if (!reference) throw new Error('REFERENCE_REQUIRED')
-      args.references = { images: [{ artifact_id: reference.artifactID, purpose: '画面参考' }] }
-      output = verifiedOutput(await call('video.preflight', args, project), args, reference.artifactID)
+      if (!reference && args.mode !== 'text_to_video') throw new Error('REFERENCE_REQUIRED')
+      const purpose = args.mode === 'image_to_video' ? 'first_frame' : '画面参考'
+      args.references = reference ? { images: [{ artifact_id: reference.artifactID, purpose }] } : {}
+      const check = await call('video.preflight', args, project)
+      output = request.channel ? verifiedChannel(check, args) : verifiedOutput(check, args, reference!.artifactID)
     } else if (reference) {
       args.reference_artifact_ids = [reference.artifactID]
     }

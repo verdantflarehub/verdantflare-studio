@@ -6,7 +6,10 @@ export interface CreationCandidate {
   path: string
   model: string
   label: string
-  mode: 'generate' | 'reference_to_video'
+  mode: 'generate' | 'reference_to_video' | 'text_to_video' | 'image_to_video'
+  durations?: number[]
+  channel?: boolean
+  fixedResolution?: boolean
   revision?: string
   endpoint?: string
   capability?: string
@@ -89,7 +92,7 @@ export async function readCreationCatalog(
   if (reply.isError || !Array.isArray(items)) throw new Error('无法读取 ' + discovery)
 
   const operation = medium + '.create'
-  const mode = image ? 'generate' : 'reference_to_video'
+  const defaultMode = image ? 'generate' : 'reference_to_video'
   const required = ['project.creation_space', operation, ...['status', 'result', 'list', 'cancel'].map(op => medium + '.' + op)]
   if (!image) required.push('video.preflight', 'video.import_prepare', 'video.import_chunk',
     'video.import_status', 'video.import_commit')
@@ -127,66 +130,87 @@ export async function readCreationCatalog(
         modes.push('generate')
       }
       // Legacy image engines may expose names but no generation modes.
-      if (!includeDirectory && (modes.length || !image) && !modes.includes(mode)) continue
+      if (!includeDirectory && (modes.length || !image) && !modes.includes(defaultMode)) continue
       const operations = strings(entry.operations)
       if (image && operations.length && !operations.some(o => ['image.generate','image.edit','generate','edit'].includes(o))) continue
-      const specific = catalog.size === 1 ? { ...item, ...entry } : entry
-      const limits = { ...row(specific.limits), ...row(row(specific.mode_constraints)[mode]) }
-      const reasons = [...blockers]
-      const references = image ? 0 : 1
-      if (!modes.includes(mode)) reasons.push('生成模式未确认')
-      if ((item.configured !== true && item.enabled !== true && entry.configured !== true) ||
-        item.configured === false || item.enabled === false || entry.enabled === false || entry.configured === false) {
-        reasons.push('渠道未确认启用')
+      // Project execution modes, not an application-specific supplier list.
+      const channel = image ? item.project_write_authorization_required === true && !!text(item.adapter_version)
+        : typeof item.can_submit === 'boolean' && !item.operator_managed
+      const specific = catalog.size === 1 || channel ? { ...item, ...entry } : entry
+      const variants = !image && includeDirectory && channel
+        ? modes.filter((m): m is CreationCandidate['mode'] => ['text_to_video','image_to_video','reference_to_video'].includes(m))
+        : []
+      for (const mode of variants.length ? variants : [defaultMode] as CreationCandidate['mode'][]) {
+        const limits = { ...row(specific.limits), ...row(row(specific.mode_constraints)[mode]) }
+        const reasons = [...blockers]
+        const references = image || mode === 'text_to_video' ? 0 : 1
+        const state = text(specific.execution_state)
+        if (state === 'catalog_only') reasons.push('仅目录 · 暂不可提交')
+        else if (item.can_submit === false || entry.can_submit === false ||
+          (state && !['enabled','adapter_connected_unverified','ready'].includes(state))) reasons.push('渠道未开放执行')
+        if (image && operations.length && !operations.some(o => ['image.generate','generate'].includes(o))) reasons.push('仅支持编辑')
+        if (!modes.includes(mode)) reasons.push('生成模式未确认')
+        if ((item.configured !== true && item.enabled !== true && entry.configured !== true) ||
+          item.configured === false || item.enabled === false || entry.enabled === false || entry.configured === false) {
+          reasons.push('渠道未确认启用')
+        }
+        const ref = row(specific.reference_limits)
+        const reference = { ...ref, ...row(row(ref.by_mode)[mode]) }
+        const minimum = limits.min_reference_images ?? (image ? 0 : reference.minimum_total ?? (channel ? references : undefined))
+        const maximum = limits.max_reference_images ?? (image ? specific.max_reference_images ?? 0 : reference.images ?? (references === 0 ? 0 : undefined))
+        if (!Number.isSafeInteger(minimum) || !Number.isSafeInteger(maximum) ||
+          Number(minimum) < 0 || Number(minimum) > references || Number(maximum) < references ||
+          (!image && reference.total !== undefined && (!Number.isSafeInteger(reference.total) || Number(reference.total) < references))) {
+          reasons.push('参考数量未确认')
+        }
+        const readiness = text(entry.readiness ?? item.readiness)
+        const wake = !image && readiness === 'scaled_to_zero' && item.operator_managed === true && item.wake_on_task === true
+        const atSubmit = channel && (image || item.can_submit === true) && (!readiness || readiness === 'not_checked')
+        if (readiness !== 'ready' && !wake && !atSubmit) reasons.push('就绪状态未确认')
+        const nativeMJ = image && path === 'midjourney'
+        if (nativeMJ && (specific.native_candidates !== 4 || specific.budget_unit !== 'gpu_minutes' ||
+            !strings(specific.speeds).includes('relax') || specific.execution_state !== 'enabled' ||
+            !acceptsString(fields[0]?.budget_limit) || !acceptsString(fields[0]?.budget_unit) ||
+            !acceptsString(fields[0]?.speed))) reasons.push('原生候选或用量上限未确认')
+        function options(key: string, field: string): string[] {
+          const choices = strings(limits[key] ?? specific[key])
+          const constraints = [specific[key], ...fields.map(f => row(f[field]).enum)]
+          return choices.filter(value => constraints.every(c => c === undefined || strings(c).includes(value)))
+        }
+        // Do not synthesize a duration from the tool's generic minimum and maximum.
+        const bounds = row(specific.duration_seconds)
+        const seconds = !image && range([bounds])
+          ? range([bounds, row(limits.duration_seconds), ...fields.map(f => row(f.duration_seconds))])
+          : undefined
+        const durations = seconds && Array.isArray(bounds.enum)
+          ? bounds.enum.filter((s): s is number => Number.isSafeInteger(s) && s >= seconds.minimum && s <= seconds.maximum)
+          : undefined
+        if (!image && (!seconds || durations?.length === 0)) reasons.push('缺少可用时长')
+        if (includeDirectory && !options('aspect_ratios', 'aspect_ratio').length) reasons.push('缺少可用画幅')
+        const props = row(row(item.parameter_schema).properties)
+        const promptMax = [row(props.prompt).maxLength, limits.max_prompt_chars, ...fields.map(f => row(f.prompt).maxLength)]
+          .filter((v): v is number => Number.isSafeInteger(v) && Number(v)>0)
+        result.push({
+          ...(includeDirectory ? {
+            channel, durations, fixedResolution: !image && !specific.resolutions && !!specific.output_resolutions,
+            operations: variants.length ? [mode] : modes.length ? modes : operations, endpoint: text(specific.endpoint_id), capability: text(specific.capability_id),
+            summary: text(entry.input_summary) || text(item.input_summary),
+            promptLimit: promptMax.length ? Math.min(...promptMax) : 2000
+          } : {}),
+          provider: text(entry.provider) || text(item.provider) || text(item.channel_name) || text(item.channel) || path,
+          path, model, label: text(entry.display_name) || text(specific.display_name) || model, mode, readiness,
+          aspectRatios: options('aspect_ratios', 'aspect_ratio'),
+          resolutions: options('resolutions', 'resolution').length || !includeDirectory ? options('resolutions', 'resolution') : strings(specific.output_resolutions),
+          qualityProfiles: options('quality_profiles', 'quality_profile'),
+          seconds, referenceCount: references, personalBlockers: reasons,
+          ...(nativeMJ && specific.native_candidates === 4 && specific.budget_unit === 'gpu_minutes'
+            ? { nativeCandidates: 4, budgetUnit: 'gpu_minutes' as const } : {}),
+          acceptsUpload: (image ? (capabilities.includes('reference_to_image') || specific.accepts_reference_artifacts === true) &&
+            Number(maximum) >= 1 : references === 1) &&
+            ['prepare', 'chunk', 'status', 'commit'].every(op =>
+              acceptsString(row(tools.get(medium + '.import_' + op)?.properties).project_id))
+        })
       }
-      const reference = row(specific.reference_limits)
-      const minimum = limits.min_reference_images ?? (image ? 0 : reference.minimum_total)
-      const maximum = limits.max_reference_images ?? (image ? 0 : reference.images)
-      if (!Number.isSafeInteger(minimum) || !Number.isSafeInteger(maximum) ||
-        Number(minimum) < 0 || Number(minimum) > references || Number(maximum) < references ||
-        (!image && reference.total !== undefined && (!Number.isSafeInteger(reference.total) || Number(reference.total) < 1))) {
-        reasons.push('参考数量未确认')
-      }
-      const readiness = text(entry.readiness ?? item.readiness)
-      const wake = !image && readiness === 'scaled_to_zero' && item.operator_managed === true && item.wake_on_task === true
-      if (readiness !== 'ready' && !wake) reasons.push('就绪状态未确认')
-      const nativeMJ = image && path === 'midjourney'
-      if (nativeMJ && (specific.native_candidates !== 4 || specific.budget_unit !== 'gpu_minutes' ||
-          !strings(specific.speeds).includes('relax') || specific.execution_state !== 'enabled' ||
-          !acceptsString(fields[0]?.budget_limit) || !acceptsString(fields[0]?.budget_unit) ||
-          !acceptsString(fields[0]?.speed))) reasons.push('原生候选或用量上限未确认')
-      function options(key: string, field: string): string[] {
-        const choices = strings(limits[key] ?? specific[key])
-        const constraints = [specific[key], ...fields.map(f => row(f[field]).enum)]
-        return choices.filter(value => constraints.every(c => c === undefined || strings(c).includes(value)))
-      }
-      // Do not synthesize a duration from the tool's generic minimum and maximum.
-      const bounds = row(specific.duration_seconds)
-      const seconds = !image && range([bounds])
-        ? range([bounds, row(limits.duration_seconds), ...fields.map(f => row(f.duration_seconds))])
-        : undefined
-      if (!image && !seconds) reasons.push('缺少可用时长')
-      const props = row(row(item.parameter_schema).properties)
-      const promptMax = [row(props.prompt).maxLength, limits.max_prompt_chars, ...fields.map(f => row(f.prompt).maxLength)]
-        .filter((v): v is number => Number.isSafeInteger(v) && Number(v)>0)
-      result.push({
-        ...(includeDirectory ? {
-          operations: modes.length ? modes : operations, endpoint: text(specific.endpoint_id), capability: text(specific.capability_id),
-          summary: text(entry.input_summary) || text(item.input_summary),
-          promptLimit: promptMax.length ? Math.min(...promptMax) : 2000
-        } : {}),
-        provider: text(entry.provider) || text(item.provider) || text(item.channel_name) || text(item.channel) || path,
-        path, model, label: text(entry.display_name) || text(specific.display_name) || model, mode, readiness,
-        aspectRatios: options('aspect_ratios', 'aspect_ratio'),
-        resolutions: options('resolutions', 'resolution').length || !includeDirectory ? options('resolutions', 'resolution') : strings(specific.output_resolutions),
-        qualityProfiles: options('quality_profiles', 'quality_profile'),
-        seconds, referenceCount: references, personalBlockers: reasons,
-        ...(nativeMJ && specific.native_candidates === 4 && specific.budget_unit === 'gpu_minutes'
-          ? { nativeCandidates: 4, budgetUnit: 'gpu_minutes' as const } : {}),
-        acceptsUpload: (!image || (capabilities.includes('reference_to_image') && Number(maximum) >= 1)) &&
-          ['prepare', 'chunk', 'status', 'commit'].every(op =>
-            acceptsString(row(tools.get(medium + '.import_' + op)?.properties).project_id))
-      })
     }
   }
   if (includeDirectory) {
@@ -231,7 +255,7 @@ function supplement(reply: Row, result: CreationCandidate[], image: boolean) {
         resolutions: strings(cap.output_resolutions ?? row(props.resolution).enum),
         qualityProfiles: [], seconds: range([row(props.duration_seconds), row(cap.duration_seconds)]),
         referenceCount: 0, acceptsUpload: false,
-        personalBlockers: [cap.execution_state === 'catalog_only' ? '仅目录 · 暂不可提交' : '个人空间尚未开放此操作']
+        personalBlockers: [cap.execution_state === 'catalog_only' ? '仅目录 · 暂不可提交' : '此操作没有匹配的生成接口']
       })
     }
   }

@@ -93,6 +93,14 @@ func ruleTarget(rule Rule, method, path string, bodySize int) (string, bool) {
 
 var appErrorCode = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 
+type personalProjectKey struct{}
+
+// WithPersonalProject supplies a list filter for older records without a creator.
+// It does not grant project access. Never read this value from browser headers.
+func WithPersonalProject(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, personalProjectKey{}, id)
+}
+
 // Request requires the current Binding returned by Resolver.AuthorizeRequest.
 // It sends at most once. Transport cancellation cannot undo an accepted write.
 func (s *RegisteredSource) Request(ctx context.Context, actor Actor, binding Binding, in AppRequest, requestID string) ([]byte, int, error) {
@@ -129,6 +137,9 @@ func (s *RegisteredSource) requestBound(ctx context.Context, actor Actor, bindin
 		return nil, 0, err
 	}
 	req.Header.Set("X-Request-Id", requestID)
+	if id, _ := ctx.Value(personalProjectKey{}).(string); id != "" {
+		req.Header.Set("X-VF-Personal-Project", id)
+	}
 	if reviewOriginOperation(binding.AppID, in.Method, in.Path) && path == in.Path {
 		origin := "agent"
 		if interactive, _ := ctx.Value(interactiveReviewKey{}).(bool); interactive {

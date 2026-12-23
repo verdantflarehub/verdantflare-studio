@@ -185,7 +185,7 @@ func (s *Server) EnableDashboards(r *gin.Engine, service DashboardService) {
 		}
 		reqCtx := dashboard.WithInteractiveReview(c.Request.Context())
 		reqCtx = dashboard.WithIncludeNSFW(reqCtx, c.GetHeader("X-VF-Include-NSFW") == "1")
-		if (input.Path == "/api/v1/project/run_status" || input.Path == "/api/v1/project/shot_input") && s.mcpGateway != nil {
+		if s.mcpGateway != nil {
 			reqCtx = application.WithRunStatusGateway(reqCtx, s.mcpGateway)
 		}
 		out := service.Request(reqCtx, token, c.Param("session_id"), input)
