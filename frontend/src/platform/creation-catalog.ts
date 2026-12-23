@@ -106,7 +106,7 @@ export async function readCreationCatalog(
     if (name === 'project.creation_space') {
       const actions = strings(row(props.action).enum)
       return actions.includes('lookup') && actions.includes('ensure') && acceptsString(props.action) &&
-        strings(schema.required).every(key => key === 'action') ? [] : ['个人空间契约不兼容']
+        strings(schema.required).every(key => key === 'action') ? [] : ['创作项目契约不兼容']
     }
     if (strings(schema.required).includes('scope')) return ['要求额外作用域：' + name]
     if ((name === operation || name === 'video.preflight' || name.endsWith('.list') ||

@@ -763,7 +763,7 @@ func (s *RegisteredSource) Lookup(ctx context.Context, actor Actor, id string) (
 		Grants: slices.Clone(release.Grants), Rules: rules, Backend: &backendCopy,
 	}
 	binding.InstallationRevision = installed.Revision
-	bindCreationGrants(actor, &binding, release)
+	binding.ReleaseRevision = releaseRevision(release)
 	// Editing workspaces require the current manage permission. Removing it
 	// changes the binding and retires any previously opened workspace.
 	if installed.CanManage && len(release.InstanceEntries) > 0 {

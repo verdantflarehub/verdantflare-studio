@@ -47,7 +47,7 @@ const taskPattern = /^task_[0-9a-f]{12}$/
 function task(row: Row, project: string) {
   if (row.project_id !== project || row.operation !== 'music.generate' || typeof row.task_id !== 'string' ||
       !taskPattern.test(row.task_id) || row.status !== 'completed') throw Error('SONG_MISMATCH')
-  return { taskId: row.task_id, title: typeof row.title === 'string' ? row.title.slice(0,80) : '个人歌曲',
+  return { taskId: row.task_id, title: typeof row.title === 'string' ? row.title.slice(0,80) : '未命名歌曲',
     duration: Number(row.duration_seconds) || 0 }
 }
 

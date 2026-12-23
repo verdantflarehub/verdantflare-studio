@@ -8,7 +8,6 @@ import { imageTransfer } from './creation-transfer'
 import { record } from './creation-request'
 import { runMusicCreation } from './creation-music'
 import { runSpeechCreation } from './creation-speech'
-import { creationGallery } from './creation-gallery'
 import type { AppContext, Json } from '../app-dashboard/types'
 
 interface MCPError {
@@ -99,29 +98,19 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
         new URLSearchParams(location.search).get('host') === 'desktop') throw new Error('CAPABILITY_DENIED')
   }
   active()
-  const submission = record(input)
-  const publish = submission.action === 'submit' && submission.share === true
-  if (publish) {
-    const { share: _share, ...draft } = submission
+  // Older dashboards may still send the retired per-task sharing flag.
+  if (record(input).action === 'submit' && 'share' in record(input)) {
+    const { share: _share, ...draft } = record(input)
     input = draft as Json
   }
-  let privateOnly = false
   function forApp(value: unknown): Json {
-    const out = privateOnly ? { ...record(value), privateOnly: true } : value
-    return JSON.parse(JSON.stringify(out)) as Json
+    return JSON.parse(JSON.stringify(value)) as Json
   }
   // Renew/inspect only. Never wrap a write in dashboard recovery/replay.
   const call = async (tool: string, args: Record<string, unknown>, project?: string) => {
     active()
     await authorize()
     active()
-    if (publish && ['image.create','image.edit','video.create','music.generate','speech.create'].includes(tool)) {
-      const key = args.idempotency_key ?? args.request_id
-      if (!project || typeof key !== 'string') throw Error('INVALID_CREATION_INTENT')
-      privateOnly = !(await creationGallery(context).register({ key, project }, signal))
-      await authorize()
-      active()
-    }
     const response = await callTool(tool, args, project, signal)
     active()
     return response

@@ -84,7 +84,7 @@ test('a project-backed engine needs a compatible resolver and lookup by business
     }] }
   })
   tools.push(tool('project.creation_space', { action: { type: 'string', enum: ['lookup'] } }))
-  assert.deepEqual((await read())[0].personalBlockers, ['个人空间契约不兼容'])
+  assert.deepEqual((await read())[0].personalBlockers, ['创作项目契约不兼容'])
   tools[6] = tool('project.creation_space', { action: { type: 'string', enum: ['lookup', 'ensure'] } })
   const [candidate, moss] = await read()
   assert.deepEqual(candidate.personalBlockers, [])

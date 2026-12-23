@@ -26,7 +26,7 @@ async function resolve(call: Call, action: 'lookup' | 'ensure'): Promise<Space> 
       return { state: reply.state }
     }
   }
-  throw new Error('无法确认个人创作空间')
+  throw new Error('无法确认当前创作项目')
 }
 
 export function creationSpaceClient(call: Call, listTools: () => Promise<unknown[]>) {
@@ -35,7 +35,7 @@ export function creationSpaceClient(call: Call, listTools: () => Promise<unknown
     // Called only after explicit upload or generation, not on page load/preflight.
     async beginWrite(): Promise<string> {
       const space = await resolve(call, 'ensure')
-      if (space.state !== 'ready') throw new Error('个人创作空间尚未就绪')
+      if (space.state !== 'ready') throw new Error('当前创作项目尚未就绪')
       return space.projectID
     },
     async history(medium: Medium, offset = 0, limit = 20) {
@@ -48,7 +48,7 @@ export function creationSpaceClient(call: Call, listTools: () => Promise<unknown
       if (reply.isError || reply.error || !Array.isArray(reply.tasks) || reply.tasks.length > limit ||
         reply.tasks.some(task => record(task).project_id !== projectID) ||
         typeof reply.total !== 'number' || !Number.isSafeInteger(reply.total) || reply.total < reply.tasks.length) {
-        throw new Error('无法核对个人创作历史')
+        throw new Error('无法核对作品记录')
       }
       return { ...space, tasks: reply.tasks.map(record), total: reply.total }
     },
@@ -60,7 +60,7 @@ export function creationSpaceClient(call: Call, listTools: () => Promise<unknown
         'project_id', 'idempotency_key', 'filename', 'size', 'sha256', 'purpose', 'image_task_id', 'source_content_ref'
       ])
       const space = await resolve(call, 'lookup')
-      if (space.state !== 'ready' || space.projectID !== selection.projectID) throw new Error('图片不在当前个人创作空间')
+      if (space.state !== 'ready' || space.projectID !== selection.projectID) throw new Error('图片不在当前创作项目')
       return importMoss(call, selection)
     }
   }
