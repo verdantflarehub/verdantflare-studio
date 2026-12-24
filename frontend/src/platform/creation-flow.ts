@@ -1,7 +1,7 @@
 import { mossImportKey } from './creation-transfer.ts'
 import type { CreationCandidate } from './creation-catalog'
 import type { creationSpaceClient } from './creation-space'
-import { digest, readReference, uploadReference, referenceThumbnail } from './creation-reference.ts'
+import { digest, readReference, uploadReference, referencePreview } from './creation-reference.ts'
 import { creationInput, fields, record, verifiedChannel, verifiedOutput, type Medium, type Row } from './creation-request.ts'
 import { receipt, resultSummary, validTask } from './creation-receipt.ts'
 
@@ -15,6 +15,9 @@ interface Dependencies {
   call: (name: string, args: Row, project: string) => Promise<unknown>
   pick: () => Promise<File>
   pickedImages?: Map<string, File>
+  pickImages?: () => Promise<readonly File[]>
+  verifyPicker?: () => Promise<void>
+  imageThumbnail?: (id: string, project: string, sha: string) => Promise<string>
   videoFile?: (id: string, project: string) => Promise<File>
   uuid: () => string
 }
@@ -77,6 +80,11 @@ async function videoImages(call: Dependencies['call'], project: string, id: unkn
     typeof r.artifact_id === 'string' && /^art_[a-f0-9]{32}$/.test(r.artifact_id)).map(r => String(r.artifact_id))
 }
 
+function checkCapacity(store: Map<string, File>, files: readonly File[]) {
+  const bytes = [...store.values(), ...files].reduce((total, file) => total + file.size, 0)
+  if (store.size + files.length > 12 || bytes > 160 * 1024 * 1024) throw Error('REFERENCE_LIMIT')
+}
+
 export async function runCreation(medium: Medium, value: unknown, deps: Dependencies) {
   const { context, space, call } = deps
   const parts = [context.stationId, context.organizationId, context.userId, context.appId, context.installationId]
@@ -112,10 +120,16 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
   }
   if (action === 'pick' && deps.pickedImages) {
     const store = deps.pickedImages
-    let file: File
+    let files: readonly File[]
     if (input.taskId === undefined) {
-      fields(input,['action'])
-      file = await deps.pick()
+      fields(input, ['action', 'multiple'])
+      if (input.multiple !== undefined && typeof input.multiple !== 'boolean') throw Error('INVALID_CREATION_FIELD')
+      if (input.multiple) {
+        if (!deps.pickImages) throw Error('INVALID_REFERENCE')
+        files = await deps.pickImages()
+      } else {
+        files = [await deps.pick()]
+      }
     } else {
       if (medium !== 'image') throw Error('INVALID_REFERENCE')
       fields(input,['action','taskId','index'])
@@ -124,16 +138,26 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       const ids = await videoImages(call, state.projectID, input.taskId)
       const id = ids[Number(input.index)]
       if (!id) throw Error('REFERENCE_MISMATCH')
-      file = await deps.videoFile(id, state.projectID)
+      files = [await deps.videoFile(id, state.projectID)]
     }
-    const thumbnail = await referenceThumbnail(file)
-    if (store.size >= 12 || [...store.values()].reduce((n,f) => n+f.size,file.size) > 160*1024*1024) throw Error('REFERENCE_LIMIT')
-    const handle = deps.uuid()
-    store.set(handle,file)
-    return {handle,thumbnail}
+    if (!files.length) throw Error('REQUEST_CANCELLED')
+    checkCapacity(store, files)
+    // Decode sequentially, then publish the entire selection in one turn.
+    const previews = []
+    for (const file of files) previews.push(await referencePreview(file))
+    await deps.verifyPicker?.()
+    checkCapacity(store, files)
+    const results = previews.map(preview => ({ handle: deps.uuid(), ...preview }))
+    const ids = new Set(results.map(result => result.handle))
+    if (ids.size !== files.length || results.some(result => store.has(result.handle))) throw Error('INVALID_HANDLE')
+    results.forEach(({ handle }, i) => store.set(handle, files[i]))
+    if (input.multiple) return results
+    const {handle, thumbnail} = results[0]
+    return {handle, thumbnail}
   }
   if (action === 'references' && medium === 'video') {
-    fields(input, ['action'])
+    fields(input, ['action', 'previewTaskId'])
+    if (input.previewTaskId !== undefined && !validTask('image', input.previewTaskId)) throw Error('INVALID_REFERENCE')
     const spaceNow = await space.lookup()
     if (spaceNow.state !== 'ready') return []
     const project = spaceNow.projectID
@@ -148,9 +172,15 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       const task = record(item)
       if (task.project_id !== project || task.engine !== 'moss-image' || task.status !== 'completed' ||
           !validTask('image', task.task_id)) throw new Error('REFERENCE_MISMATCH')
+      if (input.previewTaskId !== undefined && input.previewTaskId !== task.task_id) continue
       const source = record(await call('image.result', { task_id: task.task_id }, project))
       const { outputs } = resultSummary('image', source, project, task.task_id)
-      if (outputs.length === 1) choices.push({ taskId: task.task_id, sha256: outputs[0].sha256 })
+      if (outputs.length !== 1) continue
+      const { artifactId, sha256 } = outputs[0]
+      const choice = { taskId: task.task_id, sha256 }
+      if (task.task_id === input.previewTaskId && deps.imageThumbnail) {
+        choices.push({ ...choice, thumbnail: await deps.imageThumbnail(artifactId, project, sha256) })
+      } else choices.push(choice)
     }
     return choices
   }

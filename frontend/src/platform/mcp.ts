@@ -91,7 +91,7 @@ const transfer = imageTransfer()
 
 export async function callDashboardCreation(name: 'image.creation' | 'video.creation' | 'speech.creation' | 'music.creation', input: Json,
   context: AppContext, signal: AbortSignal, authorize: () => Promise<void>, pick: () => Promise<File>,
-  pickedImages?: Map<string, File>): Promise<Json> {
+  pickedImages?: Map<string, File>, pickImages?: () => Promise<readonly File[]>): Promise<Json> {
   const medium = name === 'image.creation' ? 'image' : name === 'video.creation' ? 'video' : name === 'music.creation' ? 'music' : 'speech'
   function active() {
     if (signal.aborted || isMockEnabled() || context.appId !== medium + '-mcp' ||
@@ -120,6 +120,18 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
     active()
     return listWebMCPTools()
   }
+  async function imageThumbnail(id: string, project: string, sha: string) {
+    await authorize()
+    active()
+    const res = await fetch('/apps/image/artifacts/' + id + '/content', {
+      headers: {'X-Project-Id':project}, credentials:'same-origin', cache:'no-store', redirect:'error', signal
+    })
+    const max = 20 * 1024 * 1024
+    if (!res.ok || Number(res.headers.get('Content-Length')) > max) throw Error('INVALID_REFERENCE')
+    const blob = await res.blob()
+    if (blob.size > max || await digest(await blob.arrayBuffer()) !== sha) throw Error('REFERENCE_MISMATCH')
+    return referenceThumbnail(new File([blob], 'still.png', {type:blob.type}))
+  }
   const space = creationSpaceClient(call, list)
   if (medium === 'image' || medium === 'video') {
     const body = record(input)
@@ -127,18 +139,7 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
     if (typeof body.action === 'string' && actions.includes(body.action)) {
       await authorize()
       active()
-      const result = await transfer(body, {context, call, space, async thumbnail(id, project, sha) {
-        await authorize()
-        active()
-        const res = await fetch('/apps/image/artifacts/' + id + '/content', {
-          headers: {'X-Project-Id':project}, credentials:'same-origin', cache:'no-store', redirect:'error', signal
-        })
-        const max = 20 * 1024 * 1024
-        if (!res.ok || Number(res.headers.get('Content-Length')) > max) throw Error('INVALID_REFERENCE')
-        const blob = await res.blob()
-        if (blob.size > max || await digest(await blob.arrayBuffer()) !== sha) throw Error('REFERENCE_MISMATCH')
-        return referenceThumbnail(new File([blob], 'still.png', {type:blob.type}))
-      }})
+      const result = await transfer(body, { context, call, space, thumbnail: imageThumbnail })
       await authorize()
       active()
       return JSON.parse(JSON.stringify(result)) as Json
@@ -175,7 +176,11 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
     return forApp(result)
   }
   const response = await runCreation(medium, input, {
-    context, storage: localStorage, uuid: uuidv7, pick, call, pickedImages,
+    context, storage: localStorage, uuid: uuidv7, pick, call, pickedImages, pickImages, imageThumbnail,
+    async verifyPicker() {
+      await authorize()
+      active()
+    },
     async videoFile(id, project) {
       await authorize()
       active()
@@ -201,7 +206,8 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
       })
     }
   })
-  await authorize()
+  // Local picks were reauthorized immediately before publishing their handles.
+  if (record(input).action !== 'pick') await authorize()
   active()
   return forApp(response)
 }

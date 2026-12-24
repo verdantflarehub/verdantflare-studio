@@ -9,7 +9,11 @@ export async function digest(bytes: ArrayBuffer): Promise<string> {
 // Only a reduced preview crosses into the app. The original stays in this
 // dashboard session until the user explicitly submits, removes it or leaves.
 export async function referenceThumbnail(file: File) {
-  await readReference(file)
+  return (await referencePreview(file)).thumbnail
+}
+
+export async function referencePreview(file: File) {
+  const { sha256 } = await readReference(file)
   const bitmap = await createImageBitmap(file)
   try {
     if (bitmap.width * bitmap.height > 50_000_000) throw Error('INVALID_REFERENCE_IMAGE')
@@ -20,7 +24,7 @@ export async function referenceThumbnail(file: File) {
     const ctx = canvas.getContext('2d')
     if (!ctx) throw Error('INVALID_REFERENCE_IMAGE')
     ctx.drawImage(bitmap,0,0,canvas.width,canvas.height)
-    return canvas.toDataURL('image/png')
+    return { thumbnail: canvas.toDataURL('image/png'), sha256 }
   } finally { bitmap.close() }
 }
 

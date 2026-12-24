@@ -10,8 +10,14 @@ export function pickJSONFiles(input: FileSelection, signal: AbortSignal): Promis
   return pickFiles('.json,application/json', input.multiple === true, signal)
 }
 
+const imageTypes = 'image/png,image/jpeg,image/webp'
+
+export function pickCreationImages(signal: AbortSignal) {
+  return pickFiles(imageTypes, true, signal)
+}
+
 export async function pickCreationReference(signal: AbortSignal, audio = false): Promise<File> {
-  const [file] = await pickFiles(audio ? '.wav,audio/wav' : 'image/png,image/jpeg,image/webp', false, signal)
+  const [file] = await pickFiles(audio ? '.wav,audio/wav' : imageTypes, false, signal)
   if (!file) throw new Error('REQUEST_CANCELLED')
   return file
 }

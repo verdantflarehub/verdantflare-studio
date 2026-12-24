@@ -23,7 +23,7 @@ import { appCenterReturnLocation, appCenterTargetLocation, appTargetLocation, de
 import { nativeTaskLocation, nativeTaskTarget } from '../navigation/native-task-target'
 import { createAppCenterTransport } from '../app-center/transport'
 import { decodeView } from '../app-center/controller'
-import { createFileAccess, pickCreationReference } from './files'
+import { createFileAccess, pickCreationImages, pickCreationReference } from './files'
 import { callDashboardCreation } from '../platform/mcp'
 
 const props = defineProps<{
@@ -242,11 +242,18 @@ function createDashboardBinding(opened: OpenedDashboard) {
           const file = drops.get(ticket)
           drops.delete(ticket)
           if (!file || !mediaCreator.value || name === 'music.creation') throw new Error('INVALID_DROP')
-          return callDashboardCreation(name, { action: 'pick' }, opened.context, signal,
-            () => authorizeCapability(name, signal), async () => file, pickedImages)
+          const authorize = () => authorizeCapability(name, signal)
+          if (name === 'speech.creation') {
+            return callDashboardCreation(name, { action: 'pick' }, opened.context, signal, authorize, async () => file, pickedImages)
+          }
+          const result = await callDashboardCreation(name, { action: 'pick', multiple: true }, opened.context,
+            signal, authorize, async () => file, pickedImages, async () => [file])
+          if (!Array.isArray(result) || result.length !== 1) throw new Error('INVALID_DROP')
+          return result[0]
         }
         return callDashboardCreation(name, input, opened.context, signal,
-          () => authorizeCapability(name, signal), () => pickCreationReference(signal, name === 'speech.creation'), pickedImages)
+          () => authorizeCapability(name, signal), () => pickCreationReference(signal, name === 'speech.creation'), pickedImages,
+          () => pickCreationImages(signal))
       }
       if (name === 'workspace.local' && new URLSearchParams(location.search).get('host') !== 'desktop') throw new Error('DESKTOP_REQUIRED')
       if (name !== 'navigation.openApp') return recovery.runOperation(sid => client!.capability(sid, name, input, signal), signal)

@@ -140,8 +140,42 @@ test('image: reject missing base, unsupported edit and caller supplied file path
   assert.equal(f.calls.some(([n,args])=>n.endsWith('create')||args.action==='ensure'),false)
 })
 
+test('batch picks validate the full selection before issuing handles and preserve the single-file contract', async t => {
+  const { deps, calls } = fixture('image')
+  const pickedImages = new Map<string, File>()
+  const files = [local, new File(['other'], 'second.webp')]
+  const select = {action: 'pick', multiple: true}
+  const host = { ...deps, pickedImages, uuid: () => crypto.randomUUID(), pickImages: async () => files }
+  const previous = Object.getOwnPropertyDescriptors(globalThis)
+  t.after(() => {
+    for (const key of ['createImageBitmap', 'document']) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key])
+      else Reflect.deleteProperty(globalThis, key)
+    }
+  })
+  Object.assign(globalThis, {
+    createImageBitmap: async () => ({ width: 1, height: 1, close() {} }),
+    document: { createElement: () => ({ getContext: () => ({ drawImage() {} }), toDataURL: () => 'preview' }) }
+  })
+  const result = await runCreation('image', select, host)
+  assert.ok(Array.isArray(result))
+  assert.deepEqual(result.map(item => pickedImages.get(item.handle)), files)
+  assert.deepEqual(result.map(item => item.sha256), await Promise.all(files.map(async file => digest(await file.arrayBuffer()))))
+  const single = await runCreation('image', { action: 'pick' }, host)
+  assert.deepEqual(Object.keys(single as object).sort(), ['handle', 'thumbnail'])
+  const prior = [...pickedImages]
+  await assert.rejects(runCreation('image', { ...select, taskId: imageId, index: 0 }, host), /INVALID_CREATION_FIELD/)
+  await assert.rejects(runCreation('image', { ...select, multiple: 'true' }, host), /INVALID_CREATION_FIELD/)
+  await assert.rejects(runCreation('image', select, { ...host, pickImages: async () => [] }), /REQUEST_CANCELLED/)
+  await assert.rejects(runCreation('image', select, { ...host, pickImages: async () => [local, new File([], 'bad.png')] }), /INVALID_REFERENCE_IMAGE/)
+  await assert.rejects(runCreation('image', select, { ...host, pickImages: async () => Array(10).fill(local) }), /REFERENCE_LIMIT/)
+  await assert.rejects(runCreation('image', select, { ...host, verifyPicker: async () => { throw Error('REVOKED') } }), /REVOKED/)
+  assert.deepEqual([...pickedImages], prior)
+  assert.equal(calls.length, 0)
+})
+
 test('video: references are read only, confined to personal MOSS output, never return prompts or paths', async () => {
-  const { op, overrides, calls } = fixture('video')
+  const { op, overrides, calls, deps } = fixture('video')
   assert.deepEqual(await op({ action: 'references' }), [])
   overrides['project.creation_space'] = () => ({ state: 'ready', project_id: project })
   const item = { project_id: project, engine: 'moss-image', status: 'completed', task_id: imageId, prompt }
@@ -149,7 +183,16 @@ test('video: references are read only, confined to personal MOSS output, never r
   const output = { artifact_id: 'art-0123456789abcdef', sha256: hash, index: 0, size_bytes: 8 }
   overrides['image.result'] = () => ({ ...item, ...output, received_count: 1, outputs: [output] })
   assert.deepEqual(await op({ action: 'references' }), [{ taskId: imageId, sha256: hash }])
+  const imageThumbnail = async (id: string, scope: string, sha: string) => {
+    assert.deepEqual([id, scope, sha], [output.artifact_id, project, hash])
+    return 'preview'
+  }
+  const preview = (previewTaskId: string) => runCreation('video', { action:'references', previewTaskId }, { ...deps, imageThumbnail })
+  assert.deepEqual(await preview(imageId), [{taskId: imageId, sha256: hash, thumbnail: 'preview'}])
+  assert.deepEqual(await preview('imgtask-abcdef1234567890'), [])
+  await assert.rejects(preview('not-a-task'), /INVALID_REFERENCE/)
   item.project_id = 'different'
+  await assert.rejects(preview(imageId), /REFERENCE_MISMATCH/)
   await assert.rejects(op({ action: 'references' }), /REFERENCE_MISMATCH/)
   await assert.rejects(op({ action: 'references', projectId: project }), /INVALID_CREATION_FIELD/)
   assert.ok(calls.every(([, args]) => args.action !== 'ensure'))
