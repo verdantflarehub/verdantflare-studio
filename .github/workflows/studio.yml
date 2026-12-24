@@ -8,13 +8,13 @@ env:
 
 on:
   push:
-    branches: [release, dev]
+    branches: [release]
 
 permissions:
   contents: read
 
 concurrency:
-  group: studio-${{ github.ref == 'refs/heads/dev' && 'confirm-5090' || 'release' }}
+  group: studio-release
   cancel-in-progress: false
 
 jobs:
@@ -48,18 +48,13 @@ jobs:
           path: build/studio-workspace*
           if-no-files-found: error
   image:
-    if: >-
-      github.ref == 'refs/heads/release' ||
-      (github.ref == 'refs/heads/dev' &&
-       github.event.before == 'cba45037d525fa066eaa1bde4a92efca4e3b5c09' &&
-       github.event.head_commit.message == 'ci(studio): build only the 5090 app confirmation rollback [dev:confirm-cba45037]')
+    if: github.ref == 'refs/heads/release'
     name: Build image and publish release
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref == 'refs/heads/dev' && 'cba45037d525fa066eaa1bde4a92efca4e3b5c09' || github.sha }}
           persist-credentials: false
       - uses: docker/setup-buildx-action@v3
       - name: Configure release destination
@@ -74,7 +69,6 @@ jobs:
           echo "endpoint=$endpoint" >> "$GITHUB_OUTPUT"
           echo "image=$endpoint/$IMAGE_NAME" >> "$GITHUB_OUTPUT"
           # The binary reports the same version as the image tag.
-          if [[ "$GITHUB_REF" == refs/heads/dev ]]; then IMAGE_VERSION="studio-v0.5.314-dev.$GITHUB_RUN_ID"; fi
           echo "tag=$IMAGE_VERSION" >> "$GITHUB_OUTPUT"
           echo "studio_version=${IMAGE_VERSION#studio-v}" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
@@ -95,7 +89,7 @@ jobs:
           build-args: |
             VITE_APPCENTER_MODE=unified
             STUDIO_VERSION=${{ steps.registry.outputs.studio_version }}
-            STUDIO_REVISION=${{ github.ref == 'refs/heads/dev' && 'cba45037d525fa066eaa1bde4a92efca4e3b5c09' || github.sha }}
+            STUDIO_REVISION=${{ github.sha }}
           tags: ${{ steps.registry.outputs.image }}:${{ steps.registry.outputs.tag }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
