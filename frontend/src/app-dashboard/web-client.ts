@@ -97,6 +97,12 @@ export function createDashboardWebClient(
         redirect: 'error', signal, headers,
         body: body === undefined ? undefined : JSON.stringify(body),
       })
+      // A gateway can return a plain-text denial. Never retry it as a network
+      // failure during a host session check, or reinterpret an App response.
+      if (method === 'GET' && path.startsWith('/studio/dashboards/')) {
+        if (response.status === 401) return failure('UNAUTHENTICATED')
+        if (response.status === 403) return failure('DASHBOARD_DENIED')
+      }
       const data = await readJSON(response, 4 << 20)
       if (signal?.aborted) return failure('REQUEST_CANCELLED')
       if (response.ok && response.status !== 204) {

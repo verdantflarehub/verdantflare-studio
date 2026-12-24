@@ -203,9 +203,10 @@ function createDashboardBinding(opened: OpenedDashboard) {
     if (!current.launch.grantedCapabilities.includes(capability)) throw new Error('CAPABILITY_DENIED')
   }
   const pickedImages = new Map<string, File>()
-  const files = createFileAccess({ now, expiresAt: opened.launch.expiresAt, authorize: authorizeCapability })
+  const files = createFileAccess({ now, get expiresAt() { return recovery.expiresAt() }, authorize: authorizeCapability })
   const adapters: SDKAdapters = {
     now,
+    refreshSession: signal => recovery.refresh(sid => client!.inspect(sid, opened.launch.installationId, signal), signal),
     closeMedia() { mediaState.revision++; closeMediaPreview(mediaOwner) },
     async previewMedia(input, signal, navigate) {
       const revision = ++mediaState.revision

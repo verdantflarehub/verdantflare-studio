@@ -7,6 +7,8 @@ const FATAL_SESSION_ERROR_CODES = new Set([
   'SESSION_EXPIRED',
   'UNAUTHENTICATED',
   'APP_STOPPED',
+  'INVALID_DASHBOARD_BINDING',
+  'DASHBOARD_UNSUPPORTED',
 ])
 
 export function isDashboardSessionExpiredResponse(response: AppResponse): boolean {
@@ -60,7 +62,7 @@ export interface SessionRecoveryOptions {
 
 /**
  * Coordinates single-flight recovery when a mounted dashboard receives
- * 410 DASHBOARD_SESSION_EXPIRED (e.g. 15-minute TTL expiry or Studio restart).
+ * 410 DASHBOARD_SESSION_EXPIRED (e.g. Studio restart).
  * Compatible renewals transparently swap the session ID and retry once;
  * binding/version/permission changes trigger a clean host reopen.
  */
@@ -85,12 +87,7 @@ export function createSessionRecovery(options: SessionRecoveryOptions) {
         }
         throw cause
       }
-      if (!isCompatibleDashboardSession(current, fresh)) {
-        await options.onIncompatible?.(fresh)
-        throw new Error('DASHBOARD_SESSION_EXPIRED')
-      }
-      current = fresh
-      options.onRenewed?.(fresh)
+      await adopt(fresh)
       return fresh.launch.dashboardSessionId
     })().finally(() => {
       if (inflight?.staleId === staleId) inflight = undefined
@@ -99,8 +96,35 @@ export function createSessionRecovery(options: SessionRecoveryOptions) {
     return promise
   }
 
+  async function adopt(fresh: OpenedDashboard) {
+    if (!isCompatibleDashboardSession(current, fresh)) {
+      await options.onIncompatible?.(fresh)
+      throw new Error('DASHBOARD_SESSION_EXPIRED')
+    }
+    current = fresh
+    options.onRenewed?.(fresh)
+  }
+
   return {
     sessionId: () => current.launch.dashboardSessionId,
+    expiresAt: () => current.launch.expiresAt,
+    async refresh(inspect: (sessionId: string) => Promise<OpenedDashboard>, signal: AbortSignal) {
+      const previous = current
+      let fresh: OpenedDashboard
+      try {
+        fresh = await inspect(previous.launch.dashboardSessionId)
+      } catch (cause) {
+        if (signal.aborted || previous !== current) return
+        if (isDashboardSessionExpiredError(cause)) {
+          await recover(previous.launch.dashboardSessionId, signal)
+          return
+        }
+        if (isFatalDashboardSessionError(cause)) await options.onFatalError?.(cause)
+        throw cause
+      }
+      if (signal.aborted || previous !== current) return
+      await adopt(fresh)
+    },
     async runRequest(execute: (sessionId: string) => Promise<AppResponse>, signal?: AbortSignal): Promise<AppResponse> {
       const staleId = current.launch.dashboardSessionId
       const response = await execute(staleId)

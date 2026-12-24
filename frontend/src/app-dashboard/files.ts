@@ -66,8 +66,9 @@ export function createFileAccess(options: {
   read?: typeof readBytes
   now?: () => number
 }) {
-  const now = options.now ?? Date.now, expiry = Date.parse(options.expiresAt)
-  if (!Number.isFinite(expiry)) fail('INVALID_FILE_SCOPE')
+  const now = options.now ?? Date.now
+  const expiry = () => Date.parse(options.expiresAt)
+  if (!Number.isFinite(expiry())) fail('INVALID_FILE_SCOPE')
   const entries = new Map<string, { file: File; expires: number }>()
   let generation = 0, timer: ReturnType<typeof setTimeout> | undefined
   const pending = new Set<AbortController>()
@@ -85,7 +86,7 @@ export function createFileAccess(options: {
     const abort = () => controller.abort()
     const check = () => {
       if (signal.aborted || controller.signal.aborted || generation !== current) fail('REQUEST_CANCELLED')
-      if (now() >= expiry) { clear(); fail('SESSION_EXPIRED') }
+      if (!(now() < expiry())) { clear(); fail('SESSION_EXPIRED') }
     }
     check(); signal.addEventListener('abort', abort, { once: true }); pending.add(controller)
     try { return await fn(controller.signal, check) }
@@ -111,7 +112,7 @@ export function createFileAccess(options: {
         if (entries.size + files.length > 16) fail('FILE_HANDLE_LIMIT')
         const result = metadata.map((meta, index) => {
           const handle = crypto.randomUUID()
-          entries.set(handle, { file: files[index]!, expires: Math.min(expiry, now() + 300_000) })
+          entries.set(handle, { file: files[index]!, expires: Math.min(expiry(), now() + 300_000) })
           return { ...meta, handle }
         })
         sweep(); return result

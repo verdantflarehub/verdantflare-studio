@@ -218,7 +218,7 @@ func (d *Dashboards) Inspect(ctx context.Context, token, sessionID string) Resul
 		return result
 	}
 	ctx = context.WithValue(ctx, dashboardAPIRequestKey{}, true)
-	launch, err := d.resolver.Inspect(ctx, actor, sessionID)
+	launch, err := d.resolver.Refresh(ctx, actor, sessionID)
 	if err != nil {
 		return dashboardError(err, result.RequestID)
 	}

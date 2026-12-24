@@ -78,6 +78,7 @@ export interface SDKAdapters {
   previewMedia?(input: MediaPreviewInput, signal: AbortSignal, navigate?: (index: number) => Promise<void>): Promise<void>
   closeMedia?(): void
   now?: () => number
+  refreshSession?(signal: AbortSignal): Promise<void>
   navigate(input: Navigation, signal: AbortSignal): Promise<void>
   selectFiles(input: FileSelection, signal: AbortSignal): Promise<readonly SelectedFile[]>
   releaseFiles?(): void

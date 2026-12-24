@@ -16,6 +16,19 @@ function fixture(t: { after(fn: () => void): void }) {
     advance:(ms:number)=>{clock+=ms}, files:(value:File[])=>{selected=value}}
 }
 
+test('renewal allows new selections, not a longer lifetime for existing file handles', async t => {
+  let clock = Date.now(), deadline = clock + 60_000
+  const access = createFileAccess({ get expiresAt() { return new Date(deadline).toISOString() }, now: () => clock,
+    authorize: async () => {}, pick: async () => [new File(['{}'], 'a.json')], read: file => file.arrayBuffer() })
+  t.after(access.clear)
+  const [old] = await access.select({ purpose }, signal())
+  clock = deadline
+  deadline += 60_000
+  await assert.rejects(access.read({ handle: old!.handle, purpose }, signal()), /FILE_HANDLE_EXPIRED/)
+  const [fresh] = await access.select({ purpose }, signal())
+  assert.deepEqual(await access.read({ handle: fresh!.handle, purpose }, signal()), { text: '{}' })
+})
+
 test('file handle is scoped, consumed once and reveals no native object or path', async t => {
   const f=fixture(t), other=fixture(t)
   f.files([new File(['{}'],'private/directory/workflow.json')])

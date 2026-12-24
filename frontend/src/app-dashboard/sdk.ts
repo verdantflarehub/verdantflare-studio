@@ -74,12 +74,35 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
   let route: Readonly<AppRoute> = Object.freeze({ path: '/', revision: 0 })
   const inflight = new Map<AbortController, boolean>()
   let expiryTimer: ReturnType<typeof setTimeout>
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined
+  let refreshing = false
+  // Renew only a visible dashboard. The independent expiry timer remains
+  // authoritative while the host checks permissions or the network is down.
+  function scheduleRefresh(retry = false) {
+    clearTimeout(refreshTimer)
+    const refresh = adapters.refreshSession
+    if (!refresh || state !== 'active' || refreshing || globalThis.document?.hidden) return
+    const remaining = expiry - now()
+    if (remaining <= 0) return
+    const delay = Math.max(retry ? 15_000 : 0, remaining - 5 * 60_000)
+    refreshTimer = setTimeout(async () => {
+      if (state !== 'active' || globalThis.document?.hidden) return
+      refreshing = true
+      try {
+        await invoke(refresh, true, undefined, 10_000)
+      } catch { /* the binding handles revocation; retry transient failures within the old lease */ }
+      finally { refreshing = false; scheduleRefresh(true) }
+    }, Math.min(delay, 2_147_483_647))
+  }
+  const visibilityChanged = () => scheduleRefresh()
   function scheduleExpiry() {
     expiryTimer = setTimeout(() => {
       if (now() >= expiry) dispose()
       else scheduleExpiry()
     }, Math.min(Math.max(expiry - now(), 1), 2_147_483_647))
+    scheduleRefresh()
   }
+  if (adapters.refreshSession) globalThis.document?.addEventListener('visibilitychange', visibilityChanged)
   scheduleExpiry()
 
   function emit<T>(listeners: Set<(event: T) => void>, value: T) {
@@ -93,6 +116,8 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
     if (state === 'dispose') return
     state = 'dispose'
     clearTimeout(expiryTimer)
+    clearTimeout(refreshTimer)
+    if (adapters.refreshSession) globalThis.document?.removeEventListener('visibilitychange', visibilityChanged)
     for (const controller of inflight.keys()) controller.abort()
     inflight.clear()
     adapters.closeMedia?.()
@@ -300,6 +325,7 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
       const next = visible ? 'active' : 'hidden'
       if (next === state) return
       state = next
+      scheduleRefresh()
       if (!visible) adapters.closeMedia?.()
       if (!visible) for (const [controller, abortOnHide] of inflight) if (abortOnHide) controller.abort()
       emit(lifecycleListeners, next)

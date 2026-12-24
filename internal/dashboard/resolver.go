@@ -116,6 +116,9 @@ type session struct {
 	launch      Launch
 	bindingHash [32]byte
 }
+
+const pageSessionTTL = 8 * time.Hour
+
 type Resolver struct {
 	source   Source
 	mu       sync.Mutex
@@ -281,7 +284,7 @@ func (r *Resolver) OpenChecked(ctx context.Context, actor Actor, installationID 
 		EntryURL:   "/studio/dashboards/" + id + "/assets/" + binding.Declaration.Dashboard.EntryRef,
 		SDKVersion: "1.2.0", GrantedCapabilities: grants, ContextRevision: actor.AuthorizationEpoch,
 		OwnsBreadcrumb: binding.Declaration.Dashboard.OwnsBreadcrumb,
-		ExpiresAt:      r.now().UTC().Add(15 * time.Minute),
+		ExpiresAt:      r.now().UTC().Add(pageSessionTTL),
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -337,9 +340,9 @@ func (r *Resolver) Check(ctx context.Context, actor Actor, sessionID string) (Bi
 	}
 	// A close or expiry while Lookup was in flight must also revoke this request.
 	r.mu.Lock()
-	_, stillOpen := r.sessions[sessionID]
+	current, stillOpen := r.sessions[sessionID]
 	r.mu.Unlock()
-	if !stillOpen || !entry.launch.ExpiresAt.After(r.now()) {
+	if !stillOpen || !current.launch.ExpiresAt.After(r.now()) {
 		return Binding{}, ErrExpired
 	}
 	return binding, nil
@@ -365,17 +368,30 @@ func (r *Resolver) AuthorizeRequest(ctx context.Context, actor Actor, sessionID,
 	return Binding{}, ErrDenied
 }
 
-// Inspect revalidates an existing page without renewing its lifetime or allocating
-// a second session. This is the authorization gate for keep-alive activation.
+// Inspect is also used by content reads, which must not keep a page alive.
 func (r *Resolver) Inspect(ctx context.Context, actor Actor, sessionID string) (Launch, error) {
+	return r.inspect(ctx, actor, sessionID, false)
+}
+
+// Refresh revalidates the host page in place, preserving its resource URLs.
+func (r *Resolver) Refresh(ctx context.Context, actor Actor, sessionID string) (Launch, error) {
+	return r.inspect(ctx, actor, sessionID, true)
+}
+
+func (r *Resolver) inspect(ctx context.Context, actor Actor, sessionID string, refresh bool) (Launch, error) {
 	if _, err := r.Check(ctx, actor, sessionID); err != nil {
 		return Launch{}, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	entry, ok := r.sessions[sessionID]
-	if !ok || !entry.launch.ExpiresAt.After(r.now()) {
+	now := r.now().UTC()
+	if !ok || !entry.launch.ExpiresAt.After(now) {
 		return Launch{}, ErrExpired
+	}
+	if refresh && entry.launch.ExpiresAt.Sub(now) <= 10*time.Minute {
+		entry.launch.ExpiresAt = now.Add(pageSessionTTL)
+		r.sessions[sessionID] = entry
 	}
 	launch := entry.launch
 	launch.GrantedCapabilities = slices.Clone(launch.GrantedCapabilities)

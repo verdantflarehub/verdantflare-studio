@@ -33,7 +33,9 @@ export function createAppCenterTransport(fetcher: typeof fetch = fetch, monotoni
   const clocks = new WeakMap<object, () => number>()
   return {
     clock: value => value && typeof value === 'object' ? clocks.get(value) : undefined,
-    read: signal => withHedge(readOnce, signal),
+    // The complete catalog may take several seconds. Keep one fallback within
+    // the controller's 10 s budget without racing normal reads or any writes.
+    read: signal => withHedge(readOnce, signal, 3500, 2, 9000),
     refresh: triggerRefresh,
     submitCommand,
   }

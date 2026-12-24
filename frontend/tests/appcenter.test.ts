@@ -396,6 +396,41 @@ test('Web and desktop transport use fixed v2 endpoints for view, refresh and com
   await assert.rejects(denied.read(new AbortController().signal), (e: unknown) => e instanceof AppCenterError && e.status === 403)
 })
 
+test('a slow but healthy catalog can complete after 3 seconds with just one GET', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let calls = 0
+  const transport = createAppCenterTransport(async (_, init) => {
+    calls++
+    assert.equal(init?.method, 'GET')
+    await new Promise(resolve => setTimeout(resolve, 3400))
+    init?.signal?.throwIfAborted()
+    return snapshotResponse()
+  })
+  const read = transport.read(new AbortController().signal)
+  t.mock.timers.tick(3400)
+  assert.deepEqual(await read, view())
+  assert.equal(calls, 1)
+})
+
+test('a stalled catalog starts just one backup; caller deadline aborts outstanding reads', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const signals: AbortSignal[] = []
+  const transport = createAppCenterTransport((_, init) => new Promise<Response>((_, reject) => {
+    const signal = init!.signal!
+    signals.push(signal)
+    signal.addEventListener('abort', () => reject(signal.reason))
+  }))
+  const caller = new AbortController()
+  const done = assert.rejects(transport.read(caller.signal), { name: 'AbortError' })
+  t.mock.timers.tick(3500)
+  assert.equal(signals.length, 2)
+  t.mock.timers.tick(5500)
+  assert.deepEqual(signals.map(s => s.aborted), [true, false])
+  caller.abort()
+  await done
+  assert.ok(signals.every(s => s.aborted))
+})
+
 function snapshotResponse(value = view(), date: string | null = new Date(now).toUTCString()) {
   const headers = new Headers({ 'Content-Type': 'application/json', 'X-Request-ID': value.requestId })
   if (date !== null) headers.set('Date', date)

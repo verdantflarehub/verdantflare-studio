@@ -14,6 +14,13 @@ function opened() {
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status,
   headers: { 'Content-Type': 'application/json', 'X-Request-ID': 'request-one', 'Date': new Date().toUTCString() } })
 
+test('dashboard inspection does not mistake an unstructured denial for a temporary failure', async () => {
+  for (const status of [401, 403]) {
+    const client = createDashboardWebClient('https://studio.invalid', async () => new Response('denied', { status }))
+    await assert.rejects(client.inspect(sessionId, installationId), { code: status === 401 ? 'UNAUTHENTICATED' : 'DASHBOARD_DENIED' })
+  }
+})
+
 test('Dashboard and workspace expiry follow server time, charge latency and reject missing time',async t=>{
   const server=Date.parse('2026-10-12T04:00:00Z')
   let elapsed=0,delay=0,date:string|null=new Date(server).toUTCString()

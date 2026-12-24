@@ -267,6 +267,64 @@ test('creation is app-bound; submit and cancel require a user gesture', async ()
   } finally { session.dispose() }
 })
 
+test('foreground revalidation preserves the mounted SDK across a transient outage and its original 8h deadline', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
+  const hour = 3_600_000
+  const deadline = () => new Date(Date.now() + 8 * hour).toISOString()
+  const initial = makeOpened(1, { expiresAt: deadline() })
+  let checks = 0
+  const recovery = createSessionRecovery({
+    initial, renew: async () => assert.fail('should not replace a live session'),
+    onRenewed: fresh => session.extendExpiry(fresh.launch.expiresAt),
+  })
+  const session = createAppSDK(initial.launch, initial.context, {
+    refreshSession: signal => recovery.refresh(async id => {
+      assert.equal(id, initial.launch.dashboardSessionId)
+      if (++checks === 1) throw Error('DASHBOARD_CONNECTION_FAILED')
+      return makeOpened(1, { expiresAt: deadline() })
+    }, signal),
+    navigate: async () => {}, requestApp: async () => assert.fail('unexpected app request'),
+    callCapability: async () => null, selectFiles: async () => [], openInstance: async () => {},
+    hasUserActivation: () => false, reportListenerError: () => {},
+  })
+  t.after(session.dispose)
+  assert.equal('refreshSession' in session.sdk, false)
+  const advance = async (ms: number) => {
+    t.mock.timers.tick(ms)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  await advance(16 * 60_000)
+  assert.equal(session.sdk.context.get().appId, 'image-mcp')
+  assert.equal(checks, 0)
+  await advance(8 * hour - 21 * 60_000)
+  assert.equal(checks, 1)
+  await advance(15_000)
+  assert.equal(checks, 2)
+  await advance(5 * 60_000)
+  assert.equal(session.sdk.context.get().appId, 'image-mcp')
+  session.setVisibility(false)
+  await advance(8 * hour)
+  assert.equal(checks, 2)
+  assert.throws(() => session.sdk.context.get(), { code: 'SESSION_REVOKED' })
+})
+
+test('late results, changed grants and explicit denial never renew a page', async () => {
+  const initial = makeOpened(1)
+  const events: string[] = []
+  const recovery = createSessionRecovery({
+    initial, renew: async () => assert.fail('unexpected open'),
+    onRenewed: () => { events.push('renewed') },
+    onIncompatible: () => { events.push('incompatible') },
+    onFatalError: () => { events.push('denied') },
+  })
+  const cancelled = new AbortController()
+  await recovery.refresh(async () => { cancelled.abort(); return makeOpened(1) }, cancelled.signal)
+  const signal = new AbortController().signal
+  await assert.rejects(recovery.refresh(async () => makeOpened(1, { grantedCapabilities: [] }), signal), /SESSION_EXPIRED/)
+  await assert.rejects(recovery.refresh(async () => { throw Error('DASHBOARD_DENIED') }, signal), /DASHBOARD_DENIED/)
+  assert.deepEqual(events, ['incompatible', 'denied'])
+})
+
 test('AppSDKSession.extendExpiry reschedules disposal deadline without exposing extendExpiry to child sdk', async () => {
   let clock = Date.parse('2026-12-22T00:00:00Z')
   const opened = makeOpened(1, { expiresAt: '2026-12-22T00:00:00.040Z' })

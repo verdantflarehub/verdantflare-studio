@@ -67,7 +67,7 @@ func TestLaunchUsesInstalledEntryAndNegotiatedGrants(t *testing.T) {
 	if launch.EntryURL != "/studio/dashboards/"+launch.DashboardSessionID+"/assets/dashboard/console.html" {
 		t.Fatalf("entry does not preserve package path: %s", launch.EntryURL)
 	}
-	if len(launch.GrantedCapabilities) != 2 || launch.ContextRevision != actor.AuthorizationEpoch || !launch.ExpiresAt.Equal(now.Add(15*time.Minute)) {
+	if len(launch.GrantedCapabilities) != 2 || launch.ContextRevision != actor.AuthorizationEpoch || !launch.ExpiresAt.Equal(now.Add(8*time.Hour)) {
 		t.Fatalf("invalid launch: %+v", launch)
 	}
 	// Mutating the caller's projection cannot grant new server-side capabilities.
@@ -93,6 +93,48 @@ func TestFileSDKVersionAndCapabilitiesMustBeNegotiated(t *testing.T) {
 	binding.Declaration.Dashboard.MinimumSDKVersion = "1.3.0"
 	if _, err := r.Open(context.Background(), actor, "install-a"); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("future SDK was accepted: %v", err)
+	}
+}
+
+func TestPageRefreshRequiresLiveUnchangedBinding(t *testing.T) {
+	actor, binding := fixture()
+	r := resolverFor(&binding)
+	now := time.Now()
+	r.now = func() time.Time { return now }
+	ctx := context.Background()
+	first := openFixture(t, r, actor)
+	id := first.DashboardSessionID
+	now = now.Add(16 * time.Minute)
+	if early, err := r.Refresh(ctx, actor, id); err != nil || !early.ExpiresAt.Equal(first.ExpiresAt) {
+		t.Fatal("early check changed lifetime", err)
+	}
+	now = first.ExpiresAt.Add(-5 * time.Minute)
+	other := actor
+	other.AuthorizationEpoch = "new-login"
+	if _, err := r.Refresh(ctx, other, id); !errors.Is(err, ErrDenied) {
+		t.Fatal("another login renewed the session", err)
+	}
+	if read, err := r.Inspect(ctx, actor, id); err != nil || !read.ExpiresAt.Equal(first.ExpiresAt) {
+		t.Fatal("resource inspection changed lifetime", err)
+	}
+	fresh, err := r.Refresh(ctx, actor, id)
+	if err != nil || fresh.DashboardSessionID != id || len(r.sessions) != 1 || !fresh.ExpiresAt.Equal(now.Add(8*time.Hour)) {
+		t.Fatal("host did not renew in place", err)
+	}
+	now = first.ExpiresAt
+	if _, err := r.Check(ctx, actor, id); err != nil {
+		t.Fatal("renewed session stopped at original deadline", err)
+	}
+	expired := openFixture(t, r, actor)
+	now = fresh.ExpiresAt.Add(-time.Minute)
+	binding.Revision = "changed"
+	if _, err := r.Refresh(ctx, actor, id); !errors.Is(err, ErrExpired) || len(r.sessions) != 1 {
+		t.Fatal("changed installation renewed", err)
+	}
+	binding.Revision = "revision-1"
+	now = expired.ExpiresAt
+	if _, err := r.Refresh(ctx, actor, expired.DashboardSessionID); !errors.Is(err, ErrExpired) {
+		t.Fatal("expired session revived", err)
 	}
 }
 
@@ -248,7 +290,7 @@ func TestCloseDuringLookupAndExpiryRevokePendingRequest(t *testing.T) {
 					}
 				}
 			case "expire":
-				duringLookup = func() { now = now.Add(15 * time.Minute) }
+				duringLookup = func() { now = launch.ExpiresAt }
 			case "cancel":
 				duringLookup = cancel
 				want = context.Canceled
@@ -291,7 +333,7 @@ func TestSessionCapacityReclaimsExpiredEntries(t *testing.T) {
 	if _, err := r.Open(context.Background(), actor, "install-a"); !errors.Is(err, ErrUnavailable) {
 		t.Fatal(err)
 	}
-	now = now.Add(15 * time.Minute)
+	now = now.Add(pageSessionTTL)
 	openFixture(t, r, actor)
 	if len(r.sessions) != 1 {
 		t.Fatalf("expired entries retained: %d", len(r.sessions))
