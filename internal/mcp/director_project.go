@@ -102,7 +102,17 @@ func (d *DirectorUsage) DispatchProject(name string, args map[string]any, call d
 	}
 	id, _ := args["group_id"].(string)
 	commit, _ := args["commit_id"].(string)
-	if !project.ValidID(commit) || (mode != "auto" && mode != "group" && mode != "personal") || (mode == "group") != t.group || t.group && !project.ValidID(id) {
+	if !project.ValidID(commit) {
+		return reply("invalid_request", map[string]any{"field": "commit_id", "hint": "需要小写 UUIDv7。新建可从 project.list(include_creation_groups=true) 取 create_hint.commit_id。已投送的请求保持原号。"})
+	}
+	if path, present := args["entry_path"]; present {
+		entry, _ := path.(string)
+		lower := strings.ToLower(entry)
+		if !strings.HasSuffix(lower, ".md") && !strings.HasSuffix(lower, ".txt") {
+			return reply("invalid_request", map[string]any{"field": "entry_path", "hint": "入口文件限 .md 或 .txt，例如 README.md。保持同一 commit_id。"})
+		}
+	}
+	if (mode != "auto" && mode != "group" && mode != "personal") || (mode == "group") != t.group || t.group && !project.ValidID(id) {
 		return reply("invalid_request", nil)
 	}
 	t.requested = true

@@ -92,7 +92,7 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		}
 		tools := mcp.WithDirectorMarker(directoryTools())
 		if lite && len(tools) > 0 {
-			tools = mcp.LiteTools(tools)
+			tools = mcp.LiteCatalog(tools, actor != nil)
 		}
 		if portable {
 			mcprpc.Result(c.Writer, request, map[string]any{"tools": directory.Tools, "_meta": map[string]any{mcp.ToolNameProfileKey: mcp.PortableToolNameProfile, mcp.ToolNameDigestKey: directory.Digest}})
@@ -113,10 +113,11 @@ func (s *Server) mcpHandler(c *gin.Context) {
 			}
 			name = canonical
 		}
+		var expectation map[string]any
 		if standard && (name == mcp.DiscoverTools || name == mcp.InvokeTool) {
 			catalog := mcp.SiteTools(directoryTools())
 			if name == mcp.DiscoverTools {
-				result, err := mcp.Discover(mcp.BusinessDirectory(mcp.WithDirectorMarker(catalog), modern), args)
+				result, err := mcp.DiscoverCatalog(mcp.BusinessDirectory(mcp.WithDirectorMarker(catalog), modern), args, lite && actor != nil)
 				if err != nil {
 					mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Invalid discovery filters")
 					return
@@ -126,6 +127,13 @@ func (s *Server) mcpHandler(c *gin.Context) {
 				}
 				mcprpc.Result(c.Writer, request, result)
 				return
+			}
+			if pre, present := args[mcp.DirectorExpectation]; present {
+				if !lite || actor == nil {
+					mcprpc.Reject(c.Writer, c.Request, request, 403, -32602, "Director comparison requires the Studio site entry")
+					return
+				}
+				expectation, _ = pre.(map[string]any)
 			}
 			name, args, raw, e = mcp.UnwrapInvocation(catalog, args)
 			if e == mcp.ErrNatureFrame {
@@ -251,8 +259,15 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		if actor != nil && status == 200 {
 			body, _ := result.(map[string]any)
 			if failed, present := body["isError"]; !present || failed == false {
+				if lite && name == "project.list" && args["include_creation_groups"] == true {
+					result = usage.WithCreateHint(result, directoryTools())
+				}
 				if lite && (name == "video.production_shoot" || name == "project.production_read" || name == "video.status" || name == "video.result") {
 					result = mcp.AddShotLink(actor.Resource, name, args, result)
+				} else if lite && name == "project.skill_guide" {
+					result = mcp.AddDirectorGuide(args, result)
+				} else if lite && name == "project.production_apply" && args["action"] == "rehearse" {
+					result = mcp.ReviewRehearsal(args, expectation, result)
 				}
 				actor.RecordCall(ctx)
 			}

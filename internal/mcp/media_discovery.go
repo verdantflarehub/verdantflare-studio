@@ -76,10 +76,10 @@ func mediaDiscoveryHints(query string) map[string]string {
 			"video.status":            "按原任务号等完成，交付 playback_url。",
 			"video.result":            "查原任务结果及 Studio 播放链接，不下载。",
 		}
-	case "电影导演", "电影总导演", "自然单镜", "镜头排演", "导演派单":
+	case "电影导演", "电影总导演", "自然单镜", "镜头排演", "导演派单", "完整短片", "短片前期":
 		hints := map[string]string{
 			"project.production_read":  "读取原项目的当前修订和拍摄进度。",
-			"project.skill_guide":      "出图前传 stage=plan 和创意，按未决问题取专员方法。具体争议才查专家。同修订按实际采用绑定 ref。",
+			"project.skill_guide":      "先查 stage=plan 原话和 locked。按 director_next 和原候选分题，一次只取一条。检查入口及反例，具体争议才查专家。仅实际改稿绑定同版 ref。",
 			"project.production_apply": "只排演传 rehearse，不传图。按指定时长和 24fps 排拍。正式 draft 绑定原图和 start_check，审后才 approve。",
 			"video.production_shoot":   "action 先 preflight，核对首帧和提示，绑定预检摘要只 submit 一次。用原 attempt 和已审摘要查 status。",
 		}
@@ -88,6 +88,9 @@ func mediaDiscoveryHints(query string) map[string]string {
 		}
 		if query != "自然单镜" && query != "电影导演" && query != "电影总导演" {
 			delete(hints, "video.production_shoot")
+		}
+		if query != "自然单镜" && query != "电影导演" && query != "电影总导演" && query != "镜头排演" {
+			hints["project.production_apply"] = "仅单镜文字练习用 rehearse。完整短片先审剧本、备料和分镜，不以单镜代替。"
 		}
 		return hints
 	case "播放链接", "预览链接", "拍摄页", "找回作品", "查看进度", "查询进度":

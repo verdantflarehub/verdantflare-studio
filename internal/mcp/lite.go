@@ -10,7 +10,7 @@ import (
 
 // Only returned by an explicit director lookup. The method itself stays
 // in Project, scoped to the authorized project and current revision.
-const filmCommission = `仅限用户明确委托电影导演。先用 project.production_read 取当前修订。出图前调用 project.skill_guide，带 project_id、revision、role=director-film、stage=story，problem 结合本镜提出“本场进入前观众知道什么，离场时应跟随谁”。确认 matched、角色与 method 正文，按方法定观众视点和变化。再用 stage=plan 传用户原话，不传 role，按需取专员方法和工艺建议。导演审核剧本、备料和分镜，每镜只用一份稿。横版 4–15 秒自然景物再查“自然单镜”，保留用户指定时长。缺方法或路线时说明缺口，不降级、不要求安装。严格按已有预检和批准投送，归档后交播放链接。`
+const filmCommission = `仅限用户明确委托电影导演。先用 project.production_read 取当前修订。出图前调用 project.skill_guide，带 project_id、revision、role=director-film、stage=story，problem 写本镜具体难点。景物按可见变化问“本场想让观众看懂的变化、所选方法和保留项”，切镜问“触发剪点的可见或可听事件和两侧各自的源位置”，人物戏按实际行动问。核对 matched、角色和 method 正文。缺少例证前提就拒用，按原意最多换问一次。再用 stage=plan 传用户原话，不传 role，按需取专员方法和工艺建议。导演审核剧本、备料和分镜，每镜只用一份稿。仅横版 4–15 秒连续自然单镜再查“自然单镜”，保留指定时长。切镜须能交付一条成片，不能以连续动作代替。缺方法或路线时说明缺口，不降级、不要求安装。严格按已有预检和批准投送，归档后交播放链接。`
 
 const DiscoverTools = "studio.discover_tools"
 const InvokeTool = "studio.invoke_tool"
@@ -18,23 +18,38 @@ const InvokeTool = "studio.invoke_tool"
 var liteCore = []string{"project.list", "project.open", "project.create", "project.commit", "project.commit_status", "artifact.read", "image.capabilities", "image.status", "image.result", "music.list", "speech.list", "video.status"}
 
 func LiteTools(tools []ToolDefinition) []ToolDefinition {
+	return LiteCatalog(tools, false)
+}
+
+func LiteCatalog(tools []ToolDefinition, siteReview bool) []ToolDefinition {
 	out := make([]ToolDefinition, 0, len(liteCore)+2)
 	for _, name := range liteCore {
 		for _, t := range tools {
 			if name == t.Name && siteBusinessTool(name) {
+				switch name {
+				case "project.list":
+					t.Description += " 新建先传 include_creation_groups=true，查看归属和 create_hint。"
+				case "project.create":
+					t.Description += " 新建用 project.list 的 create_hint.commit_id（小写 UUIDv7），同一请求重试复用。entry_path 限 .md 或 .txt，创意视频用 category=creative_video。"
+				}
 				out = append(out, t)
 				break
 			}
 		}
 	}
 	str := map[string]any{"type": "string", "maxLength": 160, "minLength": 1}
-	return append(out, ToolDefinition{Name: DiscoverTools, Description: discoveryHelp, InputSchema: map[string]any{
+	out = append(out, ToolDefinition{Name: DiscoverTools, Description: discoveryHelp, InputSchema: map[string]any{
 		"type": "object", "additionalProperties": false, "properties": map[string]any{
 			"query": str, "name": str, "domain": str, "offset": map[string]any{"type": "integer", "minimum": 0}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 30}, "include_schema": map[string]any{"type": "boolean", "description": "Return complete definitions, up to five per page."},
 		}}}, ToolDefinition{Name: InvokeTool, Description: "Run one exact Studio tool from studio.discover_tools. Supply its original arguments. May modify projects or consume quota. Check the target and arguments before executing.", InputSchema: map[string]any{
 		"type": "object", "additionalProperties": false, "required": []string{"name", "arguments"}, "properties": map[string]any{"name": str, "arguments": map[string]any{"type": "object", "additionalProperties": true},
-			"preset": map[string]any{"type": "string", "enum": []string{natureFrame}, "description": "Only for image.create in an explicitly directed 4–15s nature shot. Supply only project_id and prompt in arguments. Uses one project-scoped MOSS image at H3's locked frame size."}},
+			"preset": map[string]any{"type": "string", "enum": []string{natureFrame}, "description": "Only for image.create in an explicitly directed 4–15s nature shot. Supply project_id and prompt in arguments, plus shot_id for each shot in a sequence. Uses one project-scoped MOSS image at H3's locked frame size."}},
 	}})
+	if siteReview && rehearsalProofAvailable(tools) {
+		properties := out[len(out)-1].InputSchema["properties"].(map[string]any)
+		properties[DirectorExpectation] = map[string]any{"type": "object", "description": "Only for project.production_apply rehearse. Keep the pre-assembly shot separately. See 镜头排演."}
+	}
+	return out
 }
 
 var errLite = errors.New("invalid Studio tool request")
@@ -49,6 +64,10 @@ type liteFilter struct {
 }
 
 func Discover(tools []ToolDefinition, args map[string]any) (any, error) {
+	return DiscoverCatalog(tools, args, false)
+}
+
+func DiscoverCatalog(tools []ToolDefinition, args map[string]any, siteReview bool) (any, error) {
 	f := liteFilter{Limit: 20}
 	for k, v := range args {
 		switch k {
@@ -77,6 +96,15 @@ func Discover(tools []ToolDefinition, args map[string]any) (any, error) {
 	}
 	q := strings.ToLower(f.Query)
 	media := mediaDiscoveryHints(strings.TrimSpace(q))
+	checked := siteReview && rehearsalProofAvailable(tools)
+	sequence := checked && sequenceAvailable(tools)
+	if sequence && strings.TrimSpace(q) == "自然多镜" {
+		media = mediaDiscoveryHints("自然单镜")
+		media["project.production_apply"] = "先 sequence 登记剧本、备料和分镜，逐镜拍摄，全部归档后 cut。"
+	}
+	if checked && (strings.TrimSpace(q) == "自然单镜" || strings.TrimSpace(q) == "镜头排演") {
+		media["project.production_apply"] = "组稿前另存预期。rehearse 用外层 director_expectation 核对。正式 draft 须同版 rehearsal_receipt，先查流程。"
+	}
 	hits := make([]ToolDefinition, 0)
 	for _, t := range tools {
 		domain, _, _ := strings.Cut(t.Name, ".")
@@ -109,22 +137,43 @@ func Discover(tools []ToolDefinition, args map[string]any) (any, error) {
 		page = append(page, map[string]string{"name": t.Name, "description": string(desc)})
 	}
 	data := map[string]any{"total": len(hits), "tools": page}
+	if checked && f.Name == "project.production_apply" && len(page) > 0 {
+		data["workflow"] = "先查“镜头排演”。rehearse 另带 studio.invoke_tool 外层 director_expectation。只在 matched_text 后将 rehearsal_receipt 随同版 draft 原样回传。"
+	}
 	if f.Domain == "" && f.Name == "" && start == 0 {
 		switch strings.TrimSpace(q) {
+		case "自然多镜":
+			if sequence {
+				data["workflow"] = sequenceWorkflow
+			}
 		case "自然单镜":
 			if natureAvailable(tools) {
 				data["workflow"] = natureWorkflow
+				if checked {
+					data["workflow"] = rehearsalWorkflow + checkedRehearsal + checkedDraft + natureSteps
+				}
 			}
 		case "电影导演", "电影总导演":
 			if rehearsalAvailable(tools) {
 				data["workflow"] = filmCommission
+				if sequence {
+					data["workflow"] = filmCommission + " 横版自然景物 15 秒、两到三镜，先查“自然多镜”，须逐镜拍摄后在项目内硬切交付。"
+				}
 			}
-		case "镜头排演", "导演派单":
+		case "导演派单", "完整短片", "短片前期":
+			if rehearsalAvailable(tools) {
+				data["workflow"] = directorWorkflow
+			}
+		case "镜头排演":
 			if rehearsalAvailable(tools) {
 				data["workflow"] = rehearsalWorkflow
+				if checked {
+					data["workflow"] = rehearsalWorkflow + checkedRehearsal
+				}
 			}
 		}
 	}
+
 	if end < len(hits) {
 		data["next_offset"] = end
 	}
@@ -142,7 +191,7 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 	name = ResolveMusicName(name, tools)
 	name = ResolveBusinessName(name, tools)
 	inner, ok := args["arguments"].(map[string]any)
-	if !ok || inner == nil || !siteBusinessTool(name) || len(name) > 160 {
+	if _, nested := inner[DirectorExpectation]; !ok || inner == nil || nested || !siteBusinessTool(name) || len(name) > 160 {
 		return "", nil, nil, errLite
 	}
 	if preset, present := args["preset"]; present {
@@ -152,6 +201,11 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 		inner = natureImageArgs(inner)
 		if inner == nil {
 			return "", nil, nil, ErrNatureFrame
+		}
+	} else if v, present := args[DirectorExpectation]; present {
+		pre, _ := v.(map[string]any)
+		if len(args) != 3 || name != "project.production_apply" || inner["action"] != "rehearse" || !rehearsalProofAvailable(tools) || !validExpectation(pre) {
+			return "", nil, nil, errLite
 		}
 	} else if len(args) != 2 {
 		return "", nil, nil, errLite
