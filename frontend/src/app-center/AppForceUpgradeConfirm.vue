@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-const props = defineProps<{ permission?: string; name: string; currentVersion: string; targetVersion: string; busy: boolean }>()
+const props = defineProps<{ name: string; currentVersion: string; targetVersion: string; busy: boolean }>()
 const emit = defineEmits<{ confirm: []; cancel: [] }>()
 const dialog = ref<HTMLDialogElement>(), acknowledged = ref(false)
 function confirm() { if (acknowledged.value && !props.busy) emit('confirm') }
@@ -12,7 +12,7 @@ onBeforeUnmount(() => dialog.value?.close())
   <Teleport to="body">
     <dialog ref="dialog" class="app-command-confirm" aria-labelledby="force-upgrade-title" aria-describedby="force-upgrade-text" @cancel.prevent="!busy && emit('cancel')">
       <h2 id="force-upgrade-title">强制升级「{{ name }}」？</h2>
-      <p v-if="permission">{{ permission }}</p><p id="force-upgrade-text">从 v{{ currentVersion }} 升级到 v{{ targetVersion }}。</p>
+      <p id="force-upgrade-text">从 v{{ currentVersion }} 升级到 v{{ targetVersion }}。</p>
       <p class="impact">正在运行的任务可能中断。</p>
       <ol class="force-steps">
         <li>Station 将替换应用版本，正在处理的任务可能中断。</li>
