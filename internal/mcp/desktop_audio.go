@@ -36,6 +36,9 @@ type DesktopAudio struct {
 }
 
 func audioToolAllowed(name string) bool {
+	if legacyMusicImport(name) {
+		return false
+	}
 	if name == "music.audio.bind" || name == "music.budget" || name == "speech.budget" {
 		return true
 	}
@@ -164,6 +167,10 @@ func NewDesktopAudio(g *Gateway, c *desktopconnection.CredentialConsumer, p Desk
 			return nil, err
 		}
 		for _, tool := range tools {
+			// Verify the historical digest intact but never publish its retired import.
+			if legacyMusicImport(tool.Name) {
+				continue
+			}
 			compiler := desktopSchemaCompiler()
 			id := "vf://desktop-audio/" + tool.Name
 			if compiler.AddResource(id, tool.InputSchema) != nil {
@@ -291,5 +298,9 @@ func (d *DesktopAudio) Call(ctx context.Context, resolve DesktopArtifactIdentity
 }
 
 func (d *DesktopAudio) arguments(name string, raw []byte) (map[string]any, error) {
-	return desktopMediaArguments(d.definitions, d.validators, d.registeredName(name), raw)
+	args, err := desktopMediaArguments(d.definitions, d.validators, d.registeredName(name), raw)
+	if err == nil && !validMusicArguments(name, args) {
+		return nil, project.ErrInvalid
+	}
+	return args, err
 }

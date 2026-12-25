@@ -109,3 +109,53 @@ func TestMusicContentTransfer(t *testing.T) {
 		t.Fatal("redirect accepted")
 	}
 }
+
+func TestMusicMediaBoundaries(t *testing.T) {
+	fixed := "vfa1_019b1234-4321-7123-8123-123456789abc"
+	hits := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		io.WriteString(w, `{"jsonrpc":"2.0","id":"test","result":{"structuredContent":{"artifact_id":"vfa1_019b1234-4321-7123-8123-123456789abc","items":[{"audio_wav_base64":"private","media_type":"text/plain"}]}}}`)
+	}))
+	defer upstream.Close()
+	g := NewGatewayWithClient(nil)
+	for _, name := range []string{"asset.import", "music.asset.import", "music.list", "music3.generate", "music.mix.master", "music.voice.prepare", "music.audio.bind"} {
+		domain, _, _ := strings.Cut(name, ".")
+		reg := g.services[domain]
+		reg.Domain, reg.Endpoint = domain, upstream.URL
+		reg.Tools = append(reg.Tools, ToolDefinition{Name: name})
+		g.services[domain] = reg
+	}
+	tools := g.ListTools()
+	for _, tool := range tools {
+		if legacyMusicImport(tool.Name) {
+			t.Fatal("retired import visible")
+		}
+	}
+	for name, args := range map[string]map[string]any{
+		"asset.import": {}, "music.asset.import": {},
+		"music3.generate":     {"return_wav_base64": true},
+		"music.mix.master":    {"instrumental_asset_id": "art_old"},
+		"music.voice.prepare": {"audio_asset_ids": []any{fixed, "art_old"}},
+		"music.audio.bind":    {"artifact_id": "art_old"},
+		"music.list":          {"params": []any{map[string]any{"source_url": "private"}}},
+	} {
+		if _, _, err := g.call(t.Context(), name, args, nil); err == nil {
+			t.Fatal(name)
+		}
+		if _, _, _, err := UnwrapInvocation(tools, map[string]any{"name": name, "arguments": args}); err == nil {
+			t.Fatal("dynamic", name)
+		}
+	}
+	if hits != 0 {
+		t.Fatal("rejected calls reached upstream")
+	}
+	if !validMusicArguments("music.mix.master", map[string]any{"instrumental_asset_id": fixed}) {
+		t.Fatal("fixed ID rejected")
+	}
+	result, status, err := g.call(t.Context(), "music.list", nil, nil)
+	raw, _ := json.Marshal(result)
+	if err != nil || status != 200 || hits != 1 || strings.Contains(string(raw), "private") || !strings.Contains(string(raw), fixed) {
+		t.Fatalf("list projection %d %v %s", status, err, raw)
+	}
+}

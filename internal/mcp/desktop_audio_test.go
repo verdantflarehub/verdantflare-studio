@@ -78,7 +78,7 @@ func TestDesktopAudioBoundaryActualSchemasAndPinnedDomains(t *testing.T) {
 	p := desktopAudioFixturePolicy(t, registrations)
 	g := &Gateway{httpClient: &http.Client{}, services: registrations}
 	d, err := NewDesktopAudio(g, &desktopconnection.CredentialConsumer{}, p)
-	if err != nil || len(d.validators) != 34 {
+	if err != nil || len(d.validators) != 33 || d.validators["asset.import"] != nil {
 		t.Fatal("central Speech and actual Music schemas did not compile", err)
 	}
 	if !sort.StringsAreSorted(desktopMusicNames) || !sort.StringsAreSorted(desktopSpeechNames) {

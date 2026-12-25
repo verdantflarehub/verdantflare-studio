@@ -347,6 +347,12 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	if privateTelaTool(name) {
 		return nil, 404, errors.New("tool not registered")
 	}
+	if legacyMusicImport(name) {
+		return nil, 404, errors.New("tool not registered")
+	}
+	if !validMusicArguments(name, args) {
+		return nil, 400, errors.New("invalid Music media arguments")
+	}
 	if publicTelaTool(name) && !validTelaArguments(name, args) {
 		return nil, 400, errors.New("invalid Tela arguments")
 	}
@@ -534,6 +540,12 @@ func (g *Gateway) callPinned(ctx context.Context, name string, args map[string]a
 // credential is supplied only by the verified multi-domain Music consumer.
 // It is never taken from tool parameters or caller headers.
 func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args map[string]any, headers map[string]string, expectedVersion, expectedDefinition, credential string) (any, int, error) {
+	if legacyMusicImport(name) {
+		return nil, 404, errors.New("tool not registered")
+	}
+	if !validMusicArguments(name, args) {
+		return nil, 400, errors.New("invalid Music media arguments")
+	}
 	if publicTelaTool(name) && !validTelaArguments(name, args) {
 		return nil, 400, errors.New("invalid Tela arguments")
 	}
@@ -697,7 +709,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	}
 	var envelope map[string]json.RawMessage
 	if json.Unmarshal(b, &envelope) != nil {
-		if Managed(name) || expectedVersion != "" {
+		if Managed(name) || expectedVersion != "" || musicTool(name) {
 			return fail("invalid downstream response", "protocol", "invalid_json", resp.StatusCode)
 		}
 		return map[string]any{"content": []map[string]string{{"type": "text", "text": string(b)}}}, resp.StatusCode, nil
@@ -709,14 +721,16 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			result = g.projectOperatorCapabilities(name, result)
 		}
-		if musicTool(name) {
-			return musicResult(result), resp.StatusCode, nil
-		}
 		if Managed(name) || expectedVersion != "" {
 			var version, id string
 			if json.Unmarshal(envelope["jsonrpc"], &version) != nil || version != "2.0" || json.Unmarshal(envelope["id"], &id) != nil || id != headers["X-Request-Id"] {
 				return fail("downstream response identity mismatch", "protocol", "identity_mismatch", resp.StatusCode)
 			}
+		}
+		if musicTool(name) {
+			return musicResult(result), resp.StatusCode, nil
+		}
+		if Managed(name) || expectedVersion != "" {
 			// Preserve opaque extension numbers and nulls exactly through the
 			// relay instead of rounding them through float64.
 			return result, resp.StatusCode, nil
@@ -725,7 +739,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		_ = json.Unmarshal(result, &out)
 		return out, resp.StatusCode, nil
 	}
-	if Managed(name) || expectedVersion != "" {
+	if Managed(name) || expectedVersion != "" || musicTool(name) {
 		return fail("invalid downstream response", "protocol", "invalid_envelope", resp.StatusCode)
 	}
 	var out any

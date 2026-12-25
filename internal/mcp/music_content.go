@@ -19,12 +19,75 @@ func MusicContentPath(path string) bool {
 	return strings.HasPrefix(path, musicContentPrefix+"/") && VideoContentPath(strings.TrimPrefix(path, musicContentPrefix))
 }
 
+// Blender instance tools use their own alias-qualified directory.
+func legacyMusicImport(name string) bool {
+	return name == "asset.import" || name == "music.asset.import"
+}
+
 func musicTool(name string) bool {
-	switch musicOperation(name) {
-	case "music.generate", "music.redraw", "duet.plan", "duet.instrumental", "duet.vocal", "duet.preview", "stems.separate", "voice.prepare", "voice.train", "voice.convert", "lyrics.align", "mix.master", "asset.import", "music.audio.bind":
+	domain, _, _ := strings.Cut(name, ".")
+	switch domain {
+	case "music", "music3", "acestep", "uvr5", "rvc", "yue2":
 		return true
 	}
-	return false
+	return !strings.HasPrefix(name, "speech.") && audioToolAllowed(name)
+}
+
+func validMusicArguments(name string, args map[string]any) bool {
+	if !musicTool(name) {
+		return true
+	}
+	if name == "music.audio.bind" {
+		id, _ := args["artifact_id"].(string)
+		if !validMediaID(id) {
+			return false
+		}
+	}
+	return validMusicFields(args)
+}
+
+func validMusicFields(value any) bool {
+	switch node := value.(type) {
+	case []any:
+		for _, item := range node {
+			if !validMusicFields(item) {
+				return false
+			}
+		}
+	case map[string]any:
+		for key, v := range node {
+			switch strings.ToLower(key) {
+			case "source_url", "content_ref", "audio_wav_base64", "return_wav_base64", "audio_base64", "audio_url", "base64", "data_b64", "data_url", "content_path", "download_url", "download_path", "upload_url", "chunks", "chunk_base64":
+				return false
+			case "audio_asset_id", "instrumental_asset_id", "vocal_asset_id", "female_asset_id", "male_asset_id", "voice_prefix_asset_id", "backing_vocal_asset_id", "carrier_asset_id":
+				if v != nil {
+					id, _ := v.(string)
+					if !validMediaID(id) {
+						return false
+					}
+				}
+			case "audio_asset_ids", "additional_vocal_asset_ids":
+				if v == nil {
+					continue
+				}
+				ids, ok := v.([]any)
+				if !ok {
+					return false
+				}
+				for _, item := range ids {
+					id, _ := item.(string)
+					if !validMediaID(id) {
+						return false
+					}
+				}
+			default:
+				if !validMusicFields(v) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // Only non-media reports may keep legacy links. Audio is served by Artifact.
@@ -52,8 +115,11 @@ func musicResult(raw json.RawMessage) json.RawMessage {
 			if mt == "" {
 				mt, _ = node["mimeType"].(string)
 			}
+			for _, key := range []string{"audio_wav_base64", "audio_base64", "audio_url", "source_url", "content_ref", "data_url", "data_b64", "content_path", "base64", "chunks", "chunk_base64"} {
+				delete(node, key)
+			}
 			if !musicReport(mt) {
-				for _, key := range []string{"download_path", "download_url", "uri", "data_url", "audio_wav_base64", "data_b64", "content_path", "base64"} {
+				for _, key := range []string{"download_path", "download_url", "uri"} {
 					delete(node, key)
 				}
 				if id, _ := node["artifact_id"].(string); strings.HasPrefix(id, "art_") {
