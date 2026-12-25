@@ -59,7 +59,16 @@ func TestVideoGenerationProjectScope(t *testing.T) {
 		case "/mcp":
 			videoCalls++
 			engineProject = r.Header.Get("X-Project-Id")
-			json.NewEncoder(w).Encode(map[string]any{"id": p.RequestID, "jsonrpc": "2.0", "result": map[string]bool{"ok": true}})
+			var rpc struct{ Params struct{ Name string } }
+			if json.NewDecoder(r.Body).Decode(&rpc) != nil {
+				t.Error("missing request")
+				return
+			}
+			var result any = map[string]bool{"ok": true}
+			if publicTelaTool(rpc.Params.Name) {
+				result = map[string]any{"structuredContent": map[string]string{"task_id": "tela-20261225000000-0001", "project_id": snapshot.ProjectID, "status": "queued"}}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"id": p.RequestID, "jsonrpc": "2.0", "result": result})
 		default:
 			t.Errorf("unexpected route %s", r.URL.Path)
 		}
@@ -104,12 +113,20 @@ func TestVideoGenerationProjectScope(t *testing.T) {
 	// Reads forward the named project, or no project at all, never the default.
 	projectCalls, videoCalls = 0, 0
 	for _, name := range reads {
+		args := map[string]any{"project_id": snapshot.ProjectID}
+		if name == "tela.status" {
+			args["task_id"] = "tela-20261225000000-0001"
+		}
 		engineProject = "unset"
 		if _, s, e := g.CallVerified(t.Context(), name, args, p, ""); s != 200 || e != nil || engineProject != snapshot.ProjectID {
 			t.Fatalf("%s named read: %d %v %q", name, s, e, engineProject)
 		}
 		engineProject = "unset"
-		if _, s, e := g.CallVerified(t.Context(), name, map[string]any{"task_id": "t"}, p, ""); s != 200 || e != nil || engineProject != "" {
+		taskID := "t"
+		if name == "tela.status" {
+			taskID = "tela-20261225000000-0001"
+		}
+		if _, s, e := g.CallVerified(t.Context(), name, map[string]any{"task_id": taskID}, p, ""); s != 200 || e != nil || engineProject != "" {
 			t.Fatalf("%s unscoped read: %d %v %q", name, s, e, engineProject)
 		}
 		if _, s, _ := g.CallVerified(t.Context(), name, args, p, desktopArtifactID()); s != 400 {

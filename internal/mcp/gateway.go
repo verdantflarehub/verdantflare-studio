@@ -233,6 +233,9 @@ func (g *Gateway) ListTools() []ToolDefinition {
 	out := make([]ToolDefinition, 0, len(routes))
 	for _, route := range routes {
 		tool := route.tool
+		if publicTelaTool(tool.Name) {
+			tool = telaDefinition(tool)
+		}
 		tool.InputSchema = explicitComposedObjectDefault(tool.InputSchema)
 		if hint := generatedMediaHint(tool.Name); hint != "" {
 			tool.Description = hint + " " + tool.Description
@@ -340,6 +343,12 @@ func WithProjectAuthority(ctx context.Context, p project.Principal, admin bool) 
 func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string]any, p project.Principal, projectHeader string) (any, int, error) {
 	if !p.Valid() {
 		return nil, 403, errors.New("verified identity required")
+	}
+	if privateTelaTool(name) {
+		return nil, 404, errors.New("tool not registered")
+	}
+	if publicTelaTool(name) && !validTelaArguments(name, args) {
+		return nil, 400, errors.New("invalid Tela arguments")
 	}
 	draftID := ""
 	projectID := projectHeader
@@ -527,6 +536,9 @@ func (g *Gateway) callPinned(ctx context.Context, name string, args map[string]a
 // credential is supplied only by the verified multi-domain Music consumer.
 // It is never taken from tool parameters or caller headers.
 func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args map[string]any, headers map[string]string, expectedVersion, expectedDefinition, credential string) (any, int, error) {
+	if publicTelaTool(name) && !validTelaArguments(name, args) {
+		return nil, 400, errors.New("invalid Tela arguments")
+	}
 	if !toolPattern.MatchString(name) {
 		return nil, 400, errors.New("invalid tool name")
 	}
@@ -665,6 +677,13 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	}
 	if len(b) > responseLimit {
 		return fail("invalid downstream response", "read", "response_too_large", resp.StatusCode)
+	}
+	if publicTelaTool(name) {
+		out, ok := telaResult(b, args, headers["X-Project-Id"], headers["X-Request-Id"], resp.StatusCode)
+		if !ok {
+			return fail("invalid Tela response", "protocol", "invalid_receipt", resp.StatusCode)
+		}
+		return out, resp.StatusCode, nil
 	}
 	if expectedDefinition != "" {
 		if _, err := strictjson.ReadValue(bytes.NewReader(b), int64(responseLimit)); err != nil {

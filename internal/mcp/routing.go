@@ -391,6 +391,12 @@ func (g *Gateway) resolveToolTableLocked() map[string]resolvedToolRoute {
 			}
 		}
 	}
+	// Internal callbacks are never available via legacy or release discovery.
+	for name := range routes {
+		if privateTelaTool(name) {
+			delete(routes, name)
+		}
+	}
 	return routes
 }
 

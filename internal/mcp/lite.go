@@ -194,6 +194,9 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 	if _, nested := inner[DirectorExpectation]; !ok || inner == nil || nested || !siteBusinessTool(name) || len(name) > 160 {
 		return "", nil, nil, errLite
 	}
+	if publicTelaTool(name) && !validTelaArguments(name, inner) {
+		return "", nil, nil, errLite
+	}
 	if preset, present := args["preset"]; present {
 		if len(args) != 3 || preset != natureFrame || name != "image.create" || !natureAvailable(tools) {
 			return "", nil, nil, ErrNatureFrame
