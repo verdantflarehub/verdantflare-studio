@@ -55,12 +55,15 @@ func (d *Dashboards) WriteContent(ctx context.Context, token, sessionID string, 
 	if _, err = DecodeDashboardTextWrite(bytes.NewReader(encoded)); err != nil {
 		return Error(400, "INVALID_CONTENT_REQUEST")
 	}
-	ctx, actor, _, result := d.contentBeginCapability(ctx, token, sessionID, "artifact.write")
+	ctx, actor, launch, result := d.contentBeginCapability(ctx, token, sessionID, "artifact.write")
 	if result.Status != 200 {
 		return result
 	}
 	if gateway == nil {
 		return contentFailure(503, result.RequestID)
+	}
+	if launch.AppID == "tela" {
+		return contentFailure(403, result.RequestID)
 	}
 	var args map[string]any
 	_ = json.Unmarshal(encoded, &args)

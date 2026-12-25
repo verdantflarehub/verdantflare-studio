@@ -72,6 +72,9 @@ func (d *Dashboards) DescribeMedia(ctx context.Context, token, sessionID string,
 	if out.Status != 200 {
 		return out
 	}
+	if launch.AppID == "tela" {
+		return contentFailure(403, out.RequestID)
+	}
 	if g == nil {
 		return contentFailure(503, out.RequestID)
 	}

@@ -4,8 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -66,7 +68,16 @@ func TestMediaDesktopAndGateway(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/internal/v1/project/open":
-			json.NewEncoder(w).Encode(snap)
+			view := snap
+			var scope struct {
+				RequireWrite bool `json:"require_write"`
+			}
+			if json.NewDecoder(r.Body).Decode(&scope) != nil {
+				w.WriteHeader(400)
+				return
+			}
+			view.CanWrite = scope.RequireWrite
+			json.NewEncoder(w).Encode(view)
 		case "/internal/v1/project/authorize_transfer":
 			var v ProjectTransferRequest
 			if json.NewDecoder(r.Body).Decode(&v) != nil || !validProjectTransfer(v) || v.Target.ProjectID != snap.ProjectID || v.Target.RevisionID != snap.RevisionID || v.Action == "read" && (granted.Load() == nil || v.ContentRef == nil || *v.ContentRef != *granted.Load()) {
@@ -213,7 +224,52 @@ func TestMediaDesktopAndGateway(t *testing.T) {
 	if desktop := call("artifact.lookup", obj{"project_id": snap.ProjectID, "artifact_id": committed.ArtifactID}); desktop != committed {
 		t.Fatal("web/desktop identity", desktop)
 	}
+	// Task visibility alone never grants access to an unpublished version.
+	taskID := "tela-20261225000000-0001"
+	tela := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data := obj{"project_id": snap.ProjectID, "task_id": taskID, "status": "running"}
+		if !denied.Load() {
+			data["fixed_inputs"] = obj{"audio": committed.ArtifactID}
+		}
+		json.NewEncoder(w).Encode(obj{"jsonrpc": "2.0", "id": r.Header.Get("X-Request-Id"), "result": obj{"structuredContent": data}})
+	}))
+	defer tela.Close()
+	g.services["tela"] = ServiceRegistration{Domain: "tela", Endpoint: tela.URL + "/mcp", Tools: []ToolDefinition{{Name: "tela.status"}}}
+	a := project.Access{ProjectID: snap.ProjectID}
+	if _, _, status, _ := g.TelaMedia(ctx, auth().Principal(), a, taskID, "audio", committed.ArtifactID); status != 403 {
+		t.Fatal("unpublished", status)
+	}
+	webVersion, err := g.resolveMediaID(ctx, auth().Principal(), snap.ProjectID, committed.ArtifactID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	granted.Store(&webVersion.ContentRef)
+	input, revision, status, err := g.TelaMedia(ctx, auth().Principal(), a, taskID, "audio", committed.ArtifactID)
+	if err != nil || status != 200 || revision != snap.RevisionID {
+		t.Fatal("Tela descriptor", status, err)
+	}
+	q := url.Values{"store_id": {input.StoreID}, "artifact_id": {input.ArtifactID}, "project_id": {a.ProjectID}, "project_revision_id": {revision}}
+	download := func() (*http.Response, int, error) {
+		return g.Transfer(ctx, auth().Principal(), "GET", "/v2/artifacts/"+input.VersionID+"/content", q.Encode(), nil, 0)
+	}
+	stream, status, err := download()
+	if err != nil || status != 200 {
+		t.Fatal("Tela stream", status, err)
+	}
+	content, err := io.ReadAll(stream.Body)
+	stream.Body.Close()
+	if err != nil || string(content) != webData {
+		t.Fatal("Tela bytes mismatch")
+	}
+	granted.Store(&v.ContentRef)
+	if _, status, _ := download(); status != 403 {
+		t.Fatal("revoked reference", status)
+	}
 	denied.Store(true)
+	a.RevisionID = revision
+	if _, _, status, _ := g.TelaMedia(ctx, auth().Principal(), a, taskID, "audio", committed.ArtifactID); status != 403 {
+		t.Fatal("revoked Tela task", status)
+	}
 	body := strings.NewReader(data)
 	if _, status, e := g.PutProjectMedia(ctx, auth().Principal(), snap.ProjectID, u.UploadID, body, int64(len(data))); e == nil || status != 403 || body.Len() != len(data) {
 		t.Fatal("revoked upload consumed content", status, e)

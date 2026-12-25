@@ -59,10 +59,15 @@ func (g *mediaUploadGateway) CallVerified(_ context.Context, name string, args m
 }
 
 func TestDashboardMediaUploadRecovery(t *testing.T) {
+	for _, app := range []string{"project", "tela"} {
+		t.Run(app, func(t *testing.T) { checkDashboardMediaUploadRecovery(t, app) })
+	}
+}
+func checkDashboardMediaUploadRecovery(t *testing.T, app string) {
 	for _, state := range []string{"hit", "pending", "ambiguous", "ready", "prepared", "badPath", "revoked", "wrongApp"} {
 		t.Run(state, func(t *testing.T) {
 			f, _, source, stub, data := uploadFixture(t)
-			source.binding.AppID = "project"
+			source.binding.AppID = app
 			if state == "wrongApp" {
 				source.binding.AppID = "world"
 			}

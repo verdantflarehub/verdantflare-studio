@@ -149,6 +149,17 @@ func telaResult(raw []byte, args map[string]any, pid, request string, status int
 		out["task_id"] = id
 		out["project_id"] = projectID
 		out["app_id"] = "tela"
+		if inputs, ok := in["fixed_inputs"].(map[string]any); ok {
+			refs := map[string]string{}
+			for key, value := range inputs {
+				id, _ := value.(string)
+				if !telaRole.MatchString(key) || !validMediaID(id) {
+					return nil, false
+				}
+				refs[key] = id
+			}
+			out["fixed_inputs"] = refs
+		}
 		switch state {
 		case "queued", "warming", "running", "cancelling", "cancelled", "failed", "archiving", "unavailable":
 		case "succeeded":

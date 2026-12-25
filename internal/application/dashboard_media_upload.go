@@ -68,7 +68,11 @@ func (d *Dashboards) mediaUpload(ctx context.Context, token, session string, in 
 	if out.Status != 200 {
 		return out
 	}
-	if launch.AppID != uploadApp(in.Source) {
+	if launch.AppID == "tela" {
+		if uploadApp(in.Source) != "project" || !telaMIME(in.MIME) || in.Size > 128<<20 {
+			return contentFailure(403, out.RequestID)
+		}
+	} else if launch.AppID != uploadApp(in.Source) {
 		return contentFailure(403, out.RequestID)
 	}
 	p := project.Principal{OrganizationID: actor.OrganizationID, SubjectID: actor.UserID, RequestID: out.RequestID}

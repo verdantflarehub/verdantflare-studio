@@ -28,6 +28,8 @@ type DashboardContentGateway interface {
 }
 
 type DashboardContentInput struct {
+	TelaTask       string             `json:"-"`
+	TelaRole       string             `json:"-"`
 	MediaID        string             `json:"-"`
 	Representation string             `json:"representation,omitempty"`
 	Mode           string             `json:"mode"`
@@ -44,6 +46,23 @@ func DecodeDashboardContent(body io.Reader) (DashboardContentInput, error) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil {
 		return in, dashboard.ErrDenied
+	}
+	if _, ok := fields["tela_task_id"]; ok {
+		var req struct {
+			Mode    string `json:"mode"`
+			ID      string `json:"artifact_id"`
+			Project string `json:"project_id"`
+			Task    string `json:"tela_task_id"`
+			Role    string `json:"role"`
+		}
+		if len(fields) != 5 || strictjson.Decode(bytes.NewReader(raw), 4096, &req) != nil {
+			return in, dashboard.ErrDenied
+		}
+		in = DashboardContentInput{Mode: req.Mode, MediaID: req.ID, Access: project.Access{ProjectID: req.Project}, TelaTask: req.Task, TelaRole: req.Role}
+		if !in.validTelaMedia() {
+			return in, dashboard.ErrDenied
+		}
+		return in, nil
 	}
 	if _, ok := fields["artifact_id"]; ok {
 		var fixed struct {
@@ -130,6 +149,9 @@ func contentFailure(status int, requestID string) Result {
 var contentHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func (d *Dashboards) ReadContent(ctx context.Context, token, sessionID string, in DashboardContentInput, gateway DashboardContentGateway) Result {
+	if in.TelaTask != "" || in.TelaRole != "" {
+		return d.readTelaMedia(ctx, token, sessionID, in, gateway)
+	}
 	if in.MediaID != "" {
 		return d.readFixedMedia(ctx, token, sessionID, in, gateway)
 	}
@@ -146,6 +168,9 @@ func (d *Dashboards) ReadContent(ctx context.Context, token, sessionID string, i
 	ctx, actor, launch, result := d.contentBegin(ctx, token, sessionID)
 	if result.Status != 200 {
 		return result
+	}
+	if launch.AppID == "tela" {
+		return contentFailure(403, result.RequestID)
 	}
 	if gateway == nil {
 		return contentFailure(503, result.RequestID)
@@ -221,7 +246,7 @@ func (d *Dashboards) ReadContent(ctx context.Context, token, sessionID string, i
 }
 
 func (d *Dashboards) DownloadContent(ctx context.Context, token, sessionID, handle string, gateway DashboardContentGateway) (*http.Response, Result) {
-	ctx, actor, _, result := d.contentBegin(ctx, token, sessionID)
+	ctx, actor, launch, result := d.contentBegin(ctx, token, sessionID)
 	if result.Status != 200 {
 		return nil, result
 	}
@@ -247,6 +272,19 @@ func (d *Dashboards) DownloadContent(ctx context.Context, token, sessionID, hand
 		q.Set("world_draft_revision_id", a.WorldDraftRevisionID)
 	}
 	p := project.Principal{OrganizationID: actor.OrganizationID, SubjectID: actor.UserID, RequestID: result.RequestID}
+	if launch.AppID == "tela" || item.TelaTask != "" {
+		reader, ok := gateway.(telaMediaReader)
+		if !ok || launch.AppID != "tela" || item.TelaTask == "" {
+			return nil, contentFailure(403, result.RequestID)
+		}
+		current, rev, status, err := reader.TelaMedia(ctx, p, a, item.TelaTask, item.TelaRole, "vfa1_"+v.VersionID)
+		if err != nil || status != 200 {
+			return nil, contentFailure(status, result.RequestID)
+		}
+		if rev != a.RevisionID || current.ContentRef != v.ContentRef || current.SHA256 != v.SHA256 || current.MIME != v.MIME || current.Size != v.Size {
+			return nil, contentFailure(403, result.RequestID)
+		}
+	}
 	resp, status, err := gateway.Transfer(ctx, p, "GET", "/v2/artifacts/"+v.VersionID+"/content", q.Encode(), nil, 0)
 	if err != nil {
 		return nil, contentFailure(status, result.RequestID)
