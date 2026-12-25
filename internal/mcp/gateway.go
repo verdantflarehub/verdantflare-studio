@@ -371,6 +371,14 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 			return nil, status, err
 		}
 		projectID = id
+	} else if name == "speech.budget" {
+		// Scope follows the quoted operation, but only the read-only budget
+		// endpoint is dispatched. Never flatten or execute the nested arguments.
+		var err error
+		projectID, err = speechBudgetProject(args, projectHeader)
+		if err != nil {
+			return nil, http.StatusBadRequest, err
+		}
 	} else if strings.HasPrefix(name, "speech.") {
 		projectID = ""
 		if name != "speech.capabilities" {
