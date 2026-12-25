@@ -28,6 +28,7 @@ type DashboardContentGateway interface {
 }
 
 type DashboardContentInput struct {
+	MediaID        string             `json:"-"`
 	Representation string             `json:"representation,omitempty"`
 	Mode           string             `json:"mode"`
 	Ref            project.ContentRef `json:"content_ref"`
@@ -36,7 +37,31 @@ type DashboardContentInput struct {
 
 func DecodeDashboardContent(body io.Reader) (DashboardContentInput, error) {
 	var in DashboardContentInput
-	if strictjson.Decode(body, 4096, &in) != nil || !in.Ref.Valid() || !slices.Contains([]string{"metadata", "text", "download"}, in.Mode) {
+	raw, err := io.ReadAll(io.LimitReader(body, 4097))
+	if err != nil || len(raw) > 4096 {
+		return in, dashboard.ErrDenied
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return in, dashboard.ErrDenied
+	}
+	if _, ok := fields["artifact_id"]; ok {
+		var fixed struct {
+			Mode       string `json:"mode"`
+			ArtifactID string `json:"artifact_id"`
+			ProjectID  string `json:"project_id"`
+			RevisionID string `json:"revision_id"`
+		}
+		if strictjson.Decode(bytes.NewReader(raw), 4096, &fixed) != nil {
+			return in, dashboard.ErrDenied
+		}
+		in = DashboardContentInput{Mode: fixed.Mode, MediaID: fixed.ArtifactID, Access: project.Access{ProjectID: fixed.ProjectID, RevisionID: fixed.RevisionID}}
+		if !in.validProjectMedia() {
+			return in, dashboard.ErrDenied
+		}
+		return in, nil
+	}
+	if strictjson.Decode(bytes.NewReader(raw), 4096, &in) != nil || !in.Ref.Valid() || !slices.Contains([]string{"metadata", "text", "download"}, in.Mode) {
 		return in, dashboard.ErrDenied
 	}
 	if in.Representation != "" && (in.Mode != "download" || !validRepresentation(in.Representation)) {
@@ -103,6 +128,9 @@ func contentFailure(status int, requestID string) Result {
 var contentHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func (d *Dashboards) ReadContent(ctx context.Context, token, sessionID string, in DashboardContentInput, gateway DashboardContentGateway) Result {
+	if in.MediaID != "" {
+		return d.readProjectMedia(ctx, token, sessionID, in, gateway)
+	}
 	encoded, err := json.Marshal(in)
 	if err != nil {
 		return Error(400, "INVALID_CONTENT_REQUEST")
@@ -236,4 +264,54 @@ func (d *Dashboards) DownloadContent(ctx context.Context, token, sessionID, hand
 		return nil, dashboardError(err, result.RequestID)
 	}
 	return resp, result
+}
+
+func (in DashboardContentInput) validProjectMedia() bool {
+	id, ok := strings.CutPrefix(in.MediaID, "vfa1_")
+	a := in.Access
+	return ok && project.ValidID(id) && in.Representation == "" && in.Ref == (project.ContentRef{}) && (in.Mode == "metadata" || in.Mode == "download") && project.ValidID(a.ProjectID) && project.ValidID(a.RevisionID) && a == (project.Access{ProjectID: a.ProjectID, RevisionID: a.RevisionID})
+}
+
+type publishedMediaReader interface {
+	PublishedMedia(context.Context, project.Principal, project.Access, string) (project.ContentVersion, int, error)
+}
+
+func (d *Dashboards) readProjectMedia(ctx context.Context, token, session string, in DashboardContentInput, g DashboardContentGateway) Result {
+	if !in.validProjectMedia() {
+		return Error(400, "INVALID_CONTENT_REQUEST")
+	}
+	ctx, actor, launch, out := d.contentBegin(ctx, token, session)
+	if out.Status != 200 {
+		return out
+	}
+	if launch.AppID != "project" {
+		return contentFailure(403, out.RequestID)
+	}
+	reader, ok := g.(publishedMediaReader)
+	if !ok {
+		return contentFailure(503, out.RequestID)
+	}
+	p := project.Principal{OrganizationID: actor.OrganizationID, SubjectID: actor.UserID, RequestID: out.RequestID}
+	v, status, err := reader.PublishedMedia(ctx, p, in.Access, in.MediaID)
+	if err != nil || status != 200 {
+		return contentFailure(status, out.RequestID)
+	}
+	mt, _, err := mime.ParseMediaType(v.MIME)
+	kind, _, _ := strings.Cut(mt, "/")
+	if err != nil || !slices.Contains([]string{"image", "audio", "video", "model"}, kind) || !v.ContentRef.Valid() || v.SchemaVersion != 2 || v.OrganizationID != p.OrganizationID || v.Source.ProjectID != in.Access.ProjectID || "vfa1_"+v.VersionID != in.MediaID || !contentHash.MatchString(v.SHA256) || v.Size <= 0 || v.Size > DashboardContentLimit {
+		return contentFailure(503, out.RequestID)
+	}
+	if _, err = d.resolver.Inspect(ctx, actor, session); err != nil {
+		return dashboardError(err, out.RequestID)
+	}
+	receipt := dashboardMediaReceipt{Status: "hit", ArtifactID: in.MediaID, MIME: v.MIME, SHA256: v.SHA256, Size: v.Size}
+	if in.Mode == "download" {
+		handle, err := d.content.Add(dashboard.ContentHandle{Actor: actor, SessionID: session, Version: v, Access: in.Access, ExpiresAt: launch.ExpiresAt})
+		if err != nil {
+			return dashboardError(err, out.RequestID)
+		}
+		receipt.ContentPath = "/studio/dashboards/" + session + "/content/" + handle
+	}
+	out.Data, _ = json.Marshal(receipt)
+	return out
 }

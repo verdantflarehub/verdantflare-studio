@@ -61,7 +61,7 @@ func TestMediaDesktopAndGateway(t *testing.T) {
 		w.Header().Set("X-Request-Id", r.Header.Get("X-Request-Id"))
 		if denied.Load() || r.Header.Get("X-User-Id") != owner.SubjectID || r.Header.Get("X-Organization-Id") != owner.OrganizationID {
 			w.WriteHeader(403)
-			json.NewEncoder(w).Encode(map[string]string{"code": "PERMISSION_DENIED", "request_id": r.Header.Get("X-Request-Id")})
+			json.NewEncoder(w).Encode(map[string]string{"code": "PERMISSION_DENIED", "message": "Access denied", "request_id": r.Header.Get("X-Request-Id")})
 			return
 		}
 		switch r.URL.Path {
@@ -172,7 +172,55 @@ func TestMediaDesktopAndGateway(t *testing.T) {
 			}
 		}
 	}
+	if published, status, e := g.PublishedMedia(ctx, auth().Principal(), project.Access{ProjectID: snap.ProjectID, RevisionID: snap.RevisionID}, hit.ArtifactID); e != nil || status != 200 || published.ContentRef != v.ContentRef {
+		t.Fatal("dashboard fixed ID", status, e)
+	}
+	// Exercise the web transfer boundary against the same Station instance.
+	webData := data + "-web"
+	webDigest := sha256.Sum256([]byte(webData))
+	webSHA := hex.EncodeToString(webDigest[:])
+	webWrite := obj{"mode": "prepare_media", "project_id": snap.ProjectID, "sha256": webSHA, "size": len(webData), "mime": "audio/wav", "write_id": desktopArtifactID()}
+	webCall := func(args obj) mediaReceipt {
+		t.Helper()
+		result, status, err := g.CallVerified(ctx, "artifact.write", args, auth().Principal(), "")
+		raw, _ := json.Marshal(result)
+		var envelope struct {
+			Receipt mediaReceipt `json:"structuredContent"`
+		}
+		if err != nil || status != 200 || json.Unmarshal(raw, &envelope) != nil || envelope.Receipt.Status == "" {
+			t.Fatal("web write", status, err, string(raw))
+		}
+		return envelope.Receipt
+	}
+	web := webCall(webWrite)
+	if web.Status != "prepared" {
+		t.Fatal(web)
+	}
+	resp, code, err := g.PutProjectMedia(ctx, auth().Principal(), snap.ProjectID, web.UploadID, strings.NewReader(webData), int64(len(webData)))
+	if resp != nil {
+		resp.Body.Close()
+	}
+	if err != nil || code != 200 {
+		t.Fatal("web PUT", code, err)
+	}
+	if recovered := webCall(webWrite); recovered.Status != "ready" || recovered.UploadID != web.UploadID {
+		t.Fatal(recovered)
+	}
+	committed := webCall(obj{"mode": "commit_media", "project_id": snap.ProjectID, "upload_id": web.UploadID})
+	if !committed.validLookup("", webSHA, int64(len(webData))) || committed.Status != "hit" || webCall(webWrite) != committed {
+		t.Fatal("web commit", committed)
+	}
+	if desktop := call("artifact.lookup", obj{"project_id": snap.ProjectID, "artifact_id": committed.ArtifactID}); desktop != committed {
+		t.Fatal("web/desktop identity", desktop)
+	}
 	denied.Store(true)
+	body := strings.NewReader(data)
+	if _, status, e := g.PutProjectMedia(ctx, auth().Principal(), snap.ProjectID, u.UploadID, body, int64(len(data))); e == nil || status != 403 || body.Len() != len(data) {
+		t.Fatal("revoked upload consumed content", status, e)
+	}
+	if _, status, e := g.PublishedMedia(ctx, auth().Principal(), project.Access{ProjectID: snap.ProjectID, RevisionID: snap.RevisionID}, hit.ArtifactID); e == nil || status != 403 {
+		t.Fatal("revoked descriptor", status, e)
+	}
 	if _, e := bind(d, string(raw)); e == nil {
 		t.Fatal("revoked binding accepted")
 	}

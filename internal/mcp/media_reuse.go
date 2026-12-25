@@ -51,6 +51,26 @@ func (g *Gateway) resolveMediaID(ctx context.Context, p project.Principal, pid, 
 	return v, nil
 }
 
+// PublishedMedia resolves the immutable version for a server-owned content
+// handle. A later GET separately checks current revision membership.
+func (g *Gateway) PublishedMedia(ctx context.Context, p project.Principal, a project.Access, id string) (project.ContentVersion, int, error) {
+	if !p.Valid() {
+		return project.ContentVersion{}, 403, project.ErrForbidden
+	}
+	if !project.ValidID(a.RevisionID) || !project.ValidID(a.ProjectID) || a != (project.Access{ProjectID: a.ProjectID, RevisionID: a.RevisionID}) || !validMediaID(id) {
+		return project.ContentVersion{}, 400, project.ErrInvalid
+	}
+	v, err := g.resolveMediaID(ctx, p, a.ProjectID, id)
+	if err != nil {
+		status, _ := desktopArtifactHTTPError(err)
+		return project.ContentVersion{}, status, err
+	}
+	if status, err := g.checkPublishedContent(ctx, p, a, v.ContentRef); err != nil {
+		return project.ContentVersion{}, status, err
+	}
+	return v, 200, nil
+}
+
 func (g *Gateway) callMediaArtifact(ctx context.Context, p project.Principal, name string, args map[string]any, header string) (any, int, error) {
 	pid, _ := args["project_id"].(string)
 	if !project.ValidID(pid) || header != "" && header != pid {
@@ -62,12 +82,7 @@ func (g *Gateway) callMediaArtifact(ctx context.Context, p project.Principal, na
 		if !validMediaID(id) || !project.ValidID(rev) || len(args) != 4 || (args["mode"] != "metadata" && args["mode"] != "download") {
 			return nil, 400, project.ErrInvalid
 		}
-		v, err := g.resolveMediaID(ctx, p, pid, id)
-		if err != nil {
-			status, _ := desktopArtifactHTTPError(err)
-			return nil, status, err
-		}
-		if status, err := g.checkPublishedContent(ctx, p, project.Access{ProjectID: pid, RevisionID: rev}, v.ContentRef); err != nil {
+		if _, status, err := g.PublishedMedia(ctx, p, project.Access{ProjectID: pid, RevisionID: rev}, id); err != nil {
 			return nil, status, err
 		}
 	} else if _, status, err := g.writableProject(ctx, p, pid); err != nil {

@@ -56,7 +56,7 @@ func (s *Server) enableDashboardContent(r *gin.Engine, dashboards DashboardServi
 			result(c, application.Error(400, "INVALID_CONTENT_REQUEST"))
 			return
 		}
-		if mode.Mode == "prepare" {
+		if mode.Mode == "prepare" || mode.Mode == "prepare_media" {
 			in, err := application.DecodeDashboardUpload(bytes.NewReader(raw))
 			if err != nil {
 				result(c, application.Error(400, "INVALID_CONTENT_REQUEST"))

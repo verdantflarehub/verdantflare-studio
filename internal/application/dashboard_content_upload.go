@@ -49,7 +49,7 @@ func uploadApp(source project.Source) string {
 
 func DecodeDashboardUpload(body io.Reader) (DashboardUploadRequest, error) {
 	var in DashboardUploadRequest
-	if strictjson.Decode(body, 4096, &in) != nil || in.Mode != "prepare" || !project.ValidID(in.WriteID) ||
+	if strictjson.Decode(body, 4096, &in) != nil || (in.Mode != "prepare" && in.Mode != "prepare_media") || !project.ValidID(in.WriteID) ||
 		uploadApp(in.Source) == "" ||
 		in.Size < 0 || in.Size > DashboardUploadLimit || !contentHash.MatchString(in.SHA256) {
 		return in, dashboard.ErrDenied
@@ -57,6 +57,13 @@ func DecodeDashboardUpload(body io.Reader) (DashboardUploadRequest, error) {
 	mt, _, err := mime.ParseMediaType(in.MIME)
 	if err != nil || len(in.MIME) > 256 || ((mt == "application/json" || strings.HasSuffix(mt, "+json")) && in.Size > 4<<20) {
 		return in, dashboard.ErrDenied
+	}
+	if in.Mode == "prepare_media" {
+		// Draft transfer requires an independently authorized draft protocol.
+		kind, _, _ := strings.Cut(mt, "/")
+		if uploadApp(in.Source) != "project" || in.Size == 0 || (kind != "image" && kind != "audio" && kind != "video" && kind != "model") {
+			return in, dashboard.ErrDenied
+		}
 	}
 	return in, nil
 }
@@ -135,6 +142,9 @@ func (d *Dashboards) prepareUpload(ctx context.Context, token, sessionID string,
 }
 
 func (d *Dashboards) PrepareContentUpload(ctx context.Context, token, sessionID string, in DashboardUploadRequest, g DashboardContentGateway) Result {
+	if in.Mode == "prepare_media" {
+		return d.projectMediaUpload(ctx, token, sessionID, in, nil, g)
+	}
 	u, _, out := d.prepareUpload(ctx, token, sessionID, in, g)
 	if out.Status != 200 {
 		return out
@@ -149,6 +159,9 @@ func (d *Dashboards) PrepareContentUpload(ctx context.Context, token, sessionID 
 func (d *Dashboards) UploadContent(ctx context.Context, token, sessionID string, in DashboardUploadRequest, body io.Reader, length int64, g DashboardContentGateway) Result {
 	if length != in.Size || length < 0 || length > DashboardUploadLimit {
 		return Error(400, "INVALID_CONTENT_REQUEST")
+	}
+	if in.Mode == "prepare_media" {
+		return d.projectMediaUpload(ctx, token, sessionID, in, body, g)
 	}
 	u, p, out := d.prepareUpload(ctx, token, sessionID, in, g)
 	if out.Status != 200 {

@@ -43,6 +43,22 @@ func TransferScope(method, path, query string) (string, error) {
 }
 
 func (g *Gateway) Transfer(ctx context.Context, p project.Principal, method, path, query string, body io.Reader, length int64) (*http.Response, int, error) {
+	return g.transfer(ctx, p, method, path, query, body, length, "")
+}
+
+// PutProjectMedia repeats the live write check before consuming a web
+// request body. Station also verifies ownership against the project header.
+func (g *Gateway) PutProjectMedia(ctx context.Context, p project.Principal, pid, uploadID string, body io.Reader, length int64) (*http.Response, int, error) {
+	if !p.Valid() || !project.ValidID(pid) || !project.ValidID(uploadID) || body == nil || length <= 0 {
+		return nil, 400, project.ErrInvalid
+	}
+	if _, status, err := g.writableProject(ctx, p, pid); err != nil {
+		return nil, status, err
+	}
+	return g.transfer(ctx, p, "PUT", "/v2/artifacts/uploads/"+uploadID+"/content", "", body, length, pid)
+}
+
+func (g *Gateway) transfer(ctx context.Context, p project.Principal, method, path, query string, body io.Reader, length int64, uploadProject string) (*http.Response, int, error) {
 	if !p.Valid() {
 		return nil, 403, errors.New("verified identity required")
 	}
@@ -104,6 +120,9 @@ func (g *Gateway) Transfer(ctx context.Context, p project.Principal, method, pat
 	req.Header.Set("X-User-Id", p.SubjectID)
 	req.Header.Set("X-Organization-Id", p.OrganizationID)
 	req.Header.Set("X-Request-Id", p.RequestID)
+	if uploadProject != "" {
+		req.Header.Set("X-Project-Id", uploadProject)
+	}
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("Accept-Encoding", "identity")
 	client := &http.Client{Transport: g.httpClient.Transport, Timeout: 30 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

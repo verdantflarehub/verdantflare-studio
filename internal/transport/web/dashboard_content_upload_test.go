@@ -88,4 +88,21 @@ func TestDashboardUploadRouteKeepsCookieOriginAndMetadataBoundaries(t *testing.T
 			}
 		})
 	}
+
+	in.Mode = "prepare_media"
+	in.MIME = "image/png"
+	in.Source = project.Source{Kind: "user_import", ProjectID: id}
+	raw, _ := json.Marshal(in)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, dashboardWebRequest("POST", prepare, string(raw)))
+	if w.Code != 200 || len(stub.calls) != 3 {
+		t.Fatal("media route", w.Code)
+	}
+	in.Source.WorldDraftID = id
+	raw, _ = json.Marshal(in)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, dashboardWebRequest("POST", prepare, string(raw)))
+	if w.Code != 400 || len(stub.calls) != 3 {
+		t.Fatal("mixed media scope", w.Code)
+	}
 }
