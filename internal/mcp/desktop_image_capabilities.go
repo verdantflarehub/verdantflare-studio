@@ -36,7 +36,7 @@ var imagePublicModel = func() imagePublicShape {
 	return s
 }()
 var imagePublicEngine = func() imagePublicShape {
-	s := imageLeafShape("engine model budget_currency budget_limit_kind readiness verification_status", "enabled inpaint budget_limit_required", "max_reference_images", "supported_models capabilities modes aspect_ratios resolutions")
+	s := imageLeafShape("engine model readiness verification_status", "enabled inpaint", "max_reference_images", "supported_models capabilities modes aspect_ratios resolutions")
 	s["model_catalog"] = []imagePublicShape{imagePublicModel}
 	s["models"] = []imagePublicShape{imagePublicModel}
 	s["published_workflows"] = []imagePublicShape{imagePublicModel}

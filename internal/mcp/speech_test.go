@@ -11,6 +11,59 @@ import (
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
+func TestSpeechBudgetUsesNestedScopeWithoutDispatchingTarget(t *testing.T) {
+	id := func() string { return uuid.Must(uuid.NewV7()).String() }
+	p := project.Principal{OrganizationID: id(), SubjectID: id(), RequestID: id()}
+	pid := id()
+	t.Setenv("STUDIO_SPEECH_TOKEN", "internal")
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var rpc struct {
+			Params struct {
+				Name      string
+				Arguments map[string]any
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&rpc); err != nil {
+			t.Error(err)
+			return
+		}
+		if rpc.Params.Name != "speech.budget" || r.Header.Get("X-User-Id") != p.SubjectID || r.Header.Get("Authorization") != "Bearer internal" {
+			t.Error("unexpected dispatch")
+		}
+		values := rpc.Params.Arguments["arguments"].(map[string]any)
+		want, _ := values["project_id"].(string)
+		if r.Header.Get("X-Project-Id") != want {
+			t.Error("incorrect nested scope")
+		}
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": false}})
+	}))
+	defer provider.Close()
+	g := NewGatewayWithClient(nil)
+	g.services["speech"] = ServiceRegistration{Domain: "speech", Endpoint: provider.URL, Tools: []ToolDefinition{{Name: "speech.budget"}}}
+	for _, tc := range []struct {
+		target string
+		args   map[string]any
+		header string
+		status int
+	}{
+		{"speech.list", map[string]any{"limit": 1}, "", 200},
+		{"speech.capabilities", map[string]any{}, "", 200},
+		{"speech.create", map[string]any{"project_id": pid}, "", 200},
+		{"speech.status", map[string]any{"project_id": pid}, pid, 200},
+		{"speech.status", map[string]any{"project_id": pid}, id(), 400},
+		{"speech.list", map[string]any{}, pid, 400},
+		{"speech.capabilities", map[string]any{"project_id": pid}, "", 400},
+		{"speech.create", map[string]any{}, "", 400},
+		{"speech.budget", map[string]any{}, "", 400},
+		{"image.create", map[string]any{"project_id": pid}, "", 400},
+	} {
+		args := map[string]any{"tool": tc.target, "arguments": tc.args}
+		if _, status, err := g.CallVerified(t.Context(), "speech.budget", args, p, tc.header); status != tc.status {
+			t.Errorf("%s: got %d %v", tc.target, status, err)
+		}
+	}
+}
+
 func TestSpeechRequiresVerifiedIdentityAndExplicitProject(t *testing.T) {
 	id := func() string { return uuid.Must(uuid.NewV7()).String() }
 	p := project.Principal{OrganizationID: id(), SubjectID: id(), RequestID: id()}

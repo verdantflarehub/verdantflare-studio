@@ -36,7 +36,7 @@ type DesktopAudio struct {
 }
 
 func audioToolAllowed(name string) bool {
-	if name == "music.audio.bind" {
+	if name == "music.audio.bind" || name == "speech.budget" {
 		return true
 	}
 	name = musicOperation(name)
@@ -66,6 +66,9 @@ func audioDefinitions(registrations map[string]ServiceRegistration, music bool) 
 // A newly discovered binding never expands a previously pinned catalog.
 func audioDefinitionsFor(registrations map[string]ServiceRegistration, music, binding bool) ([]ToolDefinition, string, string, error) {
 	domains, names := []string{"speech"}, desktopSpeechNames
+	if !music && binding {
+		names = append([]string{"speech.budget"}, desktopSpeechNames...)
+	}
 	if music {
 		domains, names = desktopMusicDomains, desktopMusicNames
 		for _, t := range registrations["music"].Tools {
@@ -134,7 +137,8 @@ func (d *DesktopAudio) pinnedAudio(regs map[string]ServiceRegistration, music bo
 		return nil, project.ErrInvalid
 	}
 	tools, version, digest, err := audioDefinitions(regs, music)
-	if music && err == nil && digest != pin.ToolsSHA256 {
+	if err == nil && digest != pin.ToolsSHA256 {
+		// Optional additions require a pin covering the expanded tool list.
 		tools, version, digest, err = audioDefinitionsFor(regs, music, true)
 	}
 	if err != nil || version != pin.Version || digest != pin.ToolsSHA256 {
@@ -243,7 +247,17 @@ func (d *DesktopAudio) Call(ctx context.Context, resolve DesktopArtifactIdentity
 		return nil, 503, project.ErrDependency
 	}
 	p := a.Principal()
-	value, status, err := d.gateway.callPinnedCredential(ctx, name, args, map[string]string{"X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID}, pin.Version, imageDefinitionSHA(d.definitions[name]), token)
+	headers := map[string]string{"X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID}
+	if name == "speech.budget" {
+		pid, scopeErr := speechBudgetProject(args, "")
+		if scopeErr != nil {
+			return nil, 400, scopeErr
+		}
+		if pid != "" {
+			headers["X-Project-Id"] = pid
+		}
+	}
+	value, status, err := d.gateway.callPinnedCredential(ctx, name, args, headers, pin.Version, imageDefinitionSHA(d.definitions[name]), token)
 	if _, authErr := d.identity(ctx, resolve, a); authErr != nil {
 		return nil, 403, authErr
 	}

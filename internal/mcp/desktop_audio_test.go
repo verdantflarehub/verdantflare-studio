@@ -303,6 +303,27 @@ func TestDesktopAudioCapabilityActualProductionAndSpeechSamples(t *testing.T) {
 	}
 }
 
+func TestSpeechBudgetRequiresExpandedPin(t *testing.T) {
+	regs := desktopAudioRegistrations(t, "https://audio.test/mcp")
+	d := DesktopAudio{policy: desktopAudioFixturePolicy(t, regs)}
+	s := regs["speech"]
+	s.Tools = append(s.Tools, ToolDefinition{Name: "speech.budget", Description: "Quote only", InputSchema: map[string]any{"type": "object"}})
+	regs["speech"] = s
+	tools, err := d.pinnedAudio(regs, false)
+	if err != nil || len(tools) != len(desktopSpeechNames) {
+		t.Fatal("old pin changed", err)
+	}
+	_, _, digest, err := audioDefinitionsFor(regs, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.policy.Speech.ToolsSHA256 = digest
+	tools, err = d.pinnedAudio(regs, false)
+	if err != nil || len(tools) != len(desktopSpeechNames)+1 || tools[0].Name != "speech.budget" {
+		t.Fatal("expanded pin rejected", err)
+	}
+}
+
 func TestDesktopAudioBoundaryVerificationAcceptsActualSpeechSchema(t *testing.T) {
 	registrations := desktopAudioRegistrations(t, "https://audio.test/mcp")
 	response := &clientv3.GetResponse{Header: &pb.ResponseHeader{Revision: 1}}
