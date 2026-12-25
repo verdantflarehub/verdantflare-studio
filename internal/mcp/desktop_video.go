@@ -41,6 +41,9 @@ type DesktopVideo struct {
 }
 
 func videoToolAllowed(name string) bool {
+	if name == "video.budget" {
+		return true
+	}
 	i := sort.SearchStrings(desktopVideoNames, name)
 	return i < len(desktopVideoNames) && desktopVideoNames[i] == name
 }
@@ -56,7 +59,7 @@ func videoDefinitions(r ServiceRegistration) ([]ToolDefinition, string, error) {
 			return nil, "", project.ErrDependency
 		}
 		seen[tool.Name] = true
-		if !videoToolAllowed(tool.Name) {
+		if tool.Name == "video.budget" || !videoToolAllowed(tool.Name) {
 			continue
 		}
 		if tool.InputSchema == nil {
@@ -92,7 +95,7 @@ func NewDesktopVideo(g *Gateway, c *desktopconnection.CredentialConsumer, policy
 		return nil, project.ErrInvalid
 	}
 	r := g.videoSnapshot()
-	tools, digest, err := videoDefinitions(r)
+	tools, digest, err := pinnedMediaDefinitions(r, policy.ToolsSHA256, videoDefinitions)
 	if err != nil || r.Version != policy.Version || digest != policy.ToolsSHA256 {
 		return nil, project.ErrDependency
 	}
@@ -114,7 +117,7 @@ func NewDesktopVideo(g *Gateway, c *desktopconnection.CredentialConsumer, policy
 
 func (d *DesktopVideo) current() error {
 	r := d.gateway.videoSnapshot()
-	_, digest, err := videoDefinitions(r)
+	_, digest, err := pinnedMediaDefinitions(r, d.policy.ToolsSHA256, videoDefinitions)
 	if err != nil || r.Version != d.policy.Version || digest != d.policy.ToolsSHA256 {
 		return project.ErrDependency
 	}
@@ -137,7 +140,7 @@ func desktopMediaArguments(definitions map[string]ToolDefinition, validators map
 	var args map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(b))
 	decoder.UseNumber()
-	if decoder.Decode(&args) != nil || args == nil || validator.Validate(args) != nil {
+	if decoder.Decode(&args) != nil || args == nil || validator.Validate(args) != nil || !pinnedBudgetTarget(definitions, name, args) {
 		return nil, project.ErrInvalid
 	}
 	properties, ok := definitions[name].InputSchema["properties"].(map[string]any)
@@ -172,7 +175,7 @@ func (d *DesktopVideo) Tools(ctx context.Context, resolve DesktopArtifactIdentit
 		return nil, err
 	}
 	tools := make([]ToolDefinition, 0, len(desktopVideoNames))
-	for _, name := range desktopVideoNames {
+	for _, name := range pinnedMediaNames(d.definitions) {
 		raw, _ := json.Marshal(d.definitions[name])
 		var clone ToolDefinition
 		_ = json.Unmarshal(raw, &clone)

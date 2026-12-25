@@ -36,7 +36,7 @@ type DesktopAudio struct {
 }
 
 func audioToolAllowed(name string) bool {
-	if name == "music.audio.bind" || name == "speech.budget" {
+	if name == "music.audio.bind" || name == "music.budget" || name == "speech.budget" {
 		return true
 	}
 	name = musicOperation(name)
@@ -140,6 +140,9 @@ func (d *DesktopAudio) pinnedAudio(regs map[string]ServiceRegistration, music bo
 	if err == nil && digest != pin.ToolsSHA256 {
 		// Optional additions require a pin covering the expanded tool list.
 		tools, version, digest, err = audioDefinitionsFor(regs, music, true)
+		if music && err == nil && digest != pin.ToolsSHA256 {
+			tools, digest, err = withBudgetDefinition(regs["music"], tools)
+		}
 	}
 	if err != nil || version != pin.Version || digest != pin.ToolsSHA256 {
 		return nil, project.ErrDependency

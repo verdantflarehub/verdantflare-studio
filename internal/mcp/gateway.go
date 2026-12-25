@@ -225,7 +225,7 @@ func (g *Gateway) watch(ctx context.Context, revision int64) {
 }
 func Managed(name string) bool {
 	domain := strings.SplitN(name, ".", 2)[0]
-	return domain == "project" || domain == "world" || domain == "artifact" || domain == "speech"
+	return mediaBudgetTool(name) || domain == "project" || domain == "world" || domain == "artifact" || domain == "speech"
 }
 func (g *Gateway) ListTools() []ToolDefinition {
 	g.mu.Lock()
@@ -381,6 +381,9 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 			return nil, status, err
 		}
 		projectID = id
+	} else if mediaBudgetTool(name) {
+		// Keep the supplied scope until both routes are resolved from one snapshot.
+		projectID = projectHeader
 	} else if name == "speech.budget" {
 		// Scope follows the quoted operation, but only the read-only budget
 		// endpoint is dispatched. Never flatten or execute the nested arguments.
@@ -565,6 +568,13 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		return nil, 404, errors.New("tool not registered")
 	}
 	svc := route.service
+	if mediaBudgetTool(name) {
+		pid, status, err := mediaBudgetProject(routes, route, name, args, headers["X-Project-Id"])
+		if err != nil {
+			return nil, status, err
+		}
+		headers["X-Project-Id"] = pid
+	}
 	personal := HasMediaScope(name, args)
 	if personal && expectedDefinition != "" {
 		return nil, http.StatusForbidden, errors.New("personal media unavailable on pinned clients")

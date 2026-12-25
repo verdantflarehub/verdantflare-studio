@@ -35,6 +35,9 @@ func (desktopImageNoLoader) Load(string) (any, error) {
 }
 
 func imageToolAllowed(name string) bool {
+	if name == "image.budget" {
+		return true
+	}
 	i := sort.SearchStrings(desktopImageNames, name)
 	return i < len(desktopImageNames) && desktopImageNames[i] == name
 }
@@ -57,7 +60,7 @@ func imageDefinitions(r ServiceRegistration) ([]ToolDefinition, string, error) {
 			return nil, "", project.ErrDependency
 		}
 		seen[t.Name] = true
-		if !imageToolAllowed(t.Name) {
+		if t.Name == "image.budget" || !imageToolAllowed(t.Name) {
 			continue
 		}
 		if t.Description == "" || t.InputSchema == nil {
@@ -93,7 +96,7 @@ func NewDesktopImage(g *Gateway, c *desktopconnection.CredentialConsumer, p Desk
 		return nil, project.ErrInvalid
 	}
 	r := g.imageSnapshot()
-	tools, digest, e := imageDefinitions(r)
+	tools, digest, e := pinnedMediaDefinitions(r, p.ToolsSHA256, imageDefinitions)
 	if e != nil || r.Version != p.Version || digest != p.ToolsSHA256 {
 		return nil, project.ErrDependency
 	}
@@ -117,7 +120,7 @@ func NewDesktopImage(g *Gateway, c *desktopconnection.CredentialConsumer, p Desk
 }
 func (d *DesktopImage) current() error {
 	r := d.gateway.imageSnapshot()
-	_, sha, e := imageDefinitions(r)
+	_, sha, e := pinnedMediaDefinitions(r, d.policy.ToolsSHA256, imageDefinitions)
 	if e != nil || r.Version != d.policy.Version || sha != d.policy.ToolsSHA256 {
 		return project.ErrDependency
 	}
@@ -154,7 +157,7 @@ func (d *DesktopImage) Tools(ctx context.Context, resolve DesktopArtifactIdentit
 		return nil, e
 	}
 	out := make([]ToolDefinition, 0, len(desktopImageNames))
-	for _, name := range desktopImageNames {
+	for _, name := range pinnedMediaNames(d.definitions) {
 		raw, _ := json.Marshal(d.definitions[name])
 		var t ToolDefinition
 		_ = json.Unmarshal(raw, &t)
@@ -169,7 +172,7 @@ func (d *DesktopImage) Tools(ctx context.Context, resolve DesktopArtifactIdentit
 	return out, nil
 }
 func (d *DesktopImage) arguments(name string, raw []byte) (map[string]any, error) {
-	if !imageToolAllowed(name) {
+	if !imageToolAllowed(name) || d.validators[name] == nil {
 		return nil, project.ErrForbidden
 	}
 	b, e := strictjson.ReadValue(bytes.NewReader(raw), 5<<20)
@@ -197,7 +200,7 @@ func (d *DesktopImage) arguments(name string, raw []byte) (map[string]any, error
 			return nil, project.ErrInvalid
 		}
 	}
-	if e = d.validators[name].Validate(args); e != nil {
+	if e = d.validators[name].Validate(args); e != nil || !pinnedBudgetTarget(d.definitions, name, args) {
 		return nil, project.ErrInvalid
 	}
 	return args, nil
