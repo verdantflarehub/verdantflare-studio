@@ -201,6 +201,9 @@ func NewDesktop(g *Gateway, c *desktopconnection.CredentialConsumer, a *DesktopA
 			return nil, project.ErrDependency
 		}
 		for _, tool := range tools {
+			if domain == "artifact" {
+				limitDesktopDraftMedia(&tool)
+			}
 			compiler := desktopSchemaCompiler()
 			id := "vf://desktop/" + tool.Name
 			if compiler.AddResource(id, tool.InputSchema) != nil {

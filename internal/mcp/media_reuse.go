@@ -57,6 +57,19 @@ func (g *Gateway) PublishedMedia(ctx context.Context, p project.Principal, a pro
 	if !p.Valid() {
 		return project.ContentVersion{}, 403, project.ErrForbidden
 	}
+	if a.WorldDraftID != "" {
+		if !project.ValidID(a.WorldDraftRevisionID) || a != (project.Access{WorldDraftID: a.WorldDraftID, WorldDraftRevisionID: a.WorldDraftRevisionID}) {
+			return project.ContentVersion{}, 400, project.ErrInvalid
+		}
+		v, status, err := g.resolveDraftVersion(ctx, p, a.WorldDraftID, id)
+		if err != nil {
+			return project.ContentVersion{}, status, err
+		}
+		if status, err = g.checkDraftMedia(ctx, p, a, &v.ContentRef); err != nil {
+			return project.ContentVersion{}, status, err
+		}
+		return v, 200, nil
+	}
 	if !project.ValidID(a.RevisionID) || !project.ValidID(a.ProjectID) || a != (project.Access{ProjectID: a.ProjectID, RevisionID: a.RevisionID}) || !validMediaID(id) {
 		return project.ContentVersion{}, 400, project.ErrInvalid
 	}
@@ -72,6 +85,27 @@ func (g *Gateway) PublishedMedia(ctx context.Context, p project.Principal, a pro
 }
 
 func (g *Gateway) callMediaArtifact(ctx context.Context, p project.Principal, name string, args map[string]any, header string) (any, int, error) {
+	if draft, exists := args["world_draft_id"]; exists {
+		did, _ := draft.(string)
+		_, hasProject := args["project_id"]
+		if header != "" || hasProject || !project.ValidID(did) {
+			return nil, 400, project.ErrInvalid
+		}
+		a := project.Access{WorldDraftID: did}
+		if name == "artifact.read" {
+			id, _ := args["artifact_id"].(string)
+			a.WorldDraftRevisionID, _ = args["world_draft_revision_id"].(string)
+			if len(args) != 4 || (args["mode"] != "metadata" && args["mode"] != "download") {
+				return nil, 400, project.ErrInvalid
+			}
+			if _, status, err := g.PublishedMedia(ctx, p, a, id); err != nil {
+				return nil, status, err
+			}
+		} else if status, err := g.checkDraftMedia(ctx, p, a, nil); err != nil {
+			return nil, status, err
+		}
+		return g.call(ctx, name, args, map[string]string{"X-World-Draft-Id": did, "X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID})
+	}
 	pid, _ := args["project_id"].(string)
 	if !project.ValidID(pid) || header != "" && header != pid {
 		return nil, 400, project.ErrInvalid

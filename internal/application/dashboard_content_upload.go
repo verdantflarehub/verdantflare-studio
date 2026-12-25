@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"mime"
+	"net/http"
 	"strings"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/dashboard"
@@ -59,9 +60,9 @@ func DecodeDashboardUpload(body io.Reader) (DashboardUploadRequest, error) {
 		return in, dashboard.ErrDenied
 	}
 	if in.Mode == "prepare_media" {
-		// Draft transfer requires an independently authorized draft protocol.
+		// Both scopes use the same media receipt with separate authorization.
 		kind, _, _ := strings.Cut(mt, "/")
-		if uploadApp(in.Source) != "project" || in.Size == 0 || (kind != "image" && kind != "audio" && kind != "video" && kind != "model") {
+		if in.Size == 0 || (kind != "image" && kind != "audio" && kind != "video" && kind != "model") {
 			return in, dashboard.ErrDenied
 		}
 	}
@@ -143,7 +144,7 @@ func (d *Dashboards) prepareUpload(ctx context.Context, token, sessionID string,
 
 func (d *Dashboards) PrepareContentUpload(ctx context.Context, token, sessionID string, in DashboardUploadRequest, g DashboardContentGateway) Result {
 	if in.Mode == "prepare_media" {
-		return d.projectMediaUpload(ctx, token, sessionID, in, nil, g)
+		return d.mediaUpload(ctx, token, sessionID, in, nil, g)
 	}
 	u, _, out := d.prepareUpload(ctx, token, sessionID, in, g)
 	if out.Status != 200 {
@@ -161,15 +162,27 @@ func (d *Dashboards) UploadContent(ctx context.Context, token, sessionID string,
 		return Error(400, "INVALID_CONTENT_REQUEST")
 	}
 	if in.Mode == "prepare_media" {
-		return d.projectMediaUpload(ctx, token, sessionID, in, body, g)
+		return d.mediaUpload(ctx, token, sessionID, in, body, g)
 	}
 	u, p, out := d.prepareUpload(ctx, token, sessionID, in, g)
 	if out.Status != 200 {
 		return out
 	}
+	legacy, scoped := g.(interface {
+		PutDraftMedia(context.Context, project.Principal, string, string, io.Reader, int64) (*http.Response, int, error)
+		CommitDraftUpload(context.Context, project.Principal, string, string) (project.ContentVersion, int, error)
+	})
+	scoped = scoped && in.Source.WorldDraftID != ""
 	if u.State != "committed" {
 		// The original upload id and expected digest are immutable in Artifact.
-		response, status, err := g.Transfer(ctx, p, "PUT", u.ContentPath, "", io.LimitReader(body, length), length)
+		var response *http.Response
+		var status int
+		var err error
+		if scoped && length > 0 {
+			response, status, err = legacy.PutDraftMedia(ctx, p, in.Source.WorldDraftID, u.UploadID, io.LimitReader(body, length), length)
+		} else {
+			response, status, err = g.Transfer(ctx, p, "PUT", u.ContentPath, "", io.LimitReader(body, length), length)
+		}
 		if response != nil && response.Body != nil {
 			response.Body.Close()
 		}
@@ -187,7 +200,18 @@ func (d *Dashboards) UploadContent(ctx context.Context, token, sessionID string,
 	if actor.OrganizationID != p.OrganizationID || actor.UserID != p.SubjectID || launch.AppID != uploadApp(in.Source) {
 		return contentFailure(403, out.RequestID)
 	}
-	data, status := uploadCall(ctx, g, p, map[string]any{"mode": "commit", "upload_id": u.UploadID})
+	var data json.RawMessage
+	var status int
+	if scoped {
+		v, code, err := legacy.CommitDraftUpload(ctx, p, in.Source.WorldDraftID, u.UploadID)
+		if err != nil || code != 200 {
+			return contentFailure(code, out.RequestID)
+		}
+		data, _ = json.Marshal(map[string]any{"version": v})
+		status = 200
+	} else {
+		data, status = uploadCall(ctx, g, p, map[string]any{"mode": "commit", "upload_id": u.UploadID})
+	}
 	if status != 200 {
 		return contentFailure(status, out.RequestID)
 	}

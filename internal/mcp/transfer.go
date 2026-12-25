@@ -43,7 +43,7 @@ func TransferScope(method, path, query string) (string, error) {
 }
 
 func (g *Gateway) Transfer(ctx context.Context, p project.Principal, method, path, query string, body io.Reader, length int64) (*http.Response, int, error) {
-	return g.transfer(ctx, p, method, path, query, body, length, "")
+	return g.transfer(ctx, p, method, path, query, body, length, "", "")
 }
 
 // PutProjectMedia repeats the live write check before consuming a web
@@ -55,10 +55,10 @@ func (g *Gateway) PutProjectMedia(ctx context.Context, p project.Principal, pid,
 	if _, status, err := g.writableProject(ctx, p, pid); err != nil {
 		return nil, status, err
 	}
-	return g.transfer(ctx, p, "PUT", "/v2/artifacts/uploads/"+uploadID+"/content", "", body, length, pid)
+	return g.transfer(ctx, p, "PUT", "/v2/artifacts/uploads/"+uploadID+"/content", "", body, length, pid, "")
 }
 
-func (g *Gateway) transfer(ctx context.Context, p project.Principal, method, path, query string, body io.Reader, length int64, uploadProject string) (*http.Response, int, error) {
+func (g *Gateway) transfer(ctx context.Context, p project.Principal, method, path, query string, body io.Reader, length int64, uploadProject, uploadDraft string) (*http.Response, int, error) {
 	if !p.Valid() {
 		return nil, 403, errors.New("verified identity required")
 	}
@@ -66,8 +66,15 @@ func (g *Gateway) transfer(ctx context.Context, p project.Principal, method, pat
 	if err != nil {
 		return nil, 400, err
 	}
+	q, _ := url.ParseQuery(query)
+	if draft := q.Get("world_draft_id"); draft != "" {
+		a := project.Access{WorldDraftID: draft, WorldDraftRevisionID: q.Get("world_draft_revision_id")}
+		ref := project.ContentRef{StoreID: q.Get("store_id"), ArtifactID: q.Get("artifact_id"), VersionID: strings.Split(path, "/")[3]}
+		if status, err := g.checkDraftMedia(ctx, p, a, &ref); err != nil {
+			return nil, status, err
+		}
+	}
 	if projectID != "" {
-		q, _ := url.ParseQuery(query) // TransferScope validated the complete query and path.
 		access := project.Access{ProjectID: projectID, RevisionID: q.Get("project_revision_id")}
 		ref := project.ContentRef{StoreID: q.Get("store_id"), ArtifactID: q.Get("artifact_id"), VersionID: strings.Split(path, "/")[3]}
 		if status, err := g.checkPublishedContent(ctx, p, access, ref); err != nil {
@@ -120,6 +127,10 @@ func (g *Gateway) transfer(ctx context.Context, p project.Principal, method, pat
 	req.Header.Set("X-User-Id", p.SubjectID)
 	req.Header.Set("X-Organization-Id", p.OrganizationID)
 	req.Header.Set("X-Request-Id", p.RequestID)
+	req.Header.Set("X-Studio-Client", "1")
+	if uploadDraft != "" {
+		req.Header.Set("X-World-Draft-Id", uploadDraft)
+	}
 	if uploadProject != "" {
 		req.Header.Set("X-Project-Id", uploadProject)
 	}

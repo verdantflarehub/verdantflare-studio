@@ -54,21 +54,21 @@ type ServiceRegistration struct {
 var ErrAppStopped = errors.New("APP_STOPPED")
 
 type Gateway struct {
-	client              *clientv3.Client
-	httpClient          *http.Client
-	mu                  sync.RWMutex
-	services            map[string]ServiceRegistration
-	installedFacts      map[string]InstalledAppFact
+	client               *clientv3.Client
+	httpClient           *http.Client
+	mu                   sync.RWMutex
+	services             map[string]ServiceRegistration
+	installedFacts       map[string]InstalledAppFact
 	knownReleaseApps     map[string]bool
 	knownReleaseServices map[string]string
 	knownDeclaredOwners  map[string]string
 	knownExplicitApps    map[string]bool
-	stoppedApps         map[string]bool
-	toolTombstones      map[string]string
-	watchLostAt         time.Time
-	staleTTL            time.Duration
-	now                 func() time.Time
-	diagnosticLogger    *slog.Logger
+	stoppedApps          map[string]bool
+	toolTombstones       map[string]string
+	watchLostAt          time.Time
+	staleTTL             time.Duration
+	now                  func() time.Time
+	diagnosticLogger     *slog.Logger
 }
 
 // SetAppDesiredState updates the gateway's stop gate for appID.
@@ -341,6 +341,7 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	if !p.Valid() {
 		return nil, 403, errors.New("verified identity required")
 	}
+	draftID := ""
 	projectID := projectHeader
 	if isMediaArtifactCall(name, args) {
 		return g.callMediaArtifact(ctx, p, name, args, projectHeader)
@@ -405,6 +406,15 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 			if name == "artifact.write" {
 				if source, ok := args["source"].(map[string]any); ok {
 					projectID, _ = source["project_id"].(string)
+					if draft, ok := source["world_draft_id"].(string); ok && args["mode"] == "prepare" {
+						if projectHeader != "" || projectID != "" {
+							return nil, 400, project.ErrInvalid
+						}
+						if status, err := g.checkDraftMedia(ctx, p, project.Access{WorldDraftID: draft}, nil); err != nil {
+							return nil, status, err
+						}
+						draftID = draft
+					}
 				}
 			}
 			if name == "artifact.read" {
@@ -412,6 +422,15 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 					var access project.Access
 					if decodeReadScope(raw, &access) != nil {
 						return nil, 400, project.ErrInvalid
+					}
+					if access.WorldDraftID != "" {
+						var ref project.ContentRef
+						if projectHeader != "" || decodeReadScope(args["content_ref"], &ref) != nil {
+							return nil, 400, project.ErrInvalid
+						}
+						if status, err := g.checkDraftMedia(ctx, p, access, &ref); err != nil {
+							return nil, status, err
+						}
 					}
 					projectID = access.ProjectID
 					if projectID != "" || access.RevisionID != "" {
@@ -489,7 +508,7 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	} else if projectID == "" && ctx.Value(siteOAuthKey{}) == nil {
 		projectID = "prj_studio_default"
 	}
-	headers := map[string]string{"X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID, "X-Project-Id": projectID}
+	headers := map[string]string{"X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID, "X-Project-Id": projectID, "X-World-Draft-Id": draftID}
 	if needsProjectAuthority(name) && ctx.Value(projectAdminKey{}) == p {
 		headers["X-VF-Group-Admin"] = "1"
 	}
@@ -580,12 +599,15 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
+	if strings.HasPrefix(name, "artifact.") {
+		req.Header.Set("X-Studio-Client", "1")
+	}
 	// MCP calls must never expose or forward X-VF-Include-NSFW.
 	req.Header.Del("X-VF-Include-NSFW")
 	if needsProjectAuthority(name) && headers["X-VF-Group-Admin"] == "1" {
 		req.Header.Set("X-VF-Group-Admin", "1")
 	}
-	for _, key := range []string{"X-User-Id", "X-Organization-Id", "X-Project-Id", "X-Request-Id"} {
+	for _, key := range []string{"X-User-Id", "X-Organization-Id", "X-Project-Id", "X-World-Draft-Id", "X-Request-Id"} {
 		if headers[key] != "" {
 			req.Header.Set(key, headers[key])
 		}

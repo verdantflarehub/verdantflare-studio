@@ -47,16 +47,18 @@ func DecodeDashboardContent(body io.Reader) (DashboardContentInput, error) {
 	}
 	if _, ok := fields["artifact_id"]; ok {
 		var fixed struct {
-			Mode       string `json:"mode"`
-			ArtifactID string `json:"artifact_id"`
-			ProjectID  string `json:"project_id"`
-			RevisionID string `json:"revision_id"`
+			Mode            string `json:"mode"`
+			ArtifactID      string `json:"artifact_id"`
+			ProjectID       string `json:"project_id,omitempty"`
+			RevisionID      string `json:"revision_id,omitempty"`
+			DraftID         string `json:"world_draft_id,omitempty"`
+			DraftRevisionID string `json:"world_draft_revision_id,omitempty"`
 		}
-		if strictjson.Decode(bytes.NewReader(raw), 4096, &fixed) != nil {
+		if len(fields) != 4 || strictjson.Decode(bytes.NewReader(raw), 4096, &fixed) != nil {
 			return in, dashboard.ErrDenied
 		}
-		in = DashboardContentInput{Mode: fixed.Mode, MediaID: fixed.ArtifactID, Access: project.Access{ProjectID: fixed.ProjectID, RevisionID: fixed.RevisionID}}
-		if !in.validProjectMedia() {
+		in = DashboardContentInput{Mode: fixed.Mode, MediaID: fixed.ArtifactID, Access: project.Access{ProjectID: fixed.ProjectID, RevisionID: fixed.RevisionID, WorldDraftID: fixed.DraftID, WorldDraftRevisionID: fixed.DraftRevisionID}}
+		if !in.validFixedMedia() {
 			return in, dashboard.ErrDenied
 		}
 		return in, nil
@@ -129,7 +131,7 @@ var contentHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func (d *Dashboards) ReadContent(ctx context.Context, token, sessionID string, in DashboardContentInput, gateway DashboardContentGateway) Result {
 	if in.MediaID != "" {
-		return d.readProjectMedia(ctx, token, sessionID, in, gateway)
+		return d.readFixedMedia(ctx, token, sessionID, in, gateway)
 	}
 	encoded, err := json.Marshal(in)
 	if err != nil {
@@ -266,25 +268,29 @@ func (d *Dashboards) DownloadContent(ctx context.Context, token, sessionID, hand
 	return resp, result
 }
 
-func (in DashboardContentInput) validProjectMedia() bool {
+func (in DashboardContentInput) validFixedMedia() bool {
 	id, ok := strings.CutPrefix(in.MediaID, "vfa1_")
 	a := in.Access
-	return ok && project.ValidID(id) && in.Representation == "" && in.Ref == (project.ContentRef{}) && (in.Mode == "metadata" || in.Mode == "download") && project.ValidID(a.ProjectID) && project.ValidID(a.RevisionID) && a == (project.Access{ProjectID: a.ProjectID, RevisionID: a.RevisionID})
+	return ok && project.ValidID(id) && in.Representation == "" && in.Ref == (project.ContentRef{}) && (in.Mode == "metadata" || in.Mode == "download") && (project.ValidID(a.ProjectID) && project.ValidID(a.RevisionID) && a == (project.Access{ProjectID: a.ProjectID, RevisionID: a.RevisionID}) || project.ValidID(a.WorldDraftID) && project.ValidID(a.WorldDraftRevisionID) && a == (project.Access{WorldDraftID: a.WorldDraftID, WorldDraftRevisionID: a.WorldDraftRevisionID}))
 }
 
 type publishedMediaReader interface {
 	PublishedMedia(context.Context, project.Principal, project.Access, string) (project.ContentVersion, int, error)
 }
 
-func (d *Dashboards) readProjectMedia(ctx context.Context, token, session string, in DashboardContentInput, g DashboardContentGateway) Result {
-	if !in.validProjectMedia() {
+func (d *Dashboards) readFixedMedia(ctx context.Context, token, session string, in DashboardContentInput, g DashboardContentGateway) Result {
+	if !in.validFixedMedia() {
 		return Error(400, "INVALID_CONTENT_REQUEST")
 	}
 	ctx, actor, launch, out := d.contentBegin(ctx, token, session)
 	if out.Status != 200 {
 		return out
 	}
-	if launch.AppID != "project" {
+	expectedApp := "project"
+	if in.Access.WorldDraftID != "" {
+		expectedApp = "world"
+	}
+	if launch.AppID != expectedApp {
 		return contentFailure(403, out.RequestID)
 	}
 	reader, ok := g.(publishedMediaReader)
@@ -298,7 +304,7 @@ func (d *Dashboards) readProjectMedia(ctx context.Context, token, session string
 	}
 	mt, _, err := mime.ParseMediaType(v.MIME)
 	kind, _, _ := strings.Cut(mt, "/")
-	if err != nil || !slices.Contains([]string{"image", "audio", "video", "model"}, kind) || !v.ContentRef.Valid() || v.SchemaVersion != 2 || v.OrganizationID != p.OrganizationID || v.Source.ProjectID != in.Access.ProjectID || "vfa1_"+v.VersionID != in.MediaID || !contentHash.MatchString(v.SHA256) || v.Size <= 0 || v.Size > DashboardContentLimit {
+	if err != nil || !slices.Contains([]string{"image", "audio", "video", "model"}, kind) || !v.ContentRef.Valid() || v.SchemaVersion != 2 || v.OrganizationID != p.OrganizationID || v.Source.ProjectID != in.Access.ProjectID || v.Source.WorldDraftID != in.Access.WorldDraftID || in.Access.WorldDraftID != "" && v.CreatedBy != p.SubjectID || "vfa1_"+v.VersionID != in.MediaID || !contentHash.MatchString(v.SHA256) || v.Size <= 0 || v.Size > DashboardContentLimit {
 		return contentFailure(503, out.RequestID)
 	}
 	if _, err = d.resolver.Inspect(ctx, actor, session); err != nil {

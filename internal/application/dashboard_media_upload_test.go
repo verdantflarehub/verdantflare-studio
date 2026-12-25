@@ -19,7 +19,11 @@ type mediaUploadGateway struct {
 }
 
 func (g *mediaUploadGateway) CallVerified(_ context.Context, name string, args map[string]any, p project.Principal, scope string) (any, int, error) {
-	if name != "artifact.write" || scope != "" || !p.Valid() || args["project_id"] != g.in.Source.ProjectID {
+	key, id := "project_id", g.in.Source.ProjectID
+	if g.in.Source.WorldDraftID != "" {
+		key, id = "world_draft_id", g.in.Source.WorldDraftID
+	}
+	if name != "artifact.write" || scope != "" || !p.Valid() || args[key] != id {
 		g.t.Fatal("wrong authority")
 	}
 	hit := dashboardMediaReceipt{Status: "hit", ArtifactID: "vfa1_" + g.u.VersionID, SHA256: g.in.SHA256, Size: g.in.Size, MIME: g.in.MIME}
@@ -149,9 +153,13 @@ func (g publishedMediaStub) PublishedMedia(_ context.Context, p project.Principa
 	return g.version, 200, nil
 }
 func TestDashboardMediaRead(t *testing.T) {
+	t.Run("project", func(t *testing.T) { testDashboardMediaRead(t, "project") })
+	t.Run("world", func(t *testing.T) { testDashboardMediaRead(t, "world") })
+}
+func testDashboardMediaRead(t *testing.T, app string) {
 	f, _, source, stub := contentFixture(t)
-	source.binding.AppID = "project"
-	source.binding.Declaration.AppID = "project"
+	source.binding.AppID = app
+	source.binding.Declaration.AppID = app
 	ctx, actor, _ := f.service.begin(t.Context(), "test-session")
 	launch, err := f.service.resolver.Open(ctx, actor, f.installation.InstallationID)
 	if err != nil {
@@ -163,12 +171,21 @@ func TestDashboardMediaRead(t *testing.T) {
 	g.version.Source = project.Source{Kind: "task_output", ProjectID: g.input.Access.ProjectID}
 	id := "vfa1_" + g.input.Ref.VersionID
 	fields := map[string]any{"artifact_id": id, "project_id": g.input.Access.ProjectID, "revision_id": g.input.Access.RevisionID, "mode": "download"}
+	if app == "world" {
+		g.input.Access = project.Access{WorldDraftID: g.input.Access.ProjectID, WorldDraftRevisionID: g.input.Access.RevisionID}
+		g.version.Source = project.Source{Kind: "user_import", WorldDraftID: g.input.Access.WorldDraftID}
+		g.version.CreatedBy = actor.UserID
+		fields = map[string]any{"artifact_id": id, "world_draft_id": g.input.Access.WorldDraftID, "world_draft_revision_id": g.input.Access.WorldDraftRevisionID, "mode": "download"}
+	}
 	raw, _ := json.Marshal(fields)
 	in, err := DecodeDashboardContent(bytes.NewReader(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, extra := range []string{"content_ref", "access", "user_id", "world_draft_id", "content_path"} {
+		if app == "world" && extra == "world_draft_id" {
+			extra = "project_id"
+		}
 		fields[extra] = id
 		invalid, _ := json.Marshal(fields)
 		if _, err := DecodeDashboardContent(bytes.NewReader(invalid)); err == nil {
@@ -208,4 +225,62 @@ func (g *mediaUploadGateway) PutProjectMedia(ctx context.Context, p project.Prin
 		g.t.Fatal("incorrect transfer target")
 	}
 	return g.Transfer(ctx, p, "PUT", g.u.ContentPath, "", body, n)
+}
+
+func (g *mediaUploadGateway) PutDraftMedia(ctx context.Context, p project.Principal, draft, id string, body io.Reader, n int64) (*http.Response, int, error) {
+	if draft != g.in.Source.WorldDraftID || id != g.u.UploadID {
+		g.t.Fatal("wrong draft")
+	}
+	return g.Transfer(ctx, p, "PUT", g.u.ContentPath, "", body, n)
+}
+func (g *mediaUploadGateway) DraftImportVersion(ctx context.Context, p project.Principal, draft, id string) (project.ContentVersion, int, error) {
+	if draft != g.in.Source.WorldDraftID || id != "vfa1_"+g.u.VersionID {
+		g.t.Fatal("wrong version")
+	}
+	v := g.version
+	v.CreatedBy = p.SubjectID
+	v.OrganizationID = p.OrganizationID
+	return v, 200, nil
+}
+
+func TestDashboardMediaDraftRecovery(t *testing.T) {
+	for _, state := range []string{"prepared", "ready", "hit", "wrongDraft"} {
+		t.Run(state, func(t *testing.T) {
+			f, session, _, stub, data := uploadFixture(t)
+			g := &mediaUploadGateway{stub, state}
+			g.in.Mode = "prepare_media"
+			g.in.MIME = "image/png"
+			g.version.MIME = g.in.MIME
+			if state == "ready" {
+				g.stored = true
+			}
+			if state == "wrongDraft" {
+				g.state = "hit"
+				g.version.Source.WorldDraftID = uuid.Must(uuid.NewV7()).String()
+			}
+			out := f.service.PrepareContentUpload(t.Context(), "test-session", session, g.in, g)
+			if state == "wrongDraft" {
+				if out.Status == 200 {
+					t.Fatal("cross draft")
+				}
+				return
+			}
+			if state == "prepared" {
+				if out.Status != 200 || strings.Contains(string(out.Data), "/v2/") {
+					t.Fatal(out.Status)
+				}
+				out = f.service.UploadContent(t.Context(), "test-session", session, g.in, bytes.NewReader(data), int64(len(data)), g)
+			}
+			var reply struct {
+				Version project.ContentVersion
+				ID      string `json:"artifact_id"`
+			}
+			if out.Status != 200 || json.Unmarshal(out.Data, &reply) != nil || reply.ID != "vfa1_"+g.u.VersionID || reply.Version.ContentRef != g.version.ContentRef || reply.Version.Source != g.in.Source || strings.Contains(string(out.Data), g.u.UploadID) {
+				t.Fatal(out.Status, string(out.Data))
+			}
+			if state == "prepared" && g.transfers != 1 || state != "prepared" && g.transfers != 0 {
+				t.Fatal(g.transfers)
+			}
+		})
+	}
 }

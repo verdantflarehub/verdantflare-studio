@@ -71,14 +71,21 @@ func (d *DesktopArtifact) json(ctx context.Context, p project.Principal, method,
 	return d.projectJSON(ctx, p, method, path, "", input, out)
 }
 func (d *DesktopArtifact) projectJSON(ctx context.Context, p project.Principal, method, path, projectID string, input, out any) error {
+	return d.gateway.scopedJSON(ctx, p, "artifact", method, path, projectID, "", input, out)
+}
+
+func (g *Gateway) scopedJSON(ctx context.Context, p project.Principal, domain, method, path, projectID, draft string, input, out any) error {
+	if g == nil || g.httpClient == nil {
+		return project.ErrDependency
+	}
 	if !p.Valid() {
 		return project.ErrForbidden
 	}
-	origin, ok := d.gateway.BusinessEndpoint("artifact")
+	origin, ok := g.BusinessEndpoint(domain)
 	if !ok {
 		return project.ErrDependency
 	}
-	token := d.gateway.resolveToken("artifact")
+	token := g.resolveToken(domain)
 	if len(token) < 32 || strings.ContainsAny(token, " \t\r\n") {
 		return project.ErrDependency
 	}
@@ -106,15 +113,24 @@ func (d *DesktopArtifact) projectJSON(ctx context.Context, p project.Principal, 
 		}
 		req.Header.Set("X-Project-Id", projectID)
 	}
+	if draft != "" {
+		if projectID != "" || !project.ValidID(draft) {
+			return project.ErrInvalid
+		}
+		req.Header.Set("X-World-Draft-Id", draft)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept-Encoding", "identity")
-	client := &http.Client{Transport: d.gateway.httpClient.Transport, Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Transport: g.httpClient.Transport, Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, e := client.Do(req)
 	if e != nil {
 		return project.ErrDependency
 	}
 	defer response.Body.Close()
 	if response.ContentLength > 16<<10 || response.Uncompressed || len(response.Header.Values("Content-Encoding")) != 0 || len(response.Header.Values("Content-Type")) != 1 || response.Header.Get("Content-Type") != "application/json" {
+		return project.ErrDependency
+	}
+	if domain == "world" && (len(response.Header.Values("X-Request-Id")) != 1 || response.Header.Get("X-Request-Id") != p.RequestID) {
 		return project.ErrDependency
 	}
 	if response.StatusCode != 200 {

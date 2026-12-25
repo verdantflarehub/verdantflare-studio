@@ -229,3 +229,162 @@ func TestMediaDesktopAndGateway(t *testing.T) {
 		t.Fatal("revocation ignored")
 	}
 }
+
+func TestDraftMediaGateway(t *testing.T) {
+	ctx := t.Context()
+	d, auth, _, owner := desktopRealArtifact(t)
+	g := d.gateway
+	p := auth().Principal()
+	draft, revision := desktopArtifactID(), desktopArtifactID()
+	var denied atomic.Bool
+	var member atomic.Pointer[project.ContentRef]
+	peer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Request-Id", p.RequestID)
+		var in struct {
+			Action   string              `json:"action"`
+			Draft    string              `json:"world_draft_id"`
+			Revision string              `json:"world_draft_revision_id"`
+			Ref      *project.ContentRef `json:"content_ref"`
+		}
+		if r.URL.Path != "/internal/v1/world/authorize_draft_media" || r.Header.Get("X-User-Id") != owner.SubjectID || r.Header.Get("X-Organization-Id") != owner.OrganizationID || r.Header.Get("X-Request-Id") != p.RequestID || json.NewDecoder(r.Body).Decode(&in) != nil {
+			t.Error("bad request")
+			w.WriteHeader(400)
+			return
+		}
+		if denied.Load() || in.Draft != draft || in.Action == "read" && (member.Load() == nil || in.Ref == nil || *in.Ref != *member.Load() || in.Revision != revision) {
+			w.WriteHeader(403)
+			json.NewEncoder(w).Encode(map[string]string{"code": "PERMISSION_DENIED", "message": "denied", "request_id": p.RequestID})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"allowed": true, "world_draft_id": draft, "action": in.Action})
+	}))
+	defer peer.Close()
+	t.Setenv("STUDIO_PROJECT_SERVICE_TOKEN", strings.Repeat("p", 32))
+	t.Setenv("STUDIO_WORLD_SERVICE_URL", peer.URL)
+	t.Setenv("STUDIO_WORLD_SERVICE_TOKEN", strings.Repeat("w", 32))
+	g.httpClient = peer.Client()
+	g.services["world"] = ServiceRegistration{Domain: "world", Endpoint: peer.URL + "/mcp", Tools: []ToolDefinition{{Name: "world.draft"}}}
+	reg := g.services["artifact"]
+	reg.Tools = append(reg.Tools, ToolDefinition{Name: "artifact.lookup"})
+	g.services["artifact"] = reg
+	type obj = map[string]any
+	call := func(name string, args obj) mediaReceipt {
+		t.Helper()
+		result, status, err := g.CallVerified(ctx, name, args, p, "")
+		raw, _ := json.Marshal(result)
+		var envelope struct {
+			Receipt mediaReceipt `json:"structuredContent"`
+		}
+		if err != nil || status != 200 || json.Unmarshal(raw, &envelope) != nil || envelope.Receipt.Status == "" {
+			t.Fatal(status, err, string(raw))
+		}
+		return envelope.Receipt
+	}
+	data := "draft fixture"
+	h := sha256.Sum256([]byte(data))
+	sha := hex.EncodeToString(h[:])
+	write := obj{"mode": "prepare_media", "world_draft_id": draft, "write_id": desktopArtifactID(), "sha256": sha, "size": len(data), "mime": "image/png"}
+	u := call("artifact.write", write)
+	if u.Status != "prepared" {
+		t.Fatal(u)
+	}
+	body := strings.NewReader(data)
+	denied.Store(true)
+	if _, status, err := g.PutDraftMedia(ctx, p, draft, u.UploadID, body, int64(len(data))); status != 403 || err == nil || body.Len() != len(data) {
+		t.Fatal("denied", status, err)
+	}
+	if res, status, _ := g.Transfer(ctx, p, "PUT", u.ContentPath, "", strings.NewReader(data), int64(len(data))); status != 403 {
+		if res != nil {
+			res.Body.Close()
+		}
+		t.Fatal("unscoped upload replay", status)
+	}
+	denied.Store(false)
+	resp, status, err := g.PutDraftMedia(ctx, p, draft, u.UploadID, body, int64(len(data)))
+	if resp != nil {
+		resp.Body.Close()
+	}
+	if err != nil || status != 200 {
+		t.Fatal("put", status, err)
+	}
+	if v := call("artifact.write", write); v.Status != "ready" || v.UploadID != u.UploadID {
+		t.Fatal(v)
+	}
+	hit := call("artifact.write", obj{"mode": "commit_media", "world_draft_id": draft, "upload_id": u.UploadID})
+	if hit.Status != "hit" || call("artifact.write", write) != hit || call("artifact.lookup", obj{"world_draft_id": draft, "artifact_id": hit.ArtifactID}) != hit {
+		t.Fatal(hit)
+	}
+	v, status, err := g.DraftImportVersion(ctx, p, draft, hit.ArtifactID)
+	if status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	a := project.Access{WorldDraftID: draft, WorldDraftRevisionID: revision}
+	if _, status, _ := g.PublishedMedia(ctx, p, a, hit.ArtifactID); status != 403 {
+		t.Fatal("unlisted media", status)
+	}
+	if res, status, _ := g.Transfer(ctx, p, "GET", "/v2/artifacts/"+v.VersionID+"/content", "store_id="+v.StoreID+"&artifact_id="+v.ArtifactID, nil, 0); status != 403 {
+		if res != nil {
+			res.Body.Close()
+		}
+		t.Fatal("unscoped download", status)
+	}
+	member.Store(&v.ContentRef)
+	read := obj{"world_draft_id": draft, "world_draft_revision_id": revision, "mode": "download", "artifact_id": hit.ArtifactID}
+	download := call("artifact.read", read)
+	path, query, _ := strings.Cut(download.ContentPath, "?")
+	resp, status, err = g.Transfer(ctx, p, "GET", path, query, nil, 0)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	if err != nil || status != 200 {
+		t.Fatal("download", status, err)
+	}
+	legacyArgs := obj{"mode": "prepare", "write_id": desktopArtifactID(), "mime": "application/json", "source": obj{"kind": "user_import", "world_draft_id": draft}, "size": len(data), "sha256": sha}
+	result, code, e := g.CallVerified(ctx, "artifact.write", legacyArgs, p, "")
+	raw, _ := json.Marshal(result)
+	var legacy struct {
+		Content struct {
+			Upload DesktopUpload `json:"upload"`
+		} `json:"structuredContent"`
+	}
+	if e != nil || code != 200 || json.Unmarshal(raw, &legacy) != nil || !legacy.Content.Upload.valid() {
+		t.Fatal("legacy", code, e, string(raw))
+	}
+	old := legacy.Content.Upload
+	resp, status, err = g.PutDraftMedia(ctx, p, draft, old.UploadID, strings.NewReader(data), int64(len(data)))
+	if resp != nil {
+		resp.Body.Close()
+	}
+	if status != 200 || err != nil {
+		t.Fatal("legacy put", status, err)
+	}
+	if ver, code, e := g.CommitDraftUpload(ctx, p, draft, old.UploadID); e != nil || code != 200 || ver.VersionID != old.VersionID {
+		t.Fatal("legacy commit", code, e)
+	}
+	denied.Store(true)
+	if _, status, _ := g.Transfer(ctx, p, "GET", path, query, nil, 0); status != 403 {
+		t.Fatal("revoked download", status)
+	}
+	if _, status, _ := g.CallVerified(ctx, "artifact.write", write, p, ""); status != 403 {
+		t.Fatal("revoked retry", status)
+	}
+}
+
+func TestMediaDesktopDraftProjection(t *testing.T) {
+	var tool ToolDefinition
+	if err := json.Unmarshal([]byte(`{"name":"artifact.read","description":"Read","inputSchema":{"type":"object","additionalProperties":false,"properties":{"project_id":{},"world_draft_id":{},"world_draft_revision_id":{}},"oneOf":[{"required":["project_id"]},{"required":["world_draft_id","world_draft_revision_id"]}]}}`), &tool); err != nil {
+		t.Fatal(err)
+	}
+	reg := ServiceRegistration{Domain: "artifact", Version: "0.3.0", Tools: []ToolDefinition{tool}}
+	clone, pin, err := desktopNamedDefinitions(reg, "artifact", []string{"artifact.read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	limitDesktopDraftMedia(&clone[0])
+	raw, _ := json.Marshal(clone[0].InputSchema)
+	_, after, err := desktopNamedDefinitions(reg, "artifact", []string{"artifact.read"})
+	if err != nil || pin != after || strings.Contains(string(raw), "world_draft") || !strings.Contains(string(raw), "project_id") {
+		t.Fatal(string(raw), err)
+	}
+}
