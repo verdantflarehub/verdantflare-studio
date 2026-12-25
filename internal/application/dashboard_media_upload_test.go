@@ -158,6 +158,7 @@ func (g publishedMediaStub) PublishedMedia(_ context.Context, p project.Principa
 	return g.version, 200, nil
 }
 func TestDashboardMediaRead(t *testing.T) {
+	t.Run("photocraft", func(t *testing.T) { testDashboardMediaRead(t, "photocraft") })
 	t.Run("project", func(t *testing.T) { testDashboardMediaRead(t, "project") })
 	t.Run("world", func(t *testing.T) { testDashboardMediaRead(t, "world") })
 }
@@ -214,6 +215,25 @@ func testDashboardMediaRead(t *testing.T, app string) {
 	out = f.service.ReadContent(ctx, "test-session", session, in, g)
 	if out.Status != 200 || strings.Contains(string(out.Data), "content_path") {
 		t.Fatal(out.Status)
+	}
+	if app == "photocraft" {
+		legacy := g.input
+		legacy.Mode, legacy.Representation = "download", "thumbnail-320-v1"
+		if resp := f.service.ReadContent(ctx, "test-session", session, legacy, g); resp.Status != 403 {
+			t.Fatal("legacy representation", resp.Status)
+		}
+		for _, mt := range []string{"video/mp4", "audio/wav", "image/svg+xml"} {
+			g.version.MIME = mt
+			if resp := f.service.ReadContent(ctx, "test-session", session, in, g); resp.Status != 403 {
+				t.Fatal("non-raster allowed", mt, resp.Status)
+			}
+		}
+		g.version.MIME = "image/png"
+		draft := in
+		draft.Access = project.Access{WorldDraftID: in.Access.ProjectID, WorldDraftRevisionID: in.Access.RevisionID}
+		if resp := f.service.ReadContent(ctx, "test-session", session, draft, g); resp.Status != 403 {
+			t.Fatal("draft exposed", resp.Status)
+		}
 	}
 	g.version.VersionID = uuid.Must(uuid.NewV7()).String()
 	if out = f.service.ReadContent(ctx, "test-session", session, in, g); out.Status == 200 {

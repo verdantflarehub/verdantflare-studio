@@ -169,7 +169,7 @@ func (d *Dashboards) ReadContent(ctx context.Context, token, sessionID string, i
 	if result.Status != 200 {
 		return result
 	}
-	if launch.AppID == "tela" {
+	if launch.AppID == "tela" || launch.AppID == "photocraft" {
 		return contentFailure(403, result.RequestID)
 	}
 	if gateway == nil {
@@ -328,7 +328,7 @@ func (d *Dashboards) readFixedMedia(ctx context.Context, token, session string, 
 	if in.Access.WorldDraftID != "" {
 		expectedApp = "world"
 	}
-	if launch.AppID != expectedApp {
+	if launch.AppID != expectedApp && !(launch.AppID == "photocraft" && in.Access.ProjectID != "") {
 		return contentFailure(403, out.RequestID)
 	}
 	reader, ok := g.(publishedMediaReader)
@@ -342,6 +342,9 @@ func (d *Dashboards) readFixedMedia(ctx context.Context, token, session string, 
 	}
 	mt, _, err := mime.ParseMediaType(v.MIME)
 	kind, _, _ := strings.Cut(mt, "/")
+	if launch.AppID == "photocraft" && !slices.Contains([]string{"image/png", "image/jpeg", "image/webp"}, mt) {
+		return contentFailure(403, out.RequestID)
+	}
 	if err != nil || !slices.Contains([]string{"image", "audio", "video", "model"}, kind) || !v.ContentRef.Valid() || v.SchemaVersion != 2 || v.OrganizationID != p.OrganizationID || v.Source.ProjectID != in.Access.ProjectID || v.Source.WorldDraftID != in.Access.WorldDraftID || in.Access.WorldDraftID != "" && v.CreatedBy != p.SubjectID || "vfa1_"+v.VersionID != in.MediaID || !contentHash.MatchString(v.SHA256) || v.Size <= 0 || v.Size > DashboardContentLimit {
 		return contentFailure(503, out.RequestID)
 	}
