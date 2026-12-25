@@ -387,7 +387,7 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 			return nil, status, err
 		}
 		projectID = id
-	} else if mediaBudgetTool(name) {
+	} else if mediaBudgetTool(name) || name == "world.budget" {
 		// Keep the supplied scope until both routes are resolved from one snapshot.
 		projectID = projectHeader
 	} else if name == "speech.budget" {
@@ -580,7 +580,13 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		return nil, 404, errors.New("tool not registered")
 	}
 	svc := route.service
-	if mediaBudgetTool(name) {
+	if name == "world.budget" {
+		pid, status, err := worldBudgetProject(routes, route, args, headers["X-Project-Id"])
+		if err != nil {
+			return nil, status, err
+		}
+		headers["X-Project-Id"] = pid
+	} else if mediaBudgetTool(name) {
 		pid, status, err := mediaBudgetProject(routes, route, name, args, headers["X-Project-Id"])
 		if err != nil {
 			return nil, status, err
