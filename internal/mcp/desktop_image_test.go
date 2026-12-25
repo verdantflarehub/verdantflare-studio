@@ -318,6 +318,22 @@ func imageReply(w http.ResponseWriter, r *http.Request, result any) {
 
 // The following tests require the disposable PostgreSQL database and TLS peer;
 // run on 5090 dev only, never as a local listener/service test.
+func TestDesktopImageMidjourneyFailureReceipt(t *testing.T) {
+	for _, reason := range []string{"local_validation_rejected", "provider_submit_rejected", "prompt_moderation_rejected", "submit_rejected"} {
+		t.Run(reason, func(t *testing.T) {
+			f := newDesktopImageFixture(t)
+			native := json.RawMessage(`{"content":[],"structuredContent":{"task_id":"native-task","status":"failed","error":"` + reason + `"}}`)
+			d, _ := desktopImagePeer(t, f, func(w http.ResponseWriter, r *http.Request) { imageReply(w, r, native) })
+			for _, name := range []string{"image.status", "image.result"} {
+				result, status, err := d.Call(t.Context(), f.resolve, name, []byte(`{"task_id":"native-task"}`))
+				if err != nil || status != 200 || string(result.(json.RawMessage)) != string(native) {
+					t.Fatalf("%s: status=%d err=%v receipt changed", name, status, err)
+				}
+			}
+		})
+	}
+}
+
 func TestDesktopImageTLSIdentityDirectoryAndNativeError(t *testing.T) {
 	f := newDesktopImageFixture(t)
 	calls := 0
