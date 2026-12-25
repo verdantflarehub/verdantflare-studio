@@ -252,7 +252,7 @@ onBeforeUnmount(() => {
       <div class="card-head">
         <div class="card-head-copy">
           <h2 id="account-session-heading">当前浏览器会话</h2>
-          <p>退出当前浏览器登录会话，并自动清理本机临时开启的 18+ 内容显示记录。</p>
+          <p>退出后将清除本浏览器的 NSFW 显示偏好。</p>
         </div>
         <div>
           <button
@@ -285,7 +285,7 @@ onBeforeUnmount(() => {
         <div class="confirm-banner" aria-label="退出登录确认">
           <div>
             <strong>确认退出当前账号（{{ host.displayName }}）？</strong>
-            <p>退出后需重新输入账号密码登录，本浏览器保存的 18+ 临时显示偏好将立即清除。</p>
+            <p>退出后将清除本浏览器的 NSFW 显示偏好。再次登录需输入账号和密码。</p>
             <p v-if="logoutError" class="error-inline" role="alert">{{ logoutError }}</p>
           </div>
           <div class="confirm-actions">

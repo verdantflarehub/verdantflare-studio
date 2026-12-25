@@ -127,14 +127,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="tab-stack">
-    <section class="card" aria-labelledby="settings-content-group-title">
-      <div class="card-head">
-        <div class="card-head-copy">
-          <h2 id="settings-content-group-title">本机 18+（NSFW）内容显示偏好</h2>
-          <p>控制当前浏览器是否展示标记为 18+ 的创作产物，不跨设备同步，也不影响外部 MCP 接口返回边界。</p>
-        </div>
-      </div>
-
+    <section class="card" aria-label="受限制内容">
       <div v-if="isLoading" class="setting-row" aria-busy="true">
         <div>
           <div class="skeleton" style="width: 140px" />
@@ -146,8 +139,9 @@ onBeforeUnmount(() => {
       <template v-else>
         <div class="setting-row">
           <div>
-            <h3 id="nsfw-label">显示 NSFW 内容</h3>
-            <p id="nsfw-desc">显示被标记为 18+ 的产物，仅本设备生效，开启 24 小时后自动关闭。</p>
+            <h2 id="nsfw-label">显示 NSFW 内容</h2>
+            <p id="nsfw-desc">NSFW 表示当前场景下不适合展示的受限制内容，可能涉及种族、政治等敏感话题。</p>
+            <p v-if="!prefState.includeNsfw && !isDisabled">仅在当前浏览器生效，开启 24 小时后自动关闭。</p>
           </div>
           <button
             id="nsfw-switch"
@@ -177,11 +171,9 @@ onBeforeUnmount(() => {
           :class="{ soon: prefState.expiringSoon }"
         >
           <div>
-            <div class="remain tabular" data-remaining>{{ remainingText }}</div>
-            <div class="remain-sub tabular">
-              将于 {{ expiresAtText }} 自动关闭 · 不能延长 · 退出登录或切换账号后立即关闭
-              <span v-if="prefState.expiringSoon" id="soon-label" class="soon-text"> · 即将自动关闭</span>
-            </div>
+            <span class="remain tabular" data-remaining>{{ remainingText }}</span>
+            <span class="remain-sub tabular"> · {{ expiresAtText }} 自动关闭</span>
+            <span v-if="prefState.expiringSoon" id="soon-label" class="soon-text"> · 即将自动关闭</span>
           </div>
           <button id="close-now" type="button" class="button" @click="disableNow">立即关闭</button>
         </div>
@@ -189,10 +181,6 @@ onBeforeUnmount(() => {
           已于 {{ expiredClockText }} 到期自动关闭，可重新开启。
         </div>
       </template>
-
-      <div class="card-foot">
-        NSFW 内容由 AI 按评估规范自动标记。关闭时这些内容在列表、计数与预览中完全不出现。本开关只影响本机网页展示，不改变任何服务端权限。
-      </div>
     </section>
 
     <section class="card" aria-labelledby="preferences-theme-heading">
@@ -219,20 +207,18 @@ onBeforeUnmount(() => {
         @close="switchButton?.focus()"
       >
         <div class="dialog-head">
-          <h2 id="nsfw-enable-dialog-title">显示 18+ 内容？</h2>
+          <h2 id="nsfw-enable-dialog-title">显示 NSFW 内容？</h2>
           <button type="button" class="small-button" aria-label="关闭" @click="closeEnableModal">关闭</button>
         </div>
-        <p>开启后，当前浏览器中的 Studio 页面会显示被标记为 NSFW（18+）的产物，并带有 18+ 标识。</p>
-        <p>仅对本设备生效，不会同步到账号；同一账号在其他设备上仍为关闭。</p>
+        <p>仅在当前浏览器生效。</p>
         <p>
           将于 <strong class="tabular">{{ proposedExpiresAt }}</strong> 自动关闭（24 小时），不能延长。退出登录、切换账号或组织后立即关闭。
         </p>
-        <p>请确认你已年满 18 周岁，并在合适的环境中查看。</p>
         <div class="dialog-actions">
           <button id="enable-cancel" ref="cancelEnableButton" type="button" class="button" @click="closeEnableModal">
             取消
           </button>
-          <button id="enable-ok" type="button" class="button primary" @click="confirmEnable">开启 24 小时</button>
+          <button id="enable-ok" type="button" class="button primary" @click="confirmEnable">开启</button>
         </div>
       </dialog>
     </Teleport>
@@ -250,7 +236,7 @@ onBeforeUnmount(() => {
 .theme-guide { margin: 0; font-size: 13px; line-height: 1.7; color: var(--muted); }
 .theme-guide strong { color: var(--ink); }
 .setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: center; padding: 18px 22px; }
-.setting-row h3 { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
+.setting-row h2 { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
 .setting-row p { margin: 0; font-size: 12.5px; color: var(--muted); }
 .switch { position: relative; width: 44px; height: 24px; border-radius: 999px; background: var(--line-strong, rgba(120, 130, 125, .35)); transition: background-color 180ms ease; flex: none; }
 .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .25); transition: transform 220ms ease; }
@@ -264,7 +250,7 @@ onBeforeUnmount(() => {
 .remain-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
 .notice { margin: 0 22px 18px; padding: 10px 14px; border-radius: 9px; font-size: 12.5px; background: var(--shell-button); color: var(--ink); }
 .notice.error { background: var(--danger-soft, rgba(201, 87, 67, .12)); color: var(--danger, #c95743); }
-.card-foot { padding: 13px 22px; border-top: 0.5px solid var(--line, var(--vf-hairline-outer)); font-size: 12px; color: var(--muted); line-height: 1.7; }
+
 .button { border: 1px solid var(--line-strong, var(--vf-hairline-outer)); border-radius: 7px; padding: 7.5px 14px; font-size: 12.5px; font-weight: 550; background: transparent; color: var(--ink); }
 .button:hover { background: var(--shell-button); }
 .button.primary { background: var(--accent); color: var(--button-ink, #fff); border-color: var(--accent); }
