@@ -9,7 +9,7 @@ import (
 )
 
 func mediaBudgetTool(name string) bool {
-	return name == "image.budget" || name == "video.budget" || name == "music.budget" || name == "tryon.budget" || name == "photocraft.budget"
+	return name == "image.budget" || name == "video.budget" || name == "music.budget" || name == "tryon.budget" || name == "photocraft.budget" || name == "project.budget"
 }
 
 // Resolve the quoted operation only for scope validation. The outbound RPC
@@ -28,6 +28,15 @@ func mediaBudgetProject(routes map[string]resolvedToolRoute, quote resolvedToolR
 	op, exists := routes[target]
 	if !exists || !strings.HasPrefix(target, strings.TrimSuffix(name, "budget")) || strings.HasSuffix(target, ".budget") || op.ownerKey != quote.ownerKey || op.service.Endpoint != quote.service.Endpoint {
 		return "", 404, errors.New("budget target not registered")
+	}
+	if name == "project.budget" && (target == "project.review_open" || target == "project.review_append") {
+		locator, _ := values["target_locator"].(map[string]any)
+		pid, _ := locator["project_id"].(string)
+		_, top := values["project_id"]
+		if top || locator["kind"] != "project" || !project.ValidID(pid) || header != "" && header != pid {
+			return "", 400, project.ErrInvalid
+		}
+		return pid, 200, nil
 	}
 	for _, key := range []string{"projectId", "organization_id", "organizationId", "user_id", "userId", "subject_id", "subjectId", "owner_id", "ownerId", "scope"} {
 		if _, present := values[key]; present {

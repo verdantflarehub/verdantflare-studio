@@ -63,6 +63,9 @@ func pinnedBudgetTarget(definitions map[string]ToolDefinition, name string, args
 			target = current
 		}
 	}
+	if name == "project.budget" {
+		target = registeredBusinessName(target)
+	}
 	_, ok := definitions[target]
 	return ok && !mediaBudgetTool(target) && strings.HasPrefix(target, strings.TrimSuffix(name, "budget"))
 }

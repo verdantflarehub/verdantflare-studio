@@ -16,7 +16,7 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 	id := func() string { return uuid.Must(uuid.NewV7()).String() }
 	p := project.Principal{OrganizationID: id(), SubjectID: id(), RequestID: id()}
 	pid := id()
-	for _, domain := range []string{"image", "video", "music", "tryon", "photocraft"} {
+	for _, domain := range []string{"image", "video", "music", "tryon", "photocraft", "project"} {
 		t.Run(domain, func(t *testing.T) {
 			name := domain + ".budget"
 			target := domain + ".create"
@@ -24,11 +24,20 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 				target = "photocraft.color_grade"
 			}
 			alias := target
+			if domain == "project" {
+				target = "project.open"
+				alias = "project.workspace.open"
+			}
 			if domain == "music" {
 				target = "music.voice.train"
 				alias = "voice.train"
 			}
 			t.Setenv("STUDIO_"+strings.ToUpper(domain)+"_TOKEN", "internal")
+			token := "internal"
+			if domain == "project" {
+				token = strings.Repeat("p", 32)
+				t.Setenv("STUDIO_PROJECT_SERVICE_TOKEN", token)
+			}
 			var count atomic.Int32
 			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				count.Add(1)
@@ -44,7 +53,10 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 				}
 				inner, ok := rpc.Params.Arguments["arguments"].(map[string]any)
 				expected, _ := inner["project_id"].(string)
-				if !ok || rpc.Params.Name != name || len(rpc.Params.Arguments) != 2 || r.Header.Get("X-Project-Id") != expected || r.Header.Get("X-User-Id") != p.SubjectID || r.Header.Get("Authorization") != "Bearer internal" {
+				if locator, found := inner["target_locator"].(map[string]any); found {
+					expected, _ = locator["project_id"].(string)
+				}
+				if !ok || rpc.Params.Name != name || len(rpc.Params.Arguments) != 2 || r.Header.Get("X-Project-Id") != expected || r.Header.Get("X-User-Id") != p.SubjectID || r.Header.Get("Authorization") != "Bearer "+token {
 					t.Error("incorrect budget dispatch")
 				}
 				json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": false}})
@@ -82,7 +94,20 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 					t.Errorf("%s: got %d %v, want %d", tc.tool, status, err, tc.want)
 				}
 			}
-			if count.Load() != 3 {
+			wantCalls := int32(3)
+			if domain == "project" {
+				svc := g.services[domain]
+				svc.Tools = append(svc.Tools, ToolDefinition{Name: "project.review_append"})
+				g.services[domain] = svc
+				a := map[string]any{"tool": "project.review.append", "arguments": map[string]any{"scope": "shot", "target_locator": map[string]any{"kind": "project", "project_id": pid}}}
+				for header, want := range map[string]int{pid: 200, id(): 400} {
+					if _, status, err := g.CallVerified(t.Context(), name, a, p, header); status != want {
+						t.Errorf("review scope: %d %v", status, err)
+					}
+				}
+				wantCalls++
+			}
+			if count.Load() != wantCalls {
 				t.Errorf("unexpected request count %d", count.Load())
 			}
 		})
