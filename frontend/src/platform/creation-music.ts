@@ -69,17 +69,18 @@ export async function runMusicCreation(value: unknown, host: Host) {
     if (action === 'history') {
       const list = record(await host.call('music.list', { project_id: id, operation: 'music.generate', limit: 12, offset: 0 }, id))
       if (!Array.isArray(list.tasks) || list.tasks.length > 12) throw Error('SONG_MISMATCH')
-      return { tasks: list.tasks.map(row => task(record(row), id)) }
+      return { tasks: list.tasks.map(record).filter(row => row.status !== 'archiving' &&
+        row.delivery_status !== 'unavailable').map(row => task(row, id)) }
     }
     if (typeof input.taskId !== 'string' || !taskPattern.test(input.taskId)) throw Error('SONG_MISMATCH')
     const result = record(await host.call('music.result', { task_id: input.taskId }, id))
     const original = task(result, id)
     const file = record(Array.isArray(result.artifacts) && result.artifacts.length === 1 && result.artifacts[0])
     if (original.taskId !== input.taskId || typeof file.artifact_id !== 'string' ||
-        !/^art_[0-9a-f]{32}$/.test(file.artifact_id) || !Number.isSafeInteger(file.size) || Number(file.size) < 44 ||
+        !/^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(file.artifact_id) || !Number.isSafeInteger(file.size) || Number(file.size) < 44 ||
         Number(file.size) > 128 * 1024 * 1024 || file.media_type !== 'audio/wav' ||
         typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256)) throw Error('SONG_MISMATCH')
-    return { ...original, artifact: file.artifact_id, size: file.size, sha256: file.sha256 }
+    return { ...original, projectId: id, artifact: file.artifact_id, size: file.size, sha256: file.sha256 }
   }
   if (action !== 'submit' && action !== 'status') throw Error('INVALID_CREATION_ACTION')
   const write = action === 'submit'
@@ -113,9 +114,9 @@ export async function runMusicCreation(value: unknown, host: Host) {
     const res = record(await host.call(write ? 'music.generate' : 'music.status',
       { ...args, project_id: id, request_id: request }, id))
     if (res.project_id !== id || res.request_id !== request || res.operation !== 'music.generate' ||
-        !['running', 'completed', 'failed', 'unknown', 'busy'].includes(String(res.status))) throw Error('SONG_UNCONFIRMED')
+        !['running', 'archiving', 'completed', 'failed', 'unknown', 'busy'].includes(String(res.status))) throw Error('SONG_UNCONFIRMED')
     const taskId = res.status === 'completed' ? task(res, id).taskId : undefined
     if ((taskId || res.status === 'failed' || res.status === 'busy') && host.storage.getItem(key) === request) host.storage.removeItem(key)
-    return { status: res.status, taskId }
+    return { status: res.status === 'archiving' ? 'running' : res.status, taskId }
   })
 }

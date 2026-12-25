@@ -48,3 +48,16 @@ test('catalog keeps fal operations separate and projects no private adapter fiel
   assert.ok(rows.every(m=>m.personalBlockers.length))
   assert.ok(!JSON.stringify(rows).includes('private'))
 })
+
+test('music player accepts only the fixed version in the current space', async () => {
+  const task_id = 'task_abcdef012345'
+  const file = {artifact_id:'vfa1_00000000-0000-7000-8000-000000000001',size:1024,media_type:'audio/wav',sha256:'a'.repeat(64)}
+  const host = {space:{lookup: async () => ({state:'ready',projectID:'mine'})},
+    call:async () => ({project_id:'mine',operation:'music.generate',status:'completed',task_id,artifacts:[file]})}
+  const result = () => runMusicCreation({action:'result',taskId:task_id},host)
+  const track = await result()
+  assert.equal(track.artifact,file.artifact_id)
+  assert.equal(track.projectId,'mine')
+  file.artifact_id = 'art_' + '1'.repeat(32)
+  await assert.rejects(result(),/SONG_MISMATCH/)
+})

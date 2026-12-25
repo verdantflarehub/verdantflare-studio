@@ -45,11 +45,11 @@ func TestMusicResultLinks(t *testing.T) {
 	text := `{"download_path":"` + path + `","size":9007199254740993}`
 	raw, _ := json.Marshal(map[string]any{"structuredContent": json.RawMessage(text), "content": []any{map[string]any{"type": "text", "text": text}, map[string]any{"type": "resource_link", "uri": "https://studio.example" + path}}})
 	out := musicResult(raw)
-	if strings.Count(string(out), musicContentPrefix) != 3 || !strings.Contains(string(out), "9007199254740993") {
+	if strings.Contains(string(out), path) || strings.Contains(string(out), "resource_link") || !strings.Contains(string(out), "9007199254740993") {
 		t.Fatalf("links/integrity metadata: %s", out)
 	}
 	if string(musicResult(out)) != string(out) {
-		t.Fatal("rewrite is not idempotent")
+		t.Fatal("projection is not idempotent")
 	}
 }
 
@@ -62,7 +62,12 @@ func TestMusicContentTransfer(t *testing.T) {
 		if r.URL.Path != path || r.Header.Get("Authorization") != "Bearer internal-music" || r.Header.Get("Cookie") != "" {
 			t.Error("incorrect route/credential")
 		}
-		http.ServeContent(w, r, "song.wav", time.Time{}, strings.NewReader("music-bytes"))
+		if r.Header.Get("Range") == "bytes=1-4" {
+			w.Header().Set("Content-Type", "audio/wav")
+		} else {
+			w.Header().Set("Content-Type", "text/plain")
+		}
+		http.ServeContent(w, r, "lyrics.lrc", time.Time{}, strings.NewReader("music-bytes"))
 	}))
 	defer upstream.Close()
 	g := NewGatewayWithClient(nil)
@@ -81,6 +86,9 @@ func TestMusicContentTransfer(t *testing.T) {
 		if status != 416 && string(body) != tc.want {
 			t.Fatal("incorrect bytes")
 		}
+	}
+	if r, status, err := g.MusicContent(t.Context(), musicContentPrefix+path, "bytes=1-4", nil); status != 404 || err == nil || r != nil {
+		t.Fatal("legacy audio returned")
 	}
 	for _, bad := range []string{path, musicContentPrefix + path + "?url=http://other", musicContentPrefix + "/../" + path} {
 		if _, status, _ := g.MusicContent(t.Context(), bad, "", nil); status != 400 {

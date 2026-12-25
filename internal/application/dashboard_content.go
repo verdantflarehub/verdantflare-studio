@@ -28,6 +28,7 @@ type DashboardContentGateway interface {
 }
 
 type DashboardContentInput struct {
+	MusicTask      string             `json:"-"`
 	TelaTask       string             `json:"-"`
 	TelaRole       string             `json:"-"`
 	MediaID        string             `json:"-"`
@@ -46,6 +47,22 @@ func DecodeDashboardContent(body io.Reader) (DashboardContentInput, error) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil {
 		return in, dashboard.ErrDenied
+	}
+	if _, ok := fields["music_task_id"]; ok {
+		var req struct {
+			Mode    string `json:"mode"`
+			ID      string `json:"artifact_id"`
+			Project string `json:"project_id"`
+			Task    string `json:"music_task_id"`
+		}
+		if len(fields) != 4 || strictjson.Decode(bytes.NewReader(raw), 4096, &req) != nil {
+			return in, dashboard.ErrDenied
+		}
+		in = DashboardContentInput{Mode: req.Mode, MediaID: req.ID, MusicTask: req.Task, Access: project.Access{ProjectID: req.Project}}
+		if !in.validMusicMedia() {
+			return in, dashboard.ErrDenied
+		}
+		return in, nil
 	}
 	if _, ok := fields["tela_task_id"]; ok {
 		var req struct {
@@ -149,6 +166,9 @@ func contentFailure(status int, requestID string) Result {
 var contentHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func (d *Dashboards) ReadContent(ctx context.Context, token, sessionID string, in DashboardContentInput, gateway DashboardContentGateway) Result {
+	if in.MusicTask != "" {
+		return d.readMusicMedia(ctx, token, sessionID, in, gateway)
+	}
 	if in.TelaTask != "" || in.TelaRole != "" {
 		return d.readTelaMedia(ctx, token, sessionID, in, gateway)
 	}
@@ -169,7 +189,7 @@ func (d *Dashboards) ReadContent(ctx context.Context, token, sessionID string, i
 	if result.Status != 200 {
 		return result
 	}
-	if launch.AppID == "tela" || launch.AppID == "photocraft" {
+	if launch.AppID == "tela" || launch.AppID == "photocraft" || launch.AppID == "music-mcp" {
 		return contentFailure(403, result.RequestID)
 	}
 	if gateway == nil {
@@ -285,7 +305,17 @@ func (d *Dashboards) DownloadContent(ctx context.Context, token, sessionID, hand
 			return nil, contentFailure(403, result.RequestID)
 		}
 	}
-	resp, status, err := gateway.Transfer(ctx, p, "GET", "/v2/artifacts/"+v.VersionID+"/content", q.Encode(), nil, 0)
+	var resp *http.Response
+	var status int
+	if launch.AppID == "music-mcp" || item.MusicTask != "" {
+		reader, ok := gateway.(musicMediaReader)
+		if !ok || launch.AppID != "music-mcp" || item.MusicTask == "" {
+			return nil, contentFailure(403, result.RequestID)
+		}
+		resp, status, err = reader.DownloadMusicMedia(ctx, p, a.ProjectID, item.MusicTask, v)
+	} else {
+		resp, status, err = gateway.Transfer(ctx, p, "GET", "/v2/artifacts/"+v.VersionID+"/content", q.Encode(), nil, 0)
+	}
 	if err != nil {
 		return nil, contentFailure(status, result.RequestID)
 	}

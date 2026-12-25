@@ -42,7 +42,7 @@ func (v *videoRegistry) Range(context.Context, *pb.RangeRequest) (*pb.RangeRespo
 func TestVideoResultDownloadThroughStudio(t *testing.T) {
 	testLegacyResultDownloadThroughStudio(t, "video", "video.result", "")
 }
-func TestMusicResultDownloadThroughStudio(t *testing.T) {
+func TestMusicReportDownloadThroughStudio(t *testing.T) {
 	testLegacyResultDownloadThroughStudio(t, "music", "music.generate", "/mcp-content/music")
 }
 func testLegacyResultDownloadThroughStudio(t *testing.T, domain, tool, prefix string) {
@@ -51,6 +51,10 @@ func testLegacyResultDownloadThroughStudio(t *testing.T, domain, tool, prefix st
 	internalPath := "/artifacts/art_" + strings.Repeat("a", 32) + "/content"
 	path := prefix + internalPath
 	upstreamCalls := 0
+	mediaType := "video/mp4"
+	if domain == "music" {
+		mediaType = "text/plain"
+	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamCalls++
 		if r.Header.Get("Authorization") != "Bearer video-secret" || r.Header.Get("Cookie") != "" {
@@ -63,13 +67,13 @@ func testLegacyResultDownloadThroughStudio(t *testing.T, domain, tool, prefix st
 			}
 			var req map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&req)
-			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": map[string]any{"structuredContent": map[string]string{"download_path": internalPath}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": map[string]any{"structuredContent": map[string]string{"download_path": internalPath, "media_type": mediaType}}})
 			return
 		}
 		if r.URL.Path != internalPath {
 			t.Error("unexpected downstream path", r.URL.Path)
 		}
-		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("Content-Type", mediaType)
 		http.ServeContent(w, r, "clip.mp4", time.Time{}, strings.NewReader("video-bytes"))
 	}))
 	defer upstream.Close()
@@ -150,7 +154,7 @@ func testLegacyResultDownloadThroughStudio(t *testing.T, domain, tool, prefix st
 		if resp.StatusCode != tc.code || string(body) != tc.want {
 			t.Fatalf("download: %d %q", resp.StatusCode, body)
 		}
-		if tc.code != 416 && (resp.Header.Get("Content-Type") != "video/mp4" || resp.Header.Get("Content-Disposition") != "attachment" || resp.Header.Get("Cache-Control") != "no-store") {
+		if tc.code != 416 && (resp.Header.Get("Content-Type") != mediaType || resp.Header.Get("Content-Disposition") != "attachment" || resp.Header.Get("Cache-Control") != "no-store") {
 			t.Fatal("download headers lost")
 		}
 	}

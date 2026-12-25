@@ -10,7 +10,7 @@ import (
 )
 
 type ContentHandle struct {
-	TelaTask, TelaRole string
+	MusicTask, TelaTask, TelaRole string
 
 	Actor     Actor
 	SessionID string
@@ -60,7 +60,7 @@ func (h *ContentHandles) Add(in ContentHandle) (string, error) {
 				if oldest == "" || existing.lastUsed < oldestUse {
 					oldest, oldestUse = id, existing.lastUsed
 				}
-				if reflect.DeepEqual(existing.Version, in.Version) && existing.Access == in.Access && existing.TelaTask == in.TelaTask && existing.TelaRole == in.TelaRole {
+				if reflect.DeepEqual(existing.Version, in.Version) && existing.Access == in.Access && existing.MusicTask == in.MusicTask && existing.TelaTask == in.TelaTask && existing.TelaRole == in.TelaRole {
 					reusable = id
 				}
 			}
