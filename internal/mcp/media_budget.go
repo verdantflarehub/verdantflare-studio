@@ -9,7 +9,7 @@ import (
 )
 
 func mediaBudgetTool(name string) bool {
-	return name == "image.budget" || name == "video.budget" || name == "music.budget"
+	return name == "image.budget" || name == "video.budget" || name == "music.budget" || name == "tryon.budget"
 }
 
 // Resolve the quoted operation only for scope validation. The outbound RPC
