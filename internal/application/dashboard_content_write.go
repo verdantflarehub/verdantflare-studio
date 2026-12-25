@@ -62,7 +62,7 @@ func (d *Dashboards) WriteContent(ctx context.Context, token, sessionID string, 
 	if gateway == nil {
 		return contentFailure(503, result.RequestID)
 	}
-	if launch.AppID == "tela" {
+	if launch.AppID == "tela" || launch.AppID == "tryon" {
 		return contentFailure(403, result.RequestID)
 	}
 	var args map[string]any

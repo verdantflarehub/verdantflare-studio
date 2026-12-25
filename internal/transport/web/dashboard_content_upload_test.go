@@ -105,4 +105,17 @@ func TestDashboardUploadRouteKeepsCookieOriginAndMetadataBoundaries(t *testing.T
 	if w.Code != 400 || len(stub.calls) != 3 {
 		t.Fatal("mixed media scope", w.Code)
 	}
+	in.Mode = "prepare_photo"
+	in.Source = project.Source{Kind: "user_import", ProjectID: id}
+	in.IntentID = uuid.Must(uuid.NewV7()).String()
+	in.MIME = "image/png"
+	in.Consent = true
+	metadata, _ = json.Marshal(in)
+	for _, req := range []*http.Request{dashboardWebRequest("POST", prepare, string(metadata)), request(), dashboardWebRequest("POST", prepare, `{"mode":"revoke_photo","intent_id":"`+in.IntentID+`","source":{"kind":"user_import","project_id":"`+id+`"}}`)} {
+		w = httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != 200 {
+			t.Fatal("photo route", w.Code)
+		}
+	}
 }

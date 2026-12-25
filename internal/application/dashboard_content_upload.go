@@ -19,12 +19,14 @@ const DashboardUploadLimit int64 = 64 << 20
 // Closed import-only branch. It does not accept an endpoint, actor, or an
 // existing artifact to overwrite. Artifact owns write idempotency and ACLs.
 type DashboardUploadRequest struct {
-	Mode    string         `json:"mode"`
-	WriteID string         `json:"write_id"`
-	Source  project.Source `json:"source"`
-	MIME    string         `json:"mime"`
-	Size    int64          `json:"size"`
-	SHA256  string         `json:"sha256"`
+	IntentID string         `json:"intent_id,omitempty"`
+	Consent  bool           `json:"consent,omitempty"`
+	Mode     string         `json:"mode"`
+	WriteID  string         `json:"write_id"`
+	Source   project.Source `json:"source"`
+	MIME     string         `json:"mime"`
+	Size     int64          `json:"size"`
+	SHA256   string         `json:"sha256"`
 }
 
 type dashboardUpload struct {
@@ -50,7 +52,38 @@ func uploadApp(source project.Source) string {
 
 func DecodeDashboardUpload(body io.Reader) (DashboardUploadRequest, error) {
 	var in DashboardUploadRequest
-	if strictjson.Decode(body, 4096, &in) != nil || (in.Mode != "prepare" && in.Mode != "prepare_media") || !project.ValidID(in.WriteID) ||
+	raw, err := strictjson.ReadValue(body, 4096)
+	if err != nil {
+		return in, dashboard.ErrDenied
+	}
+	var mode struct {
+		Mode string `json:"mode"`
+	}
+	if json.Unmarshal(raw, &mode) != nil {
+		return in, dashboard.ErrDenied
+	}
+	if mode.Mode == "revoke_photo" {
+		var cancel struct {
+			Mode     string         `json:"mode"`
+			Source   project.Source `json:"source"`
+			IntentID string         `json:"intent_id"`
+		}
+		if strictjson.Decode(bytes.NewReader(raw), 4096, &cancel) != nil {
+			return in, dashboard.ErrDenied
+		}
+		in = DashboardUploadRequest{Mode: cancel.Mode, Source: cancel.Source, IntentID: cancel.IntentID}
+		if !in.validPhoto() {
+			return in, dashboard.ErrDenied
+		}
+		return in, nil
+	}
+	if strictjson.Decode(bytes.NewReader(raw), 4096, &in) != nil {
+		return in, dashboard.ErrDenied
+	}
+	if in.validPhoto() {
+		return in, nil
+	}
+	if in.Consent || in.IntentID != "" || (in.Mode != "prepare" && in.Mode != "prepare_media") || !project.ValidID(in.WriteID) ||
 		uploadApp(in.Source) == "" ||
 		in.Size < 0 || in.Size > DashboardUploadLimit || !contentHash.MatchString(in.SHA256) {
 		return in, dashboard.ErrDenied
@@ -143,6 +176,9 @@ func (d *Dashboards) prepareUpload(ctx context.Context, token, sessionID string,
 }
 
 func (d *Dashboards) PrepareContentUpload(ctx context.Context, token, sessionID string, in DashboardUploadRequest, g DashboardContentGateway) Result {
+	if in.Mode == "prepare_photo" || in.Mode == "revoke_photo" {
+		return d.photoTransfer(ctx, token, sessionID, in, nil, g)
+	}
 	if in.Mode == "prepare_media" {
 		return d.mediaUpload(ctx, token, sessionID, in, nil, g)
 	}
@@ -158,8 +194,11 @@ func (d *Dashboards) PrepareContentUpload(ctx context.Context, token, sessionID 
 }
 
 func (d *Dashboards) UploadContent(ctx context.Context, token, sessionID string, in DashboardUploadRequest, body io.Reader, length int64, g DashboardContentGateway) Result {
-	if length != in.Size || length < 0 || length > DashboardUploadLimit {
+	if body == nil || in.Mode == "revoke_photo" || length != in.Size || length < 0 || length > DashboardUploadLimit {
 		return Error(400, "INVALID_CONTENT_REQUEST")
+	}
+	if in.Mode == "prepare_photo" {
+		return d.photoTransfer(ctx, token, sessionID, in, body, g)
 	}
 	if in.Mode == "prepare_media" {
 		return d.mediaUpload(ctx, token, sessionID, in, body, g)
