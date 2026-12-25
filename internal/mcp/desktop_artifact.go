@@ -361,8 +361,7 @@ func (d *DesktopArtifact) ReadCompleted(ctx context.Context, a *desktopconnectio
 	if _, e = d.registry.ResolveCompleted(ctx, a, ref); e != nil {
 		return nil, e
 	}
-	q := url.Values{"store_id": {ref.StoreID}, "artifact_id": {ref.ArtifactID}}
-	resp, status, e := d.gateway.Transfer(ctx, a.Principal(), "GET", "/v2/artifacts/"+ref.VersionID+"/content", q.Encode(), nil, 0)
+	resp, status, e := d.gateway.readCompletedUpload(ctx, a.Principal(), ref)
 	if e != nil {
 		return nil, project.ErrDependency
 	}
