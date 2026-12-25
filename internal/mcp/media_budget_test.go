@@ -16,10 +16,13 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 	id := func() string { return uuid.Must(uuid.NewV7()).String() }
 	p := project.Principal{OrganizationID: id(), SubjectID: id(), RequestID: id()}
 	pid := id()
-	for _, domain := range []string{"image", "video", "music", "tryon"} {
+	for _, domain := range []string{"image", "video", "music", "tryon", "photocraft"} {
 		t.Run(domain, func(t *testing.T) {
 			name := domain + ".budget"
 			target := domain + ".create"
+			if domain == "photocraft" {
+				target = "photocraft.color_grade"
+			}
 			alias := target
 			if domain == "music" {
 				target = "music.voice.train"
