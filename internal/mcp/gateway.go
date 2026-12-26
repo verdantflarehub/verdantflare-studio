@@ -325,7 +325,7 @@ type projectAdminKey struct{}
 
 func needsProjectAuthority(name string) bool {
 	switch name {
-	case "project.list", "project.open", "project.create", "project.delete", "project.restore", "project.lifecycle_status":
+	case "project.budget", "project.list", "project.open", "project.create", "project.delete", "project.restore", "project.lifecycle_status":
 		return true
 	}
 	return false
@@ -358,8 +358,11 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	}
 	draftID := ""
 	projectID := projectHeader
+	if name == "artifact.budget" {
+		return g.callArtifactBudget(ctx, p, args, projectHeader)
+	}
 	if isMediaArtifactCall(name, args) {
-		return g.callMediaArtifact(ctx, p, name, args, projectHeader)
+		return g.callMediaArtifact(ctx, p, name, args, projectHeader, nil)
 	}
 	if name == "project.creation_space" {
 		action, _ := args["action"].(string)
@@ -580,6 +583,13 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		return nil, 404, errors.New("tool not registered")
 	}
 	svc := route.service
+	if name == "artifact.budget" {
+		target, _ := args["tool"].(string)
+		op, exists := routes[target]
+		if !exists || target == name || !strings.HasPrefix(target, "artifact.") || op.ownerKey != route.ownerKey || op.service.Endpoint != svc.Endpoint {
+			return nil, 404, project.ErrNotFound
+		}
+	}
 	if name == "world.budget" {
 		pid, status, err := worldBudgetProject(routes, route, args, headers["X-Project-Id"])
 		if err != nil {
