@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -56,6 +57,7 @@ func TestMediaDesktopAndGateway(t *testing.T) {
 	ctx := t.Context()
 	d, auth, authority, owner := desktopRealArtifact(t)
 	snap := desktopSnapshotFixture()
+	other := desktopSnapshotFixture()
 	var denied atomic.Bool
 	var granted atomic.Pointer[project.ContentRef]
 	peer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -70,11 +72,15 @@ func TestMediaDesktopAndGateway(t *testing.T) {
 		case "/internal/v1/project/open":
 			view := snap
 			var scope struct {
-				RequireWrite bool `json:"require_write"`
+				ProjectID    string `json:"project_id"`
+				RequireWrite bool   `json:"require_write"`
 			}
 			if json.NewDecoder(r.Body).Decode(&scope) != nil {
 				w.WriteHeader(400)
 				return
+			}
+			if scope.ProjectID == other.ProjectID {
+				view = other
 			}
 			view.CanWrite = scope.RequireWrite
 			json.NewEncoder(w).Encode(view)
@@ -206,6 +212,34 @@ func TestMediaDesktopAndGateway(t *testing.T) {
 	web := webCall(webWrite)
 	if web.Status != "prepared" {
 		t.Fatal(web)
+	}
+	// Both projects are writable by the same actor. Check the upload binding
+	// before a transport can pull any bytes from the wrong request.
+	for _, target := range []struct {
+		name string
+		put  func(context.Context, project.Principal, string, string, io.Reader, int64) (*http.Response, int, error)
+	}{
+		{"other project", g.PutProjectMedia}, {"draft", g.PutDraftMedia},
+	} {
+		body := strings.NewReader(webData)
+		rejected, status, err := target.put(ctx, auth().Principal(), other.ProjectID, web.UploadID, body, int64(len(webData)))
+		if rejected != nil {
+			rejected.Body.Close()
+		}
+		if status != 403 || err == nil || body.Len() != len(webData) {
+			t.Errorf("%s scope: status=%d, consumed=%d", target.name, status, len(webData)-body.Len())
+		}
+	}
+	// A stale directory must not allow a service URL alone to send bytes.
+	delete(g.services, "artifact")
+	unread := strings.NewReader(webData)
+	stale, st, staleErr := g.PutProjectMedia(ctx, auth().Principal(), snap.ProjectID, web.UploadID, unread, int64(len(webData)))
+	g.services["artifact"] = reg
+	if stale != nil {
+		stale.Body.Close()
+	}
+	if staleErr == nil || st != 503 || unread.Len() != len(webData) {
+		t.Fatal("missing directory consumed data", st, staleErr)
 	}
 	resp, code, err := g.PutProjectMedia(ctx, auth().Principal(), snap.ProjectID, web.UploadID, strings.NewReader(webData), int64(len(webData)))
 	if resp != nil {
@@ -346,6 +380,26 @@ func TestDraftMediaGateway(t *testing.T) {
 		t.Fatal(u)
 	}
 	body := strings.NewReader(data)
+	// A handle for this draft must fail in both a different draft and a
+	// writable project even though the same principal owns the upload.
+	other := desktopSnapshotFixture()
+	projectPeer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Request-Id", p.RequestID)
+		json.NewEncoder(w).Encode(other)
+	}))
+	defer projectPeer.Close()
+	t.Setenv("STUDIO_PROJECT_SERVICE_URL", projectPeer.URL)
+	g.services["project"] = ServiceRegistration{Domain: "project", Endpoint: projectPeer.URL + "/mcp", Tools: []ToolDefinition{{Name: "project.open"}}}
+	for _, put := range []func(context.Context, project.Principal, string, string, io.Reader, int64) (*http.Response, int, error){g.PutDraftMedia, g.PutProjectMedia} {
+		resp, status, err := put(ctx, p, other.ProjectID, u.UploadID, body, int64(len(data)))
+		if resp != nil {
+			resp.Body.Close()
+		}
+		if err == nil || status != 403 || body.Len() != len(data) {
+			t.Fatalf("wrong scope status=%d consumed=%d", status, len(data)-body.Len())
+		}
+	}
 	denied.Store(true)
 	if _, status, err := g.PutDraftMedia(ctx, p, draft, u.UploadID, body, int64(len(data))); status != 403 || err == nil || body.Len() != len(data) {
 		t.Fatal("denied", status, err)

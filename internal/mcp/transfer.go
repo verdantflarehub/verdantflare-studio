@@ -89,13 +89,29 @@ func (g *Gateway) readCompletedUpload(ctx context.Context, p project.Principal, 
 	return g.transfer(ctx, p, "GET", "/v2/artifacts/"+ref.VersionID+"/content", q.Encode(), nil, 0, "", "")
 }
 
-// PutProjectMedia repeats the live write check before consuming a web
-// request body. Station also verifies ownership against the project header.
+// Verify the delegated upload scope before handing the body to the HTTP
+// transport. A rejected PUT can otherwise race the outbound body writer.
+func (g *Gateway) checkMediaUpload(ctx context.Context, p project.Principal, pid, draft, uploadID string) (int, error) {
+	var u DesktopUpload
+	if err := g.scopedJSON(ctx, p, "artifact", "GET", "/v2/artifacts/uploads/"+uploadID, pid, draft, nil, &u); err != nil {
+		status, _ := desktopArtifactHTTPError(err)
+		return status, err
+	}
+	if !u.valid() || u.UploadID != uploadID || u.State != "prepared" {
+		return 409, project.ErrNotReady
+	}
+	return 200, nil
+}
+
+// Station repeats the project binding check on the actual PUT.
 func (g *Gateway) PutProjectMedia(ctx context.Context, p project.Principal, pid, uploadID string, body io.Reader, length int64) (*http.Response, int, error) {
 	if !p.Valid() || !project.ValidID(pid) || !project.ValidID(uploadID) || body == nil || length <= 0 {
 		return nil, 400, project.ErrInvalid
 	}
 	if _, status, err := g.writableProject(ctx, p, pid); err != nil {
+		return nil, status, err
+	}
+	if status, err := g.checkMediaUpload(ctx, p, pid, "", uploadID); err != nil {
 		return nil, status, err
 	}
 	return g.transfer(ctx, p, "PUT", "/v2/artifacts/uploads/"+uploadID+"/content", "", body, length, pid, "")

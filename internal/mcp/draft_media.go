@@ -71,13 +71,8 @@ func (g *Gateway) PutDraftMedia(ctx context.Context, p project.Principal, draft,
 		return nil, 400, project.ErrInvalid
 	}
 	path := "/v2/artifacts/uploads/" + uploadID
-	var u DesktopUpload
-	if err := g.scopedJSON(ctx, p, "artifact", "GET", path, "", draft, nil, &u); err != nil {
-		status, _ := desktopArtifactHTTPError(err)
+	if status, err := g.checkMediaUpload(ctx, p, "", draft, uploadID); err != nil {
 		return nil, status, err
-	}
-	if !u.valid() || u.UploadID != uploadID || u.State != "prepared" {
-		return nil, 409, project.ErrNotReady
 	}
 	if status, err := g.checkDraftMedia(ctx, p, project.Access{WorldDraftID: draft}, nil); err != nil {
 		return nil, status, err
