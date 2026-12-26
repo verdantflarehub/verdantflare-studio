@@ -330,3 +330,70 @@ func TestDesktopDirectoryTLSForeignConsumerAndPreDispatchFailure(t *testing.T) {
 		t.Fatal("directory drift dispatched", e, calls)
 	}
 }
+
+func TestDesktopBudgetExplicitDirectory(t *testing.T) {
+	desktopSplitCredentials(t)
+	g := &Gateway{httpClient: &http.Client{}, services: desktopRegistrations(t)}
+	d := desktopBuild(t, g, &desktopconnection.CredentialConsumer{}, &desktopconnection.UploadRegistry{})
+	policy := d.policy
+	for domain, pin := range map[string]*DesktopDomainPolicy{"project": &policy.Project, "artifact": &policy.Artifact, "world": &policy.World} {
+		r := g.services[domain]
+		name := domain + ".budget"
+		registered := false
+		for _, tool := range r.Tools {
+			if tool.Name == name {
+				registered = true
+			}
+		}
+		if !registered {
+			r.Tools = append(r.Tools, ToolDefinition{Name: name, Description: "Quote", InputSchema: map[string]any{"type": "object"}})
+		}
+		g.services[domain] = r
+		names := append([]string{name}, desktopDomainNames[domain]...)
+		sort.Strings(names)
+		_, hash, err := desktopNamedDefinitions(r, domain, names)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pin.ToolsSHA256 = hash
+	}
+	if d.current() != nil || d.admitted("project.budget") || d.admitted("artifact.budget") || d.admitted("world.budget") {
+		t.Fatal("old pin expanded or invalidated")
+	}
+	next, err := NewDesktop(g, d.consumer, d.artifact, d.image, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for domain, target := range map[string]string{"project": "project.list", "world": "world.list", "artifact": "artifact.read"} {
+		name := domain + ".budget"
+		quote := func(target string) error {
+			b, _ := json.Marshal(map[string]any{"tool": target, "arguments": map[string]any{}})
+			_, err := next.arguments(name, b)
+			return err
+		}
+		if err := quote(target); err != nil {
+			t.Fatal(name, err)
+		}
+		for _, other := range []string{name, "artifact.delete", "world.list", "project.create", "project.list", "artifact.read"} {
+			if other != target && quote(other) == nil {
+				t.Fatal("escaped directory", name, other)
+			}
+		}
+		if _, err := next.arguments(name, []byte(`{"tool":"`+target+`","arguments":{},"limit":1}`)); err == nil {
+			t.Fatal("unexpected parameter")
+		}
+	}
+	next.definitions["project.create"] = ToolDefinition{Name: "project.create"}
+	if _, err := next.arguments("project.budget", []byte(`{"tool":"project.create","arguments":{}}`)); err == nil {
+		t.Fatal("hidden project extension")
+	}
+	r := g.services["world"]
+	for i := range r.Tools {
+		if r.Tools[i].Name == "world.budget" {
+			r.Tools[i].Description += " drift"
+		}
+	}
+	if next.current() == nil {
+		t.Fatal("quote definition drift accepted")
+	}
+}

@@ -85,6 +85,10 @@ func (g *Gateway) PublishedMedia(ctx context.Context, p project.Principal, a pro
 }
 
 func (g *Gateway) callMediaArtifact(ctx context.Context, p project.Principal, name string, args map[string]any, header string, quote map[string]any) (any, int, error) {
+	return g.callMediaArtifactPinned(ctx, p, name, args, header, quote, "", "")
+}
+
+func (g *Gateway) callMediaArtifactPinned(ctx context.Context, p project.Principal, name string, args map[string]any, header string, quote map[string]any, version, digest string) (any, int, error) {
 	rpcName, rpcArgs := name, args
 	if quote != nil {
 		rpcName, rpcArgs = "artifact.budget", quote
@@ -108,7 +112,7 @@ func (g *Gateway) callMediaArtifact(ctx context.Context, p project.Principal, na
 		} else if status, err := g.checkDraftMedia(ctx, p, a, nil); err != nil {
 			return nil, status, err
 		}
-		return g.call(ctx, rpcName, rpcArgs, map[string]string{"X-World-Draft-Id": did, "X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID})
+		return g.callPinned(ctx, rpcName, rpcArgs, map[string]string{"X-World-Draft-Id": did, "X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID}, version, digest)
 	}
 	pid, _ := args["project_id"].(string)
 	if !project.ValidID(pid) || header != "" && header != pid {
@@ -130,7 +134,7 @@ func (g *Gateway) callMediaArtifact(ctx context.Context, p project.Principal, na
 	} else if _, status, err := g.writableProject(ctx, p, pid); err != nil {
 		return nil, status, err
 	}
-	return g.call(ctx, rpcName, rpcArgs, map[string]string{"X-Project-Id": pid, "X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID})
+	return g.callPinned(ctx, rpcName, rpcArgs, map[string]string{"X-Project-Id": pid, "X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID}, version, digest)
 }
 
 func (d *DesktopArtifact) mediaTool(ctx context.Context, a *desktopconnection.CredentialAuthorization, name string, args []byte) (any, error) {

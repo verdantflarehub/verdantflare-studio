@@ -6,13 +6,17 @@ import (
 )
 
 func (g *Gateway) callArtifactBudget(ctx context.Context, p project.Principal, envelope map[string]any, header string) (any, int, error) {
+	return g.callArtifactBudgetPinned(ctx, p, envelope, header, "", "")
+}
+
+func (g *Gateway) callArtifactBudgetPinned(ctx context.Context, p project.Principal, envelope map[string]any, header string, version, digest string) (any, int, error) {
 	target, _ := envelope["tool"].(string)
 	a, _ := envelope["arguments"].(map[string]any)
 	if len(envelope) != 2 || a == nil {
 		return nil, 400, project.ErrInvalid
 	}
 	if isMediaArtifactCall(target, a) {
-		return g.callMediaArtifact(ctx, p, target, a, header, envelope)
+		return g.callMediaArtifactPinned(ctx, p, target, a, header, envelope, version, digest)
 	}
 	pid, draft := "", ""
 	switch target {
@@ -69,7 +73,7 @@ func (g *Gateway) callArtifactBudget(ctx context.Context, p project.Principal, e
 	if header != "" && pid != header {
 		return nil, 400, project.ErrInvalid
 	}
-	return g.call(ctx, "artifact.budget", envelope, map[string]string{"X-Project-Id": pid, "X-World-Draft-Id": draft, "X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID})
+	return g.callPinned(ctx, "artifact.budget", envelope, map[string]string{"X-Project-Id": pid, "X-World-Draft-Id": draft, "X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID}, version, digest)
 }
 
 const mediaBudgetRefPath = "/v2/artifacts/media/budget-ref"

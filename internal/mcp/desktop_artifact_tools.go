@@ -290,3 +290,41 @@ func (d *DesktopArtifact) readTool(ctx context.Context, a *desktopconnection.Cre
 	}
 	return out, nil
 }
+
+func (d *DesktopArtifact) quote(ctx context.Context, a *desktopconnection.CredentialAuthorization, envelope map[string]any, version, digest string) (any, int, error) {
+	if err := d.registry.CheckRequest(ctx, a); err != nil {
+		return nil, 403, err
+	}
+	target, _ := envelope["tool"].(string)
+	args, _ := envelope["arguments"].(map[string]any)
+	if isMediaArtifactCall(target, args) {
+		if _, ok := args["world_draft_id"]; ok {
+			return nil, 403, project.ErrForbidden
+		}
+		if _, ok := args["world_draft_revision_id"]; ok {
+			return nil, 403, project.ErrForbidden
+		}
+	}
+	if target == "artifact.write" {
+		switch args["mode"] {
+		case "commit", "status", "commit_media":
+			id, _ := args["upload_id"].(string)
+			if !project.ValidID(id) {
+				return nil, 400, project.ErrInvalid
+			}
+			u, err := d.registry.ResolveUpload(ctx, a, id)
+			if err != nil {
+				return nil, 403, err
+			}
+			if args["mode"] == "commit_media" && u.Intent.ProjectID != args["project_id"] {
+				return nil, 403, project.ErrForbidden
+			}
+		case "prepare", "text":
+			source, _ := args["source"].(map[string]any)
+			if _, ok := source["world_draft_id"]; ok {
+				return nil, 403, project.ErrForbidden
+			}
+		}
+	}
+	return d.gateway.callArtifactBudgetPinned(ctx, a.Principal(), envelope, "", version, digest)
+}

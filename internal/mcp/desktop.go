@@ -109,24 +109,28 @@ func desktopDefinitions(r ServiceRegistration, domain string) ([]ToolDefinition,
 }
 
 func desktopPinnedDefinitions(r ServiceRegistration, domain string, pin DesktopDomainPolicy) ([]ToolDefinition, string, error) {
-	tools, hash, err := desktopDefinitions(r, domain)
-	if err == nil && hash == pin.ToolsSHA256 {
-		return tools, hash, nil
+	base, ok := desktopDomainNames[domain]
+	if !ok {
+		return nil, "", project.ErrDependency
 	}
-	if domain == "artifact" {
-		// Existing desktop releases retain their exact directory. Only explicitly
-		// pinned new releases may expose the additional lookup capability.
-		tools, hash, err = desktopNamedDefinitions(r, domain, []string{"artifact.lookup", "artifact.read", "artifact.write"})
-		if err == nil && hash == pin.ToolsSHA256 {
+	profiles := [][]string{base}
+	switch domain {
+	case "artifact":
+		profiles = append(profiles, []string{"artifact.lookup", "artifact.read", "artifact.write"})
+	case "project":
+		profiles = append(profiles, desktopProjectNames, desktopProductionNames, desktopCharacterNames, desktopFullProductionNames)
+	}
+	for _, names := range profiles {
+		tools, hash, err := desktopNamedDefinitions(r, domain, names)
+		if err != nil {
+			continue
+		}
+		if hash == pin.ToolsSHA256 {
 			return tools, hash, nil
 		}
-	}
-	if domain == "project" {
-		for _, names := range [][]string{desktopProjectNames, desktopProductionNames, desktopCharacterNames, desktopFullProductionNames} {
-			tools, hash, err = desktopNamedDefinitions(r, domain, names)
-			if err == nil && hash == pin.ToolsSHA256 {
-				return tools, hash, nil
-			}
+		expanded, digest, err := withBudgetDefinition(r, tools)
+		if err == nil && digest == pin.ToolsSHA256 {
+			return expanded, digest, nil
 		}
 	}
 	return nil, "", project.ErrDependency
@@ -365,6 +369,19 @@ func (d *Desktop) arguments(name string, raw []byte) (map[string]any, error) {
 	if decoder.Decode(&args) != nil || args == nil || validator.Validate(args) != nil {
 		return nil, project.ErrInvalid
 	}
+	if strings.HasSuffix(name, ".budget") {
+		target, _ := args["tool"].(string)
+		values, _ := args["arguments"].(map[string]any)
+		if len(args) != 2 || values == nil {
+			return nil, project.ErrInvalid
+		}
+		if name == "project.budget" {
+			target = registeredBusinessName(target)
+		}
+		if target == name || !strings.HasPrefix(target, strings.TrimSuffix(name, "budget")) || !d.admitted(target) {
+			return nil, project.ErrForbidden
+		}
+	}
 	return args, nil
 }
 
@@ -372,7 +389,7 @@ func (d *Desktop) admitted(name string) bool {
 	if _, ok := d.definitions[name]; !ok {
 		return false
 	}
-	if !strings.HasPrefix(name, "project.") || d.audio != nil {
+	if name == "project.budget" || !strings.HasPrefix(name, "project.") || d.audio != nil {
 		return true
 	}
 	names := desktopDomainNames["project"]
@@ -414,7 +431,7 @@ func (d *Desktop) Call(ctx context.Context, resolve DesktopArtifactIdentity, nam
 		value, status, e = d.video.Call(ctx, resolve, name, raw)
 	case imageToolAllowed(name):
 		value, status, e = d.image.Call(ctx, resolve, name, raw)
-	case strings.HasPrefix(name, "artifact."):
+	case strings.HasPrefix(name, "artifact.") && name != "artifact.budget":
 		var business any
 		business, e = d.artifact.Tool(ctx, a, name, raw)
 		businessError := e != nil
@@ -435,7 +452,11 @@ func (d *Desktop) Call(ctx context.Context, resolve DesktopArtifactIdentity, nam
 		domain := strings.SplitN(name, ".", 2)[0]
 		pin := d.policies()[domain]
 		p := a.Principal()
-		value, status, e = d.gateway.callPinned(ctx, name, args, map[string]string{"X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID}, pin.Version, imageDefinitionSHA(d.definitions[name]))
+		if name == "artifact.budget" {
+			value, status, e = d.artifact.quote(ctx, a, args, pin.Version, imageDefinitionSHA(d.definitions[name]))
+		} else {
+			value, status, e = d.gateway.callPinned(ctx, name, args, map[string]string{"X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID}, pin.Version, imageDefinitionSHA(d.definitions[name]))
+		}
 		if e == nil {
 			b, encodeErr := json.Marshal(value)
 			if encodeErr != nil {
