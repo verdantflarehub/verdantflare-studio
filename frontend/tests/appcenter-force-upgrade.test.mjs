@@ -13,6 +13,7 @@ async function component(name) {
   const file = new URL(`../src/app-center/${name}.vue`, import.meta.url)
   const { descriptor } = parse(await readFile(file, 'utf8'), { filename: file.pathname })
   let source = compileScript(descriptor, { id: name, inlineTemplate: true }).content
+  source = source.replace("import AppUpdateLog from './AppUpdateLog.vue'", "const AppUpdateLog = () => null")
   source = source.replace(/import AppIcon from '\.\/AppIcon.vue'/, 'const AppIcon = () => null')
   source = source.replace(/from (['"])([^'"]+)\1/g, (match, _quote, path) => {
     if (path === 'vue') return `from '${import.meta.resolve('vue')}'`
@@ -121,7 +122,21 @@ test('force upgrade is offered on any installed app with a newer release, withou
   assert.deepEqual(managementActions(member, false).map(item => [item.kind, item.enabled]), [['force_upgrade', false]])
 })
 
-test('card shows the blocked state and dispatches the force action from its menu', async () => {
+test('a running app can have a rejected upgrade without treating other conflicts as busy', () => {
+  const lastOperation = { ...lastBusyOp, reasonCode: 'CONFLICT', message: null }
+  const card = { state: 'running', candidateVersion: '0.1.24', installedVersion: '0.1.22', lastOperation }
+  for (const message of [null, 'INSTALLATION_BUSY_OTHER', 'FORCE_UNVERIFIABLE: 6 records', 'other INSTALLATION_BUSY']) {
+    lastOperation.message = message
+    assert.equal(upgradeBlocked(card, false), null)
+  }
+  lastOperation.message = 'INSTALLATION_BUSY: application has in-flight calls (6 in-flight calls); upgrade was not executed'
+  assert.equal(upgradeBlocked(card, false).inFlight, 6)
+  assert.equal(upgradeBlocked(card, true), null)
+  lastOperation.result = 'succeeded'
+  assert.equal(upgradeBlocked(card, false), null)
+})
+
+test('card keeps running status after failed upgrade and dispatches the force action from its menu', async () => {
   const originalDocument = globalThis.document
   globalThis.document = { activeElement: null, addEventListener() {}, removeEventListener() {} }
   const AppCard = await component('AppCard')
@@ -129,15 +144,15 @@ test('card shows the blocked state and dispatches the force action from its menu
     cardKey: 'hf', appId: 'hf', revision: digest,
     display: { name: 'Higgsfield', publisherId: null, iconRef: null, description: '', groupId: 'video', resourceTags: [] },
     installedVersion: '0.5.21', candidateVersion: '0.5.22', updateAvailable: true,
-    state: 'abnormal', stateReason: 'UPGRADE_FAILED', stateMessage: '更新失败', desiredState: 'running', progress: null,
-    lastOperation: lastBusyOp, openBinding: null,
+    state: 'running', stateReason: null, stateMessage: null, desiredState: 'running', progress: null,
+    lastOperation: { ...lastBusyOp, reasonCode: 'CONFLICT', message: 'INSTALLATION_BUSY: application has in-flight calls (6 in-flight calls); upgrade was not executed' }, openBinding: null,
     actions: [action('open', 'primary'), action('upgrade', 'menu', true, { forceConfirmation: true }), action('remove', 'menu')],
   }
   const root = new Element('root'), emitted = []
   const app = renderer.createApp({ setup: () => () => h(AppCard, { card, stale: false, menuOpen: true, onMenu() {}, onAction: (_card, kind) => emitted.push(kind) }) })
   try {
     app.mount(root)
-    assert.equal(find(root, node => node.props.class === 'status blocked').textContent, '升级被在途任务阻止（1 笔）')
+    assert.equal(find(root, node => node.props.class === 'status running').textContent, '运行中')
     const force = find(root, node => node.props.role === 'menuitem' && node.textContent.startsWith('强制升级'))
     assert.match(String(force.props.class), /danger/)
     force.props.onClick()

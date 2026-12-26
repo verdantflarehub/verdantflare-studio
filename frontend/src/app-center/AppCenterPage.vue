@@ -87,28 +87,25 @@ const confirmation = ref<{
 const confirmationForceTarget = computed(() =>
   confirmation.value?.kind === 'force_upgrade' ? forceUpgradeTarget(confirmation.value.card, false) : null,
 )
-const submitting = ref(false)
 async function confirmCommand(options?: { purgeData?: boolean }) {
   const pending = confirmation.value
-  if (!pending || submitting.value) return
+  if (!pending) return
+  confirmation.value = null
   const originToken = noticeScope.captureOrigin(pending.originView, pending.originAppId)
   if (pending.scope !== JSON.stringify(store.state.value?.scope) || !store.canExecute(pending.card.cardKey, pending.kind, pending.card.revision)) {
-    confirmation.value = null
     noticeScope.applyAsyncOutcome(originToken, reasonLabel('STALE_REVISION'))
     syncNoticesFromController()
     return
   }
-  submitting.value = true
+  noticeScope.applyAsyncOutcome(originToken, null)
+  syncNoticesFromController()
   try {
     await store.execute(pending.card, pending.kind, options)
-    noticeScope.applyAsyncOutcome(originToken, null)
-    syncNoticesFromController()
   } catch (error) {
-    noticeScope.applyAsyncOutcome(originToken, reasonLabel(error instanceof Error ? error.message : 'APPCENTER_SUBMISSION_UNKNOWN'))
+    if (pending.scope !== JSON.stringify(store.state.value?.scope)) return
+    const reason = reasonLabel(error instanceof Error ? error.message : 'APPCENTER_SUBMISSION_UNKNOWN')
+    noticeScope.applyAsyncOutcome(originToken, `${pending.card.display.name}：${reason}`)
     syncNoticesFromController()
-  } finally {
-    submitting.value = false
-    confirmation.value = null
   }
 }
 
@@ -370,7 +367,7 @@ async function perform(card: AppCenterCard, actionKind: string, originView: Noti
     }
     const kind = actionKind === 'force_upgrade' ? 'force_upgrade' : normalizedKind
     if (kind === 'force_upgrade' && !forceUpgradeTarget(card, store.state.stale)) return
-    if (confirmation.value || submitting.value) return
+    if (confirmation.value || store.isSubmitting(card.cardKey)) return
     confirmation.value = {
       card: structuredClone(card),
       kind,
@@ -419,7 +416,7 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
         <button type="button" class="btn appcenter-message-close" aria-label="关闭提示" @click="clearDirectoryNotice">关闭</button>
       </div>
       <template v-if="selectedKey">
-        <AppInstallDetail v-if="selected" :card="selected" :stale="store.state.stale" @refresh-operation="store.refresh(true)" :group-label="groups.find(item => item.id === selected?.display.groupId)?.label ?? '未分类'" @back="back" @action="perform" />
+        <AppInstallDetail v-if="selected" :card="selected" :submitting="store.isSubmitting(selected.cardKey)" :stale="store.state.stale" @refresh-operation="store.refresh(true)" :group-label="groups.find(item => item.id === selected?.display.groupId)?.label ?? '未分类'" @back="back" @action="perform" />
         <div v-else class="panel appcenter-message"><p>此应用已不在当前列表中，请返回后刷新。</p><button class="btn" @click="back">返回应用中心</button></div>
       </template>
       <section v-else class="catalog-section">
@@ -448,7 +445,7 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
               <span class="line" aria-hidden="true"></span>
             </div>
             <div class="appcenter-grid">
-              <AppCard v-for="card in sec.items" :key="card.cardKey" :card="card" :stale="store.state.stale" :menu-open="menuKey === card.cardKey" @menu="menuKey = $event" @action="perform" />
+              <AppCard v-for="card in sec.items" :key="card.cardKey" :card="card" :submitting="store.isSubmitting(card.cardKey)" :stale="store.state.stale" :menu-open="menuKey === card.cardKey" @menu="menuKey = $event" @action="perform" />
             </div>
           </section>
         </div>
@@ -477,8 +474,8 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
     <template #notice><AppRuntimeNotice :card="runtimeCard" @start="kind => runtimeCard && perform(runtimeCard, kind, 'runtime')" /></template>
   </LegacyWorkspace>
   <ComfyUIBookmarkWorkspace :target="legacy.comfyui" :return-location="returnLocation" />
-  <AppForceUpgradeConfirm v-if="confirmation?.kind === 'force_upgrade' && confirmationForceTarget" :name="confirmation.card.display.name" :current-version="confirmationForceTarget.currentVersion" :target-version="confirmationForceTarget.targetVersion" :busy="submitting" @confirm="confirmCommand()" @cancel="confirmation = null" />
-  <AppCommandConfirm v-else-if="confirmation" :title="confirmation.title" :name="confirmation.card.display.name" :version="confirmation.kind === 'install' ? confirmation.card.candidateVersion ?? '版本待确认' : confirmation.kind === 'upgrade' ? `${confirmation.card.installedVersion ?? '版本待确认'} → ${confirmation.card.candidateVersion ?? '版本待确认'}` : versionLabel(confirmation.card)" :installation-id="confirmation.card.openBinding?.installationId ?? null" :helm="null" :impact="confirmation.impact" :purge-data-available="confirmation.purgeDataAvailable" :busy="submitting" @confirm="confirmCommand" @cancel="confirmation = null" />
+  <AppForceUpgradeConfirm v-if="confirmation?.kind === 'force_upgrade' && confirmationForceTarget" :name="confirmation.card.display.name" :current-version="confirmationForceTarget.currentVersion" :target-version="confirmationForceTarget.targetVersion" :busy="store.isSubmitting(confirmation.card.cardKey)" @confirm="confirmCommand()" @cancel="confirmation = null" />
+  <AppCommandConfirm v-else-if="confirmation" :title="confirmation.title" :name="confirmation.card.display.name" :version="confirmation.kind === 'install' ? confirmation.card.candidateVersion ?? '版本待确认' : confirmation.kind === 'upgrade' ? `${confirmation.card.installedVersion ?? '版本待确认'} → ${confirmation.card.candidateVersion ?? '版本待确认'}` : versionLabel(confirmation.card)" :installation-id="confirmation.card.openBinding?.installationId ?? null" :helm="null" :impact="confirmation.impact" :purge-data-available="confirmation.purgeDataAvailable" :busy="store.isSubmitting(confirmation.card.cardKey)" @confirm="confirmCommand" @cancel="confirmation = null" />
 </template>
 
 <style scoped>

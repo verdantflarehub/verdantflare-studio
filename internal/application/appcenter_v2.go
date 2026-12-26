@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/google/uuid"
@@ -81,6 +82,10 @@ func (a *AppCenter) proxyV2JSON(ctx context.Context, method, path, token string,
 		return appCenterError(503, "APPCENTER_LIMIT_EXCEEDED", id)
 	}
 	return Result{Status: resp.StatusCode, Data: data, RequestID: id}
+}
+
+func (a *AppCenter) UpdateLog(ctx context.Context, token, appID string) Result {
+	return a.proxyV2JSON(ctx, http.MethodGet, "/appcenter/v2/logs?appId="+url.QueryEscape(appID), token, nil)
 }
 
 func (a *AppCenter) DatabaseAccess(ctx context.Context, token string, body []byte) Result {
