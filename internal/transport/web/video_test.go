@@ -19,6 +19,7 @@ func TestVideoIsolation(t *testing.T) {
 	user, org := id(), id()
 	revoked := false
 	calls := 0
+	upstreamCache := ""
 	upstreamStatus, upstreamType, upstreamBody := 200, "application/json", `{"ok":true}`
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -53,6 +54,9 @@ func TestVideoIsolation(t *testing.T) {
 			t.Error("host cookie leaked")
 		}
 		w.Header().Set("Content-Type", upstreamType)
+		if upstreamCache != "" {
+			w.Header().Set("Cache-Control", upstreamCache)
+		}
 		w.Header().Set("ETag", `"video-fixture"`)
 		w.WriteHeader(upstreamStatus)
 		w.Write([]byte(upstreamBody))
@@ -153,6 +157,16 @@ func TestVideoIsolation(t *testing.T) {
 	if w := call("GET", "/apps/video/api/tasks/task_1/thumbnail", "", cookie); w.Code != 200 || w.Header().Get("Cache-Control") != "private, max-age=2592000, immutable" {
 		t.Fatalf("thumbnail read denied or missing immutable cache header: code=%d cc=%q", w.Code, w.Header().Get("Cache-Control"))
 	}
+	upstreamCache = "private, no-store"
+	if w := call("GET", "/apps/video/api/tasks/task_1/thumbnail", "", cookie); w.Code != 200 || w.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatal("restricted preview cached")
+	}
+	revoked = true
+	if w := call("GET", "/apps/video/api/tasks/task_1/thumbnail", "", cookie); w.Code != 401 {
+		t.Fatal("revoked preview", w.Code)
+	}
+	revoked = false
+	upstreamCache = ""
 	before := calls
 	if call("GET", "/apps/video/api/model-catalog", "", nil).Code != 401 {
 		t.Fatal("anonymous catalog access")

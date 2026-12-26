@@ -84,7 +84,7 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 			return
 		}
 		cachedAuth, hasCached := mcpAuthEntry{}, false
-		if immutableMedia {
+		if immutableMedia && !strings.HasSuffix(path, "/thumbnail") {
 			cachedAuth, hasCached = s.getCachedMCPAuth(token)
 		}
 		if hasCached && cachedAuth.hasPrincipal {
@@ -220,7 +220,9 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 		}
 	}
 	if immutableMedia && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent || resp.StatusCode == http.StatusNotModified) {
-		if cc := resp.Header.Get("Cache-Control"); cc != "" && !strings.Contains(cc, "no-store") {
+		if cc := resp.Header.Get("Cache-Control"); strings.Contains(strings.ToLower(cc), "no-store") {
+			c.Header("Cache-Control", "private, no-store")
+		} else if cc != "" {
 			c.Header("Cache-Control", cc)
 		} else {
 			c.Header("Cache-Control", "private, max-age=2592000, immutable")
