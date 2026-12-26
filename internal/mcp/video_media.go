@@ -29,6 +29,11 @@ func validVideoArguments(name string, args map[string]any) bool {
 		}
 	}
 	if name == "video.result" {
+		if raw, present := args["execution_proof_only"]; present {
+			if proof, ok := raw.(bool); !ok || proof && videoResultTask(args) == "" {
+				return false
+			}
+		}
 		for key := range args {
 			switch key {
 			case "task_id", "video_task_id", "execution_proof_only", "scope", "project_id":
@@ -90,7 +95,7 @@ func videoReadResult(name string, args map[string]any, projectID string, raw jso
 		case reply.IsError:
 			data = map[string]any{"error": data["error"]}
 		case name == "video.result" && args["execution_proof_only"] == true:
-			proof, ok := data["execution_proof"].(map[string]any)
+			proof, ok := videoExecutionProof(args, reply.Structured, projectID)
 			if !ok {
 				return nil, false
 			}
@@ -116,6 +121,27 @@ func videoReadResult(name string, args map[string]any, projectID string, raw jso
 	text, _ := json.Marshal(data)
 	out, err := json.Marshal(map[string]any{"structuredContent": data, "content": []any{map[string]string{"type": "text", "text": string(text)}}, "isError": reply.IsError})
 	return out, err == nil
+}
+
+func hasVideoField(data map[string]any, key string) bool {
+	_, ok := data[key]
+	return ok
+}
+
+func videoResultTask(args map[string]any) string {
+	var task string
+	for _, key := range []string{"task_id", "video_task_id"} {
+		if raw, present := args[key]; present {
+			id, ok := raw.(string)
+			if !ok || id != "" && (!videoTaskID.MatchString(id) || task != "" && task != id) {
+				return ""
+			}
+			if id != "" {
+				task = id
+			}
+		}
+	}
+	return task
 }
 
 func videoFields(data map[string]any, keys ...string) map[string]any {
@@ -234,7 +260,7 @@ func videoSummary(data map[string]any) map[string]any {
 				continue
 			}
 			fallthrough
-		case "order", "error", "media", "execution_proof", "parameters":
+		case "order", "error", "media", "parameters":
 			if obj, ok := value.(map[string]any); ok {
 				out[key] = videoSummary(obj)
 			}

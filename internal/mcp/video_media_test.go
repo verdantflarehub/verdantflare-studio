@@ -219,6 +219,58 @@ func TestVideoFixedResult(t *testing.T) {
 	}
 }
 
+func TestVideoProofRelay(t *testing.T) {
+	pid, digest := desktopArtifactID(), strings.Repeat("a", 64)
+	args := map[string]any{"video_task_id": "shot", "execution_proof_only": true, "project_id": pid}
+	proof := map[string]any{"task_id": "other", "order_id": "order"}
+	hits := 0
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": r.Header.Get("X-Request-Id"), "result": map[string]any{
+			"structuredContent": map[string]any{"execution_proof": proof}, "content": "private",
+		}})
+	}))
+	defer peer.Close()
+	g := NewGatewayWithClient(nil)
+	g.services["video"] = ServiceRegistration{Domain: "video", Endpoint: peer.URL, Tools: []ToolDefinition{{Name: "video.result"}}}
+	read := func(want bool) string {
+		t.Helper()
+		result, status, err := g.call(t.Context(), "video.result", args, nil)
+		raw, _ := json.Marshal(result)
+		if (err == nil && status == 200) != want || strings.Contains(string(raw), "private") {
+			t.Fatalf("want %v status %d err %v result %s", want, status, err, raw)
+		}
+		return string(raw)
+	}
+	args["task_id"] = "other"
+	read(false)
+	delete(args, "task_id")
+	args["execution_proof_only"] = "true"
+	read(false)
+	if hits != 0 {
+		t.Fatal("invalid arguments forwarded")
+	}
+	args["execution_proof_only"] = true
+	read(false)
+	proof["task_id"] = "shot"
+	proof["media"] = map[string]string{"title": "private"}
+	read(true)
+	media := map[string]any{"size": 12, "sha256": digest, "mime": "video/mp4", "title": "private"}
+	proof = map[string]any{"schema_version": 1, "service_id": "video", "run_id": "shot", "project_id": pid, "state": "succeeded",
+		"route": "h3-fasth3", "model_id": "minimax-h3-ref2va", "prompt_sha256": digest,
+		"inputs": []any{map[string]any{"size": 10, "mime": "image/png", "sha256": digest}}, "outputs": []any{media},
+		"parameters": map[string]any{"image_guides": []any{map[string]any{"image_index": 0, "frame_index": 0, "title": "private"}}}}
+	if raw := read(true); strings.Count(raw, "frame_index") != 2 || strings.Count(raw, "image_index") != 2 {
+		t.Fatal(raw)
+	}
+	for key, bad := range map[string]any{"run_id": "other", "service_id": "image", "project_id": desktopArtifactID(), "schema_version": 2, "outputs": []any{}} {
+		old := proof[key]
+		proof[key] = bad
+		read(false)
+		proof[key] = old
+	}
+}
+
 func TestVideoHistoryProjection(t *testing.T) {
 	pid, task := desktopArtifactID(), "vec-20261201000000-0012"
 	first, second := "vfa1_"+desktopArtifactID(), "vfa1_"+desktopArtifactID()
