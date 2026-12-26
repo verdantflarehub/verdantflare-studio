@@ -13,6 +13,40 @@ import (
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
+func TestMusicOperatorMediaDirectory(t *testing.T) {
+	type obj = map[string]any
+	fixed := fixedMusicBindingFixture().InputSchema["properties"].(obj)["artifact_id"]
+	for name, key := range map[string]string{
+		"acestep.generate": "audio_asset_id", "uvr5.separate": "audio_asset_id",
+		"rvc.convert": "audio_asset_ids", "yue2.generate": "voice_prefix_asset_id",
+	} {
+		domain, _, _ := strings.Cut(name, ".")
+		budget := domain + ".budget"
+		field := func(spec any) obj {
+			if key == "audio_asset_ids" {
+				spec = obj{"type": "array", "items": spec}
+			}
+			return obj{"properties": obj{key: spec, "score_asset_id": obj{"type": "string"}}}
+		}
+		legacy := field(obj{"type": "string"})
+		for _, tc := range []struct {
+			schema  obj
+			visible bool
+		}{
+			{legacy, false}, {obj{"oneOf": []any{field(fixed), legacy}}, false}, {field(fixed), true},
+		} {
+			tool := ToolDefinition{Name: name, InputSchema: tc.schema}
+			g := NewGatewayWithClient(nil)
+			g.services[domain] = ServiceRegistration{Domain: domain, Endpoint: "https://operator.invalid/mcp", Tools: []ToolDefinition{tool, {Name: budget}}}
+			tools := g.ListTools()
+			args := obj{"tool": name, "arguments": obj{}}
+			if BudgetTargetVisible(tools, budget, args) != tc.visible || (len(SiteTools([]ToolDefinition{tool})) == 1) != tc.visible {
+				t.Fatal(name, "directory mismatch")
+			}
+		}
+	}
+}
+
 func fixedMusicBindingFixture() ToolDefinition {
 	return ToolDefinition{Name: "music.audio.bind", Description: "Bind verified WAV", InputSchema: map[string]any{
 		"type": "object", "properties": map[string]any{

@@ -44,9 +44,20 @@ func musicSchemaSafe(node any, depth int) bool {
 	switch v := node.(type) {
 	case map[string]any:
 		props, _ := v["properties"].(map[string]any)
-		for field := range props {
-			if transportField(strings.ToLower(field)) {
+		for field, spec := range props {
+			key := strings.ToLower(field)
+			if transportField(key) {
 				return false
+			}
+			single, many := mediaIDFields(key, true)
+			if single && !operatorArtifactSchema(spec) {
+				return false
+			}
+			if many {
+				array, _ := spec.(map[string]any)
+				if array["type"] != "array" || !operatorArtifactSchema(array["items"]) {
+					return false
+				}
 			}
 		}
 		for _, child := range v {
@@ -65,7 +76,8 @@ func musicSchemaSafe(node any, depth int) bool {
 }
 
 func fixedMusicDefinition(tool ToolDefinition) bool {
-	if tool.Name == "music3.generate" {
+	switch tool.Name {
+	case "music3.generate", "acestep.generate", "uvr5.separate", "rvc.convert", "yue2.generate":
 		return musicSchemaSafe(tool.InputSchema, 0)
 	}
 	// Older registrations returned a native track even for a fixed WAV input.
