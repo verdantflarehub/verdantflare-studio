@@ -1,3 +1,4 @@
+import type { ReferenceWriter } from './creation-reference'
 import { handleMockRequest } from '../mocks'
 import { isMockEnabled } from '../mocks/config'
 import { readCreationCatalog } from './creation-catalog'
@@ -91,7 +92,7 @@ const transfer = imageTransfer()
 
 export async function callDashboardCreation(name: 'image.creation' | 'video.creation' | 'speech.creation' | 'music.creation', input: Json,
   context: AppContext, signal: AbortSignal, authorize: () => Promise<void>, pick: () => Promise<File>,
-  pickedImages?: Map<string, File>, pickImages?: () => Promise<readonly File[]>): Promise<Json> {
+  pickedImages?: Map<string, File>, pickImages?: () => Promise<readonly File[]>, writeReference?: ReferenceWriter): Promise<Json> {
   const medium = name === 'image.creation' ? 'image' : name === 'video.creation' ? 'video' : name === 'music.creation' ? 'music' : 'speech'
   function active() {
     if (signal.aborted || isMockEnabled() || context.appId !== medium + '-mcp' ||
@@ -176,7 +177,7 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
     return forApp(result)
   }
   const response = await runCreation(medium, input, {
-    context, storage: localStorage, uuid: uuidv7, pick, call, pickedImages, pickImages, imageThumbnail,
+    writeReference, context, storage: localStorage, uuid: uuidv7, pick, call, pickedImages, pickImages, imageThumbnail,
     async verifyPicker() {
       await authorize()
       active()

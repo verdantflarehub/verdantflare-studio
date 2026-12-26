@@ -24,7 +24,7 @@ export function receipt(medium: Medium, row: Row, project: string, expected?: st
   }
 }
 
-const fixedID = /^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+export const fixedID = /^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 function artifact(medium: Medium, id: unknown, sha: unknown) {
   if (typeof id !== 'string' || (!fixedID.test(id) && !(medium === 'image' && /^art-[0-9a-f]{16}$/.test(id))) ||

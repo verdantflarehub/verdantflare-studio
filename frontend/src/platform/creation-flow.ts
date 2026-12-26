@@ -1,11 +1,12 @@
 import type { CreationCandidate } from './creation-catalog'
 import type { creationSpaceClient } from './creation-space'
-import { digest, readReference, uploadReference, referencePreview } from './creation-reference.ts'
+import { type ReferenceWriter, digest, readReference, uploadReference, referencePreview } from './creation-reference.ts'
 import { creationInput, fields, record, verifiedChannel, verifiedOutput, type Medium, type Row } from './creation-request.ts'
-import { receipt, resultSummary, validTask } from './creation-receipt.ts'
+import { fixedID, receipt, resultSummary, validTask } from './creation-receipt.ts'
 
 type Context = { stationId: string; organizationId: string; userId: string; installationId: string; appId: string }
 interface Dependencies {
+  writeReference?: ReferenceWriter
   context: Context
   storage: Pick<Storage, 'getItem' | 'setItem'>
   lock: <T>(name: string, operation: () => Promise<T>) => Promise<T>
@@ -234,7 +235,7 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     if (ledger.read().some(r => r.intentId === intentId)) throw new Error('INTENT_ALREADY_SUBMITTED')
     let reference
     if (picked || (request.upload && file)) {
-      reference = await uploadReference(medium, call, project, picked ?? file!)
+      reference = await uploadReference(deps, project, picked ?? file!)
     } else if (request.moss) {
       reference = await space.importMossReference({
         ...request.moss, projectID: project
@@ -259,13 +260,13 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
         if (source.source === 'picked') {
           const chosen = deps.pickedImages?.get(source.handle)
           if (!chosen) throw Error('REFERENCE_EXPIRED')
-          const uploaded = await uploadReference('image', call, project, await readReference(chosen))
+          const uploaded = await uploadReference(deps, project, await readReference(chosen))
           original = {artifactId:uploaded.artifactID, sha256:uploaded.sha256}
         } else {
           const group = await readImage(call, project, source.taskId)
           original = group.outputs.find(o => 'index' in o && o.index === source.index && o.sha256 === source.sha256)
         }
-        if (!original || hashes.has(original.sha256)) throw Error('REFERENCE_MISMATCH')
+        if (!original || !fixedID.test(original.artifactId) || hashes.has(original.sha256)) throw Error('REFERENCE_MISMATCH')
         hashes.add(original.sha256)
         ids.push(original.artifactId)
       }

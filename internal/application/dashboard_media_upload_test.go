@@ -19,6 +19,16 @@ type mediaUploadGateway struct {
 }
 
 func (g *mediaUploadGateway) CallVerified(_ context.Context, name string, args map[string]any, p project.Principal, scope string) (any, int, error) {
+	if name == "project.creation_space" {
+		if scope != "" || !p.Valid() || len(args) != 1 || args["action"] != "lookup" {
+			g.t.Fatal("wrong lookup")
+		}
+		pid := g.in.Source.ProjectID
+		if g.state == "wrongSpace" {
+			pid = uuid.Must(uuid.NewV7()).String()
+		}
+		return map[string]any{"structuredContent": map[string]any{"state": "ready", "project_id": pid}}, 200, nil
+	}
 	key, id := "project_id", g.in.Source.ProjectID
 	if g.in.Source.WorldDraftID != "" {
 		key, id = "world_draft_id", g.in.Source.WorldDraftID
@@ -59,14 +69,24 @@ func (g *mediaUploadGateway) CallVerified(_ context.Context, name string, args m
 }
 
 func TestDashboardMediaUploadRecovery(t *testing.T) {
-	for _, app := range []string{"project", "tela"} {
+	for _, app := range []string{"project", "tela", "image-mcp", "video-mcp"} {
 		t.Run(app, func(t *testing.T) { checkDashboardMediaUploadRecovery(t, app) })
 	}
 }
 func checkDashboardMediaUploadRecovery(t *testing.T, app string) {
-	for _, state := range []string{"hit", "pending", "ambiguous", "ready", "prepared", "badPath", "revoked", "wrongApp"} {
+	states := []string{"hit", "pending", "ambiguous", "ready", "prepared", "badPath", "revoked", "wrongApp"}
+	creation := app == "image-mcp" || app == "video-mcp"
+	if creation {
+		states = append(states, "wrongSpace", "wrongType", "tooLarge", "wrongGrant")
+	}
+	for _, state := range states {
 		t.Run(state, func(t *testing.T) {
 			f, _, source, stub, data := uploadFixture(t)
+			if creation && state != "wrongGrant" {
+				capability := strings.TrimSuffix(app, "-mcp") + ".creation"
+				source.binding.Grants = append(source.binding.Grants, capability)
+				source.binding.Declaration.Dashboard.OptionalCapabilities = []string{capability}
+			}
 			source.binding.AppID = app
 			if state == "wrongApp" {
 				source.binding.AppID = "world"
@@ -82,6 +102,19 @@ func checkDashboardMediaUploadRecovery(t *testing.T, app string) {
 			g.in.Mode = "prepare_media"
 			g.in.MIME = "image/png"
 			g.in.Source = project.Source{Kind: "user_import", ProjectID: uuid.Must(uuid.NewV7()).String()}
+			if state == "wrongType" {
+				g.in.MIME = "video/mp4"
+			}
+			if state == "tooLarge" {
+				g.in.Size = 21 << 20
+			}
+			if state == "wrongSpace" || state == "wrongType" || state == "tooLarge" || state == "wrongGrant" {
+				out := f.service.PrepareContentUpload(ctx, "test-session", session, g.in, g)
+				if out.Status == 200 || g.prepares != 0 {
+					t.Fatal(out.Status, g.prepares)
+				}
+				return
+			}
 			if state == "ready" {
 				g.stored = true
 			}

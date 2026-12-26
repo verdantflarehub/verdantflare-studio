@@ -54,6 +54,25 @@ func mediaUploadReceipt(raw []byte, in DashboardUploadRequest, commit bool) (das
 	return v, false
 }
 
+func mediaCapability(app string) string {
+	switch app {
+	case "image-mcp":
+		return "image.creation"
+	case "video-mcp":
+		return "video.creation"
+	}
+	return "artifact.write"
+}
+
+func ownCreationSpace(ctx context.Context, g DashboardContentGateway, p project.Principal, id string) bool {
+	raw, status := verifiedUploadCall(ctx, g, p, "project.creation_space", map[string]any{"action": "lookup"})
+	var space struct {
+		State     string `json:"state"`
+		ProjectID string `json:"project_id"`
+	}
+	return status == 200 && json.Unmarshal(raw, &space) == nil && space.State == "ready" && space.ProjectID == id
+}
+
 // Re-prepare on PUT with the original write key. Neither upload IDs nor
 // Station paths are accepted from the browser or returned to it.
 func (d *Dashboards) mediaUpload(ctx context.Context, token, session string, in DashboardUploadRequest, body io.Reader, g DashboardContentGateway) Result {
@@ -64,11 +83,16 @@ func (d *Dashboards) mediaUpload(ctx context.Context, token, session string, in 
 	if _, err = DecodeDashboardUpload(bytes.NewReader(raw)); err != nil {
 		return Error(400, "INVALID_CONTENT_REQUEST")
 	}
-	ctx, actor, launch, out := d.contentBeginCapability(ctx, token, session, "artifact.write")
+	ctx, actor, launch, out := d.contentBeginForApp(ctx, token, session, mediaCapability)
 	if out.Status != 200 {
 		return out
 	}
-	if launch.AppID == "tela" {
+	creation := mediaCapability(launch.AppID) != "artifact.write"
+	if creation {
+		if in.Source.Kind != "user_import" || !project.ValidID(in.Source.ProjectID) || in.Size <= 0 || in.Size > 20<<20 || (in.MIME != "image/png" && in.MIME != "image/jpeg" && in.MIME != "image/webp") {
+			return contentFailure(403, out.RequestID)
+		}
+	} else if launch.AppID == "tela" {
 		if uploadApp(in.Source) != "project" || !telaMIME(in.MIME) || in.Size > 128<<20 {
 			return contentFailure(403, out.RequestID)
 		}
@@ -76,12 +100,15 @@ func (d *Dashboards) mediaUpload(ctx context.Context, token, session string, in 
 		return contentFailure(403, out.RequestID)
 	}
 	p := project.Principal{OrganizationID: actor.OrganizationID, SubjectID: actor.UserID, RequestID: out.RequestID}
+	if creation && !ownCreationSpace(ctx, g, p, in.Source.ProjectID) {
+		return contentFailure(403, out.RequestID)
+	}
 	check := func() Result {
-		_, current, app, r := d.contentBeginCapability(ctx, token, session, "artifact.write")
+		_, current, app, r := d.contentBeginForApp(ctx, token, session, mediaCapability)
 		if r.Status != 200 {
 			return r
 		}
-		if current.OrganizationID != p.OrganizationID || current.UserID != p.SubjectID || app.AppID != launch.AppID {
+		if current.OrganizationID != p.OrganizationID || current.UserID != p.SubjectID || app.AppID != launch.AppID || creation && !ownCreationSpace(ctx, g, p, in.Source.ProjectID) {
 			return contentFailure(403, out.RequestID)
 		}
 		return out

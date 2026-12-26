@@ -332,3 +332,34 @@ test('fixed media receipts without mode cannot substitute a version or a downloa
     {...valid, content_ref:{}}, {...valid, content_path:'/studio/media/'+'1'.repeat(64)+'/'+'2'.repeat(64)+'/original-v1'},
   ]) await assert.rejects(call(bad),{code:'INVALID_CONTENT_RESPONSE'})
 })
+
+test('creation upload sends raw bytes only on the prepared session, and never replays PUT', async () => {
+  const meta = {mode:'prepare_media',write_id:installationId,source:{kind:'user_import',project_id:installationId},
+    size:3,mime:'image/png',sha256:'a'.repeat(64)} as const
+  const bytes = new Uint8Array([1,2,3]).buffer
+  const path = '/studio/dashboards/' + sessionId + '/uploads/' + installationId
+  for (const state of ['prepared','changed','foreign','hit','lost']) {
+    let puts = 0, checks = 0
+    const client = createDashboardWebClient('https://studio.invalid', async (url,init) => {
+      if (init?.method === 'POST') {
+        assert.deepEqual(JSON.parse(String(init.body)),meta)
+        if (state === 'hit') return json({status:'hit'})
+        return json({status:'prepared',content_path:state === 'foreign' ? 'https://other.invalid'+path : path})
+      }
+      puts++
+      assert.equal(String(url),'https://studio.invalid'+path)
+      assert.equal(init?.method,'PUT')
+      assert.equal(init?.redirect,'error')
+      assert.equal(init?.credentials,'same-origin')
+      assert.equal(init?.body,bytes)
+      assert.equal(new Headers(init?.headers).get('X-Artifact-Metadata'),JSON.stringify(meta))
+      if (state === 'lost') throw Error('lost')
+      return json({status:'hit'})
+    })
+    const result = client.writeReference(async () => ++checks > 1 && state === 'changed' ? installationId : sessionId,
+      meta,bytes,new AbortController().signal)
+    if (['changed','foreign','lost'].includes(state)) await assert.rejects(result)
+    else assert.deepEqual(await result,{status:'hit'})
+    assert.equal(puts,state === 'prepared' || state === 'lost' ? 1 : 0)
+  }
+})

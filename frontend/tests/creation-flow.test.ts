@@ -11,7 +11,7 @@ const prompt = '  雨后街道  '
 const imageId = 'imgtask-1234567890abcdef'
 const videoId = 'vec-20261201000000-0012'
 const imageArtifact = 'art-1234567890abcdef'
-const videoArtifact = 'art_' + 'b'.repeat(32)
+const videoArtifact = 'vfa1_' + uuid()
 const hash = 'd'.repeat(64)
 const local = new File([new TextEncoder().encode('fixture')], 'private.png')
 const image = { action: 'submit', intentId, path: 'moss-image', model: 'moss-image-sft-int8-convrot',
@@ -27,7 +27,6 @@ function fixture(medium: 'image' | 'video' = 'image') {
   const task = medium === 'image' ? imageId : videoId
   let state = 'absent'
   let key = ''
-  let stored: Row
   const overrides: Record<string, (args: Row) => unknown> = {}
   async function call(name: string, args: Row, id?: string) {
     calls.push([name, structuredClone(args), id])
@@ -38,26 +37,6 @@ function fixture(medium: 'image' | 'video' = 'image') {
       return state === 'ready' ? { state, project_id: project } : { state }
     }
     if (name.endsWith('.list')) return { tasks: [], total: 0 }
-    if (name.endsWith('.import_prepare')) {
-      stored = { ...args, import_id: 'imp_' + 'a'.repeat(32), source_verification: 'local_bytes',
-        status: 'uploading', chunk_max_bytes: 4, offset: 0 }
-      return stored
-    }
-    if (name.endsWith('.import_chunk')) {
-      const bytes = Uint8Array.from(atob(args.content_base64), c => c.charCodeAt(0))
-      assert.equal(args.sha256, await digest(bytes.buffer))
-      assert.equal(args.offset, stored.offset)
-      stored.offset += bytes.byteLength
-      return stored
-    }
-    if (name.endsWith('.import_commit')) {
-      stored.status = 'committed'
-      stored.artifact = { project_id: project, artifact_id: medium === 'image' ? imageArtifact : videoArtifact,
-        sha256: stored.sha256, media_type: 'image/png', operation: medium + '.import',
-        size: stored.size, size_bytes: stored.size, filename: stored.filename }
-      return stored
-    }
-    if (name.endsWith('.import_status')) return stored
     if (name === 'video.preflight') return {
       status: 'validated', operator_app_id: 'video-engine-cluster', wake_on_task: true, submission_lookup: true,
       prompt: prompt.trim(), input_digest: 'sha256:' + hash,
@@ -67,7 +46,7 @@ function fixture(medium: 'image' | 'video' = 'image') {
     }
     if (name.endsWith('.create')) {
       key = args.idempotency_key
-      assert.ok([...data.values()][0].includes(key))
+      assert.ok([...data.entries()].some(([k,v]) => k.startsWith('vf.creation.v1:') && v.includes(key)))
       return { task_id: task, status: 'queued' }
     }
     if (name.endsWith('.status') || name.endsWith('.cancel')) {
@@ -78,6 +57,14 @@ function fixture(medium: 'image' | 'video' = 'image') {
   }
 
   const deps = {
+    async writeReference(meta: Row, bytes: ArrayBuffer) {
+      assert.equal(meta.source.project_id,project)
+      assert.equal(meta.sha256,await digest(bytes))
+      assert.equal(meta.size,bytes.byteLength)
+      assert.equal(meta.mime,'image/png')
+      if (overrides.write) return overrides.write(meta)
+      return {status:'hit',artifact_id:videoArtifact,sha256:meta.sha256,size:meta.size,mime:meta.mime}
+    },
     context, storage: { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => data.set(k,v) },
     call, space: creationSpaceClient(call, async () => []), uuid, pick: async () => local,
     lock: async <T,>(_: string, op: () => Promise<T>) => op(),
@@ -103,7 +90,7 @@ test('image: selected candidate is checked on a new browser and only edit uses t
   for (const edit of [true,false]) {
     const f=fixture()
     await f.deps.space.beginWrite()
-    const other = 'art-0000000000000003'
+    const other = 'vfa1_' + project
     const sha = '3'.repeat(64)
     const group = {project_id:project,task_id:imageId,artifact_id:imageArtifact,sha256:hash,received_count:2,
       outputs:[{index:0,artifact_id:imageArtifact,sha256:hash,size_bytes:42},{index:2,artifact_id:other,sha256:sha,size_bytes:38}]}
@@ -207,7 +194,7 @@ test('image: only user submission ensures, exact key survives reload; cancellati
   assert.deepEqual(submitted, { project_id: project, engine: image.path, model: image.model,
     prompt, aspect_ratio: '16:9', resolution: '1k', wait_seconds: 0, idempotency_key: submitted.idempotency_key })
   assert.match(submitted.idempotency_key, /^[a-f0-9-]{36}:[a-f0-9]{64}$/)
-  assert.ok(![...data.values()][0].includes(prompt))
+  assert.ok(![...data.entries()].find(([k])=>k.startsWith('vf.creation.v1:'))![1].includes(prompt))
   await assert.rejects(op(image), /ALREADY_SUBMITTED/)
   await op({ action: 'status', intentId })
   const result = await op({ action: 'cancel', intentId })
@@ -224,7 +211,7 @@ test('lost response: readonly recovery checks exact project and business key; no
   const { op, overrides, calls, data, context } = fixture()
   overrides['image.create'] = () => { throw new Error('network') }
   await assert.rejects(op(image), /RECEIPT_UNKNOWN/)
-  const saved = JSON.parse([...data.values()][0])[0]
+  const saved = JSON.parse([...data.entries()].find(([k])=>k.startsWith('vf.creation.v1:'))![1])[0]
   assert.equal(saved.taskId, undefined)
   await assert.rejects(op({ action: 'recover', intentId }), /MISMATCH/)
   overrides['image.status'] = args => ({ ...args, task_id: imageId, status: 'completed' })
@@ -258,7 +245,7 @@ test('video: host-selected reference, preflight and create use identical inputs;
   assert.deepEqual(args, preflight)
   assert.equal(args.references.images[0].artifact_id, videoArtifact)
   assert.equal(JSON.stringify(calls).includes('private.png'), false)
-  assert.equal(calls.filter(([name]) => name === 'video.import_chunk').length, 2)
+  assert.equal(calls.filter(([name]) => name.includes('.import_')).length, 0)
   overrides['video.result'] = () => ({
     project_id: project, task_id: videoId, video_task_id: videoId, artifact_id: 'vfa1_' + intentId,
     status: 'succeeded', media: { duration_ms: 5167, mime: 'video/mp4', size: 128, sha256: hash }
@@ -270,7 +257,7 @@ test('video: host-selected reference, preflight and create use identical inputs;
   overrides['video.result'] = () => final
   assert.deepEqual(await op({action:'result', intentId}),
     {taskId:videoId, outputs:[{artifactId:final.artifact_id,sha256:hash}]})
-  for (const change of [{artifact_id:videoArtifact}, {output_artifact_id:'vfa1_' + project},
+  for (const change of [{artifact_id:'art_'+'b'.repeat(32)}, {output_artifact_id:'vfa1_' + project},
     {media:{...final.media, size:0}}, {media:{...final.media, mime:'image/png'}}, {video_task_id:'other'}]) {
     overrides['video.result'] = () => ({...final, ...change})
     await assert.rejects(op({action:'result',intentId}), /RESULT_MISMATCH|UNVERIFIED_ARTIFACT/)
@@ -301,7 +288,7 @@ test('a verified MOSS handoff feeds H3 once; lost response recovery never import
   }
   overrides['video.create'] = () => { throw new Error('network lost') }
   await assert.rejects(op({ ...video, reference: { source: 'moss', taskId: imageId, sha256: hash } }), /RECEIPT_UNKNOWN/)
-  const saved = JSON.parse([...data.values()][0])[0]
+  const saved = JSON.parse([...data.entries()].find(([k])=>k.startsWith('vf.creation.v1:'))![1])[0]
   overrides['video.status'] = args => {
     assert.deepEqual(args, { project_id: project, idempotency_key: saved.key })
     return { ...args, task_id: videoId, video_task_id: videoId, status: 'warming' }
@@ -323,7 +310,7 @@ test('schema, service readiness and preflight failures all prevent generation', 
   const { op, calls, overrides } = fixture('video')
   overrides['video.preflight'] = () => ({ status: 'validated', resolved_output: {}, reference_mapping: [] })
   await assert.rejects(op(video), /PREFLIGHT_MISMATCH/)
-  overrides['video.import_status'] = () => ({ status: 'committed', project_id: 'other' })
+  overrides.write = () => ({ status: 'committed', project_id: 'other' })
   await assert.rejects(op(video), /REFERENCE_MISMATCH/)
   assert.equal(calls.some(([name]) => name === 'video.create'), false)
 })
@@ -368,4 +355,50 @@ test('malformed storage, failed lookup or stale project never dispatch create', 
   overrides['project.creation_space'] = () => ({ error: 'offline' })
   await assert.rejects(op(image))
   assert.equal(calls.some(([name]) => name.endsWith('.create')), false)
+})
+
+test('lost upload receipt keeps the write ID across rename and never submits on uncertain state', async () => {
+  const { op, calls, overrides, deps, data } = fixture('video')
+  const ids: string[] = []
+  let serial = 20
+  deps.uuid = () => project.slice(0,-2) + (++serial)
+  overrides.write = meta => {
+    ids.push(meta.write_id)
+    if (ids.length === 1) throw Error('lost')
+    if (ids.length <= 3) return {status:ids.length === 2 ? 'pending' : 'ambiguous'}
+    return {status:'hit',artifact_id:videoArtifact,sha256:meta.sha256,size:meta.size,mime:meta.mime}
+  }
+  await assert.rejects(op(video), /lost/)
+  deps.pick = async () => new File([local],'renamed.PNG')
+  for (let i = 0; i < 2; i++) await assert.rejects(op(video), /REFERENCE_NOT_READY/)
+  assert.equal(calls.some(([n]) => n.startsWith('video.')),false)
+  await op(video)
+  assert.equal(new Set(ids).size,1)
+  assert.equal(calls.filter(([n]) => n === 'video.create').length,1)
+  assert.doesNotMatch(JSON.stringify([...data]), /private|renamed|fixture/)
+  deps.context.userId = 'other'
+  await op(video)
+  assert.notEqual(ids[4],ids[0])
+})
+
+test('invalid fixed receipts cannot reach preflight', async () => {
+  const {op, overrides, calls} = fixture('video')
+  for (const patch of [{size:99},{sha256:hash},{mime:'image/jpeg'},{artifact_id:imageArtifact},{upload_id:project}]) {
+    overrides.write = m => ({status:'hit',artifact_id:videoArtifact,sha256:m.sha256,size:m.size,mime:m.mime,...patch})
+    await assert.rejects(op(video), /REFERENCE_MISMATCH/)
+  }
+  assert.equal(calls.some(([n]) => n.startsWith('video.')),false)
+})
+
+test('image to video uses one selected first frame without a tail', async () => {
+  const {deps, op, calls} = fixture('video')
+  const options = await deps.catalog()
+  options[0].mode = 'image_to_video'
+  deps.catalog = async () => options
+  await op(video)
+  for (const tool of ['video.preflight','video.create']) {
+    const args = calls.find(([name]) => name === tool)![1]
+    assert.equal(args.mode,'image_to_video')
+    assert.deepEqual(args.references,{images:[{artifact_id:videoArtifact,purpose:'first_frame'}]})
+  }
 })

@@ -1,3 +1,4 @@
+import type { ReferenceWriter } from '../platform/creation-reference'
 import { validateLaunch } from './launch.ts'
 import type { LaunchPolicy } from './launch'
 import type { AppContext, AppRequest, AppResponse, DashboardLaunch, Json } from './types'
@@ -95,7 +96,7 @@ export function createDashboardWebClient(
       if (extraHeaders) Object.assign(headers, extraHeaders)
       const response = await fetcher(new URL(path, base).href, { method, credentials: 'same-origin', cache: 'no-store',
         redirect: 'error', signal, headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: body instanceof ArrayBuffer ? body : body === undefined ? undefined : JSON.stringify(body),
       })
       // A gateway can return a plain-text denial. Never retry it as a network
       // failure during a host session check, or reinterpret an App response.
@@ -211,6 +212,16 @@ export function createDashboardWebClient(
     request(sessionId: string, input: AppRequest, signal?: AbortSignal): Promise<AppResponse> {
       const extraHeaders = resolveIncludeNsfw() ? { 'X-VF-Include-NSFW': '1' } : undefined
       return call(sessionPath(sessionId) + '/requests', 'POST', input, signal, extraHeaders)
+    },
+    async writeReference(inspect: () => Promise<string>, intent: Parameters<ReferenceWriter>[0], bytes: ArrayBuffer, signal: AbortSignal) {
+      const sid = await inspect()
+      const receipt = await this.capability(sid, 'artifact.write', intent, signal)
+      if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) || receipt.status !== 'prepared') return receipt
+      if (await inspect() !== sid) return failure('CONTEXT_CHANGED')
+      const response = await call(sessionPath(sid) + '/uploads/' + intent.write_id, 'PUT', bytes, signal,
+        { 'Content-Type': 'application/octet-stream', 'X-Artifact-Metadata': JSON.stringify(intent) })
+      if (response.status !== 200) return failure(codeFrom(response.data))
+      return response.data
     },
     async capability(sessionId: string, name: string, input: Json, signal?: AbortSignal): Promise<Json> {
       if (name !== 'image.result.read' && name !== 'artifact.read' && name !== 'artifact.write' && name !== 'workspace.local') return failure('CAPABILITY_UNAVAILABLE')

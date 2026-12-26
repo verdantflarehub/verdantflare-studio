@@ -196,11 +196,15 @@ function createDashboardBinding(opened: OpenedDashboard) {
     onFatalError: cause => failDashboardAfterSessionError(cause),
   })
   const now = () => Math.max(opened.policy.now?.() ?? -Infinity, Number.isFinite(client!.now()) ? client!.now() : -Infinity)
-  async function authorizeCapability(capability: string, signal: AbortSignal) {
+  async function inspectCapability(capability: string, signal: AbortSignal) {
     const current = await recovery.runOperation(sid => client!.inspect(sid, opened.launch.installationId, signal), signal)
     if (['userId', 'organizationId', 'stationId', 'appId', 'installationId', 'contextRevision'].some(key =>
       current.context[key as keyof typeof current.context] !== opened.context[key as keyof typeof opened.context])) throw new Error('CONTEXT_CHANGED')
     if (!current.launch.grantedCapabilities.includes(capability)) throw new Error('CAPABILITY_DENIED')
+    return current.launch.dashboardSessionId
+  }
+  async function authorizeCapability(capability: string, signal: AbortSignal) {
+    await inspectCapability(capability, signal)
   }
   const pickedImages = new Map<string, File>()
   const files = createFileAccess({ now, get expiresAt() { return recovery.expiresAt() }, authorize: authorizeCapability })
@@ -253,7 +257,8 @@ function createDashboardBinding(opened: OpenedDashboard) {
         }
         return callDashboardCreation(name, input, opened.context, signal,
           () => authorizeCapability(name, signal), () => pickCreationReference(signal, name === 'speech.creation'), pickedImages,
-          () => pickCreationImages(signal))
+          () => pickCreationImages(signal),
+          (intent, bytes) => client!.writeReference(() => inspectCapability(name, signal), intent, bytes, signal))
       }
       if (name === 'workspace.local' && new URLSearchParams(location.search).get('host') !== 'desktop') throw new Error('DESKTOP_REQUIRED')
       if (name !== 'navigation.openApp') return recovery.runOperation(sid => client!.capability(sid, name, input, signal), signal)

@@ -118,8 +118,6 @@ export async function readCreationCatalog(
   const fields = (image ? [operation] : [operation, 'video.preflight'])
     .filter(name => tools.has(name)).map(name => row(tools.get(name)?.properties))
   const editFields = row(tools.get('image.edit')?.properties)
-  const imageInputs = image && ['prepare', 'chunk', 'status', 'commit'].every(op =>
-    acceptsString(row(tools.get('image.import_' + op)?.properties).project_id))
   const result: CreationCandidate[] = []
   for (const item of items.map(row)) {
     const path = text(image ? item.engine : item.route)
@@ -204,7 +202,7 @@ export async function readCreationCatalog(
           const referencesAllowed = capabilities.includes('reference_to_image') || specific.accepts_reference_artifacts === true
           imageOptions.maxImages = referencesAllowed && fields[0]?.reference_artifact_ids &&
             !(path === 'apimart' && model === 'midjourney-v9') ? count : 0
-          if (canEdit && !nativeMJ && count > 0 && imageInputs &&
+          if (canEdit && !nativeMJ && count > 0 &&
               ['project_id','idempotency_key','engine','model','source_artifact_id','prompt'].every(k => acceptsString(editFields[k]))) {
             imageOptions.edit = {
               scene: sceneEdit, inheritAspect: path === 'grok',
@@ -232,10 +230,8 @@ export async function readCreationCatalog(
           seconds, referenceCount: references, personalBlockers: reasons,
           ...(nativeMJ && specific.native_candidates === 4
             ? { nativeCandidates: 4 } : {}),
-          acceptsUpload: (image ? (capabilities.includes('reference_to_image') || specific.accepts_reference_artifacts === true) &&
-            Number(maximum) >= 1 : references === 1) &&
-            ['prepare', 'chunk', 'status', 'commit'].every(op =>
-              acceptsString(row(tools.get(medium + '.import_' + op)?.properties).project_id))
+          acceptsUpload: image ? Number(imageOptions.maxImages) > 0 :
+            references === 1 && fields.length === 2 && fields.every(f => !!f.references)
         })
       }
     }

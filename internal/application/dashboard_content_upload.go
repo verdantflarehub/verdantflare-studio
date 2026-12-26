@@ -103,10 +103,14 @@ func DecodeDashboardUpload(body io.Reader) (DashboardUploadRequest, error) {
 }
 
 func uploadCall(ctx context.Context, gateway DashboardContentGateway, p project.Principal, args map[string]any) (json.RawMessage, int) {
+	return verifiedUploadCall(ctx, gateway, p, "artifact.write", args)
+}
+
+func verifiedUploadCall(ctx context.Context, gateway DashboardContentGateway, p project.Principal, tool string, args map[string]any) (json.RawMessage, int) {
 	if gateway == nil {
 		return nil, 503
 	}
-	value, status, err := gateway.CallVerified(ctx, "artifact.write", args, p, "")
+	value, status, err := gateway.CallVerified(ctx, tool, args, p, "")
 	if err != nil || status != 200 {
 		if status == 200 {
 			status = 503

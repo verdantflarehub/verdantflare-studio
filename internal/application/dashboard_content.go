@@ -121,6 +121,10 @@ func (d *Dashboards) contentBegin(ctx context.Context, token, sessionID string) 
 }
 
 func (d *Dashboards) contentBeginCapability(ctx context.Context, token, sessionID, capability string) (context.Context, dashboard.Actor, dashboard.Launch, Result) {
+	return d.contentBeginForApp(ctx, token, sessionID, func(string) string { return capability })
+}
+
+func (d *Dashboards) contentBeginForApp(ctx context.Context, token, sessionID string, required func(string) string) (context.Context, dashboard.Actor, dashboard.Launch, Result) {
 	ctx, actor, result := d.begin(ctx, token)
 	if result.Status != 200 {
 		return ctx, actor, dashboard.Launch{}, result
@@ -130,7 +134,7 @@ func (d *Dashboards) contentBeginCapability(ctx context.Context, token, sessionI
 	if err != nil {
 		return ctx, actor, launch, dashboardError(err, result.RequestID)
 	}
-	if !slices.Contains(launch.GrantedCapabilities, capability) {
+	if !slices.Contains(launch.GrantedCapabilities, required(launch.AppID)) {
 		return ctx, actor, launch, dashboardError(dashboard.ErrDenied, result.RequestID)
 	}
 	return ctx, actor, launch, result
