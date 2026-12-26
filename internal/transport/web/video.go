@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/verdantflarehub/verdantflare-studio/internal/application"
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
+	"github.com/verdantflarehub/verdantflare-studio/internal/strictjson"
 	"github.com/verdantflarehub/verdantflare-studio/internal/videotitle"
 )
 
@@ -123,6 +124,10 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 			s.setCachedMCPAuth(token, admin, &principal)
 		}
 	}
+	if path == "/api/artifacts/import" {
+		c.JSON(http.StatusGone, gin.H{"error": "artifact_id_required", "code": "ARTIFACT_ID_REQUIRED"})
+		return
+	}
 	upstream, err := url.Parse(cfg.URL)
 	if err != nil || upstream.Host == "" || (upstream.Scheme != "http" && upstream.Scheme != "https") || upstream.User != nil || cfg.Token == "" {
 		c.Status(503)
@@ -145,6 +150,15 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 		}
 	}
 	if c.Request.Method == "POST" {
+		if path == "/api/tasks" {
+			body, readErr := strictjson.ReadValue(req.Body, 65536)
+			if readErr != nil || c.Request.URL.RawQuery != "" || c.Request.URL.ForceQuery || !validVideoSubmission(body) {
+				c.Status(400)
+				return
+			}
+			req.Body = io.NopCloser(bytes.NewReader(body))
+			req.ContentLength = int64(len(body))
+		}
 		if strings.HasSuffix(path, "/title") {
 			body, readErr := io.ReadAll(req.Body)
 			if readErr != nil || c.Request.URL.RawQuery != "" || !videotitle.ValidBody(body) {
@@ -212,4 +226,85 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 		return
 	}
 	_, _ = io.Copy(c.Writer, resp.Body)
+}
+
+// Validate the management form before forwarding its JSON to Video.
+// The workflow adapter owns the model-specific parameter schema.
+func validVideoSubmission(body []byte) bool {
+	var args map[string]json.RawMessage
+	if json.Unmarshal(body, &args) != nil || args == nil {
+		return false
+	}
+	for key, value := range args {
+		switch key {
+		case "project_id", "idempotency_key", "title", "model", "route", "prompt", "duration_seconds", "aspect_ratio", "quality_profile", "mode", "resolution", "channel_account_id":
+			if value[0] == '{' || value[0] == '[' {
+				return false
+			}
+		case "postprocess":
+			var stages map[string]map[string]string
+			if json.Unmarshal(value, &stages) != nil {
+				return false
+			}
+			for stage, params := range stages {
+				switch stage {
+				case "interpolate":
+					if len(params) != 1 || params["profile"] != "rife_2x" {
+						return false
+					}
+				case "regenerate_2k":
+					for k, v := range params {
+						if !(k == "profile" && v == "open_h3_2k_ic" || k == "grid_mode" && (v == "budget_1440p" || v == "exact_2x")) {
+							return false
+						}
+					}
+				default:
+					return false
+				}
+			}
+		case "workflow_params":
+			if string(value) == "null" {
+				continue
+			}
+			var model string
+			var slots map[string]any
+			if json.Unmarshal(args["model"], &model) != nil || !strings.HasPrefix(model, "comfyui:") || json.Unmarshal(value, &slots) != nil {
+				return false
+			}
+			for k, v := range slots {
+				switch x := v.(type) {
+				case bool, float64:
+				case string:
+					if strings.Contains(x, "://") || strings.HasPrefix(x, "data:") || strings.HasPrefix(x, "art_") {
+						return false
+					}
+				default:
+					return false
+				}
+				switch strings.ToLower(k) {
+				case "content_ref", "source_url", "url", "content_base64", "base64", "bytes", "file_path", "download_path":
+					return false
+				}
+			}
+		case "references":
+			var refs map[string][]map[string]string
+			if json.Unmarshal(value, &refs) != nil || refs == nil {
+				return false
+			}
+			for kind, items := range refs {
+				if items == nil || kind != "images" && kind != "videos" && kind != "audios" {
+					return false
+				}
+				for _, item := range items {
+					id, ok := strings.CutPrefix(item["artifact_id"], "vfa1_")
+					if len(item) != 2 || !ok || !project.ValidID(id) || strings.TrimSpace(item["purpose"]) == "" {
+						return false
+					}
+				}
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }

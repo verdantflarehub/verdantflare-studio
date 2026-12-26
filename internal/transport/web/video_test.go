@@ -97,6 +97,34 @@ func TestVideoIsolation(t *testing.T) {
 		}
 	}
 
+	for _, prefix := range []string{"/apps/video", "/studio/apps/video"} {
+		fixed := "vfa1_" + id()
+		for _, tc := range []struct {
+			path, body string
+			status     int
+		}{
+			{"/api/artifacts/import", `{"source_url":"https://example.invalid"}`, 410},
+			{"/api/tasks", `{"source_url":"https://example.invalid"}`, 400},
+			{"/api/tasks", `{"references":{"images":[{"artifact_id":"art_private","purpose":"identity"}]}}`, 400},
+			{"/api/tasks", `{"references":{"images":[{"artifact_id":"` + fixed + `","purpose":"first_frame","content_base64":"bad"}]}}`, 400},
+			{"/api/tasks", `{"postprocess":{"interpolate":{"profile":"rife_2x","url":"bad"}}}`, 400},
+			{"/api/tasks", `{"model":"comfyui:test","workflow_params":{"image":{"content_ref":"bad"}}}`, 400},
+			{"/api/tasks", `{"model":"comfyui:test","workflow_params":{"first_frame":"` + fixed + `"}}`, 200},
+			{"/api/tasks", `{"references":{},"references":{}}`, 400},
+			{"/api/tasks", `{"references":{"images":[{"artifact_id":"` + fixed + `","purpose":"first_frame"}]}}`, 200},
+		} {
+			before := calls
+			r := httptest.NewRequest("POST", prefix+tc.path, strings.NewReader(tc.body))
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Origin", "https://studio.example")
+			r.AddCookie(cookie)
+			out := httptest.NewRecorder()
+			router.ServeHTTP(out, r)
+			if out.Code != tc.status || (calls != before) != (tc.status == 200) {
+				t.Fatalf("%s: %d upstream %d", tc.path, out.Code, calls-before)
+			}
+		}
+	}
 	if call("GET", "/apps/video/api/dashboard", "", nil).Code != 401 {
 		t.Fatal("anonymous data access")
 	}
