@@ -380,6 +380,11 @@ func TestBusinessMediaReplies(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&call); err != nil {
 				t.Error(err)
 			}
+			if videoFileTool(call.Params.Name) {
+				data["project_id"] = projectID
+				data["status"] = "succeeded"
+				data["media"] = map[string]any{"mime": "video/mp4", "size": 42, "sha256": strings.Repeat("a", 64), "url": "private"}
+			}
 			if operatorTaskTool(call.Params.Name) {
 				data["project_id"] = projectID
 				data["status"] = "succeeded"
@@ -400,7 +405,19 @@ func TestBusinessMediaReplies(t *testing.T) {
 		for _, name := range append(strings.Fields("video.generate video.preflight video.depth.preview videoh3.generate h3motion.result videolipsync.sync image.capabilities imagemoss.generate imagesr.upscale facefusion.swap music.result music.mix.master music3.generate acestep.generate uvr5.separate indextts2.synthesize cosyvoice3.synthesize"), worldMediaCases...) {
 			domain, _, _ := strings.Cut(name, ".")
 			g.services[domain] = ServiceRegistration{Domain: domain, Endpoint: peer.URL, Tools: []ToolDefinition{{Name: name}}}
-			result, status, err := g.call(t.Context(), name, nil, nil)
+			var args map[string]any
+			if videoFileTool(name) {
+				if _, status, _ := g.call(t.Context(), name, nil, nil); status != 400 {
+					t.Error("missing task accepted", name)
+				}
+				args = map[string]any{"video_task_id": "one"}
+				if !failed {
+					if _, _, err := g.call(t.Context(), name, map[string]any{"video_task_id": "other"}, nil); err == nil {
+						t.Error("wrong video task accepted", name)
+					}
+				}
+			}
+			result, status, err := g.call(t.Context(), name, args, nil)
 			raw, _ := json.Marshal(result)
 			expected := fixed
 			if failed {

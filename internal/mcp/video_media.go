@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 	"strings"
 )
 
@@ -15,6 +16,10 @@ func legacyVideoImport(name string) bool {
 }
 
 func validVideoArguments(name string, args map[string]any) bool {
+	if videoFileTool(name) && name != "video.result" {
+		task, _ := args["video_task_id"].(string)
+		return len(args) == 1 && videoTaskID.MatchString(task)
+	}
 	switch name {
 	case "video.shot_preview", "video.shot_generate":
 		return validBusinessMedia(args, "video-shot")
@@ -40,12 +45,23 @@ func validVideoArguments(name string, args map[string]any) bool {
 	return true
 }
 
-func videoReadTool(name string) bool {
+func videoFileTool(name string) bool {
 	switch name {
-	case "video.status", "video.cancel", "video.list", "video.result":
+	case "video.result", "video.depth.result", "video.interpolate.result", "video.regenerate_2k.result",
+		"video.lipsync.result", "video.lipsync.preview", "video.character_swap.result", "video.character_swap.preview", "video.motion_transfer.preview",
+		"video.sr.result", "video.sr.preview", "video.h3.latent.upscale.result", "video.h3.latent.upscale.preview",
+		"video.depth.preview", "video.interpolate.preview", "video.regenerate_2k.preview":
 		return true
 	}
 	return false
+}
+
+func videoReadTool(name string) bool {
+	switch name {
+	case "video.status", "video.cancel", "video.list":
+		return true
+	}
+	return videoFileTool(name)
 }
 
 // Older peers can duplicate private transport data in the text reply.
@@ -69,11 +85,11 @@ func videoReadResult(name string, args map[string]any, projectID string, raw jso
 			data["reference_mapping"] = refs
 		}
 	}
-	if name == "video.result" {
+	if videoFileTool(name) {
 		switch {
 		case reply.IsError:
 			data = map[string]any{"error": data["error"]}
-		case args["execution_proof_only"] == true:
+		case name == "video.result" && args["execution_proof_only"] == true:
 			proof, ok := data["execution_proof"].(map[string]any)
 			if !ok {
 				return nil, false
@@ -81,7 +97,7 @@ func videoReadResult(name string, args map[string]any, projectID string, raw jso
 			data = map[string]any{"execution_proof": proof}
 		case data["status"] == "succeeded":
 			var ok bool
-			data, ok = fixedVideoResult(args, reply.Structured, projectID)
+			data, ok = fixedVideoResult(name, args, reply.Structured, projectID)
 			if !ok {
 				return nil, false
 			}
@@ -112,7 +128,55 @@ func videoFields(data map[string]any, keys ...string) map[string]any {
 	return out
 }
 
-func fixedVideoResult(args, data map[string]any, projectID string) (map[string]any, bool) {
+var pairedVideoTask = regexp.MustCompile("^(hcs|hmt)-[0-9]{14}-[0-9]{4,}$")
+
+func fixedVideoResult(name string, args, data map[string]any, projectID string) (map[string]any, bool) {
+	task, _ := args["video_task_id"].(string)
+	if task == "" {
+		task, _ = args["task_id"].(string)
+	}
+	role := ""
+	if pairedVideoTask.MatchString(task) {
+		role = "comparison"
+		if strings.HasPrefix(task, "hcs-") {
+			role = "preview"
+		}
+	}
+	standalone := name == "video.character_swap.preview" || name == "video.motion_transfer.preview"
+	switch name {
+	case "video.character_swap.preview", "video.character_swap.result":
+		if role != "preview" {
+			return nil, false
+		}
+	case "video.motion_transfer.preview":
+		if role != "comparison" {
+			return nil, false
+		}
+	case "video.result":
+	default:
+		if role != "" {
+			return nil, false
+		}
+	}
+	for _, kind := range []string{"preview", "comparison"} {
+		_, id := data[kind+"_artifact_id"]
+		_, meta := data[kind+"_media"]
+		if id != (role == kind) || meta != (role == kind && !standalone) {
+			return nil, false
+		}
+	}
+	// A preview-only receipt uses the role-specific ID and the common media
+	// field. Normalize only for task validation, never promote it to a film.
+	if standalone {
+		if _, ok := data["artifact_id"]; ok {
+			return nil, false
+		}
+		if _, ok := data["output_artifact_id"]; ok {
+			return nil, false
+		}
+		data = videoFields(data, "task_id", "video_task_id", "project_id", "status", "error", "media", role+"_artifact_id")
+		data["artifact_id"] = data[role+"_artifact_id"]
+	}
 	fixed, _ := data["artifact_id"].(string)
 	project, _ := data["project_id"].(string)
 	requested, _ := args["project_id"].(string)
@@ -123,7 +187,29 @@ func fixedVideoResult(args, data map[string]any, projectID string) (map[string]a
 	if output, present := data["output_artifact_id"]; present && output != fixed {
 		return nil, false
 	}
-	media, _ := data["media"].(map[string]any)
+	media, ok := fixedVideoMedia(data["media"])
+	if !ok {
+		return nil, false
+	}
+	out := videoSummary(videoFields(data, "task_id", "video_task_id", "project_id", "order_id", "service", "route", "status", "artifact_id", "output_artifact_id"))
+	out["media"] = media
+	if standalone {
+		delete(out, "artifact_id")
+		out[role+"_artifact_id"] = fixed
+	} else if role != "" {
+		id, _ := data[role+"_artifact_id"].(string)
+		aux, valid := fixedVideoMedia(data[role+"_media"])
+		if !validMediaID(id) || id == fixed || !valid {
+			return nil, false
+		}
+		out[role+"_artifact_id"] = id
+		out[role+"_media"] = aux
+	}
+	return out, true
+}
+
+func fixedVideoMedia(value any) (map[string]any, bool) {
+	media, _ := value.(map[string]any)
 	digest, _ := media["sha256"].(string)
 	mime, _ := media["mime"].(string)
 	size, _ := media["size"].(json.Number)
@@ -131,9 +217,7 @@ func fixedVideoResult(args, data map[string]any, projectID string) (map[string]a
 	if err != nil || n <= 0 || !telaDigest.MatchString(digest) || (mime != "video/mp4" && mime != "video/webm") {
 		return nil, false
 	}
-	out := videoSummary(videoFields(data, "task_id", "video_task_id", "project_id", "order_id", "service", "route", "status", "artifact_id", "output_artifact_id"))
-	out["media"] = videoSummary(videoFields(media, "sha256", "size", "mime", "width", "height", "duration_ms", "frames", "frame_rate", "video_codec"))
-	return out, true
+	return videoSummary(videoFields(media, "sha256", "size", "mime", "width", "height", "duration_ms", "frames", "frame_rate", "video_codec")), true
 }
 
 func videoSummary(data map[string]any) map[string]any {

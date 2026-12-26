@@ -96,6 +96,84 @@ func TestVideoMediaBoundaries(t *testing.T) {
 	}
 }
 
+func TestVideoPairedFiles(t *testing.T) {
+	pid, film, aux := desktopArtifactID(), "vfa1_"+desktopArtifactID(), "vfa1_"+desktopArtifactID()
+	for _, tc := range []struct{ prefix, role, preview string }{
+		{"hcs", "preview", "video.character_swap.preview"},
+		{"hmt", "comparison", "video.motion_transfer.preview"},
+	} {
+		t.Run(tc.role, func(t *testing.T) {
+			task := tc.prefix + "-20261225000000-0001"
+			args := map[string]any{"video_task_id": task}
+			key, meta := tc.role+"_artifact_id", tc.role+"_media"
+			media := map[string]any{"mime": "video/mp4", "size": 42, "sha256": strings.Repeat("a", 64), "download_path": "private"}
+			pair := map[string]any{"task_id": task, "project_id": pid, "status": "succeeded", "artifact_id": film, "media": media, key: aux, meta: media, "fixed_inputs": "private"}
+			preview := map[string]any{"task_id": task, "project_id": pid, "status": "succeeded", key: aux, "media": media}
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Params struct {
+						Name      string
+						Arguments map[string]any
+					}
+				}
+				if json.NewDecoder(r.Body).Decode(&req) != nil || req.Params.Arguments["video_task_id"] != task {
+					t.Error("bad call")
+				}
+				data := pair
+				if req.Params.Name == tc.preview {
+					data = preview
+				}
+				json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "result": map[string]any{"structuredContent": data, "content": "private"}})
+			}))
+			defer s.Close()
+			g := NewGatewayWithClient(nil)
+			reg := desktopVideoRegistration(t)
+			reg.Endpoint = s.URL
+			if tc.prefix == "hmt" {
+				reg.Tools = append(reg.Tools, ToolDefinition{Name: tc.preview, InputSchema: map[string]any{"type": "object"}})
+			}
+			g.services["video"] = reg
+			names := []string{"video.result", tc.preview}
+			if tc.prefix == "hcs" {
+				names = append(names, "video.character_swap.result")
+			}
+			for _, name := range names {
+				out, status, err := g.call(t.Context(), name, args, map[string]string{"X-Project-Id": pid})
+				b, _ := json.Marshal(out)
+				if err != nil || status != 200 || strings.Contains(string(b), "private") || strings.Count(string(b), aux) != 2 || strings.Contains(string(b), film) != (name != tc.preview) {
+					t.Fatalf("%s %d %v %s", name, status, err, b)
+				}
+			}
+			for _, invalid := range []struct {
+				name string
+				data map[string]any
+			}{
+				{tc.preview, pair}, {"video.result", preview}, {"video.depth.result", pair},
+				{"video.result", map[string]any{"task_id": task, "project_id": pid, "status": "succeeded", "artifact_id": film, "media": media}},
+			} {
+				raw, _ := json.Marshal(map[string]any{"structuredContent": invalid.data})
+				if _, ok := videoReadResult(invalid.name, args, pid, raw); ok {
+					t.Error("mixed or missing pair", invalid.name)
+				}
+			}
+			for field, bad := range map[string]any{key: film, meta: map[string]any{"size": 2}, "task_id": "other", "project_id": desktopArtifactID(), "output_artifact_id": aux} {
+				data := map[string]any{}
+				for k, v := range pair {
+					data[k] = v
+				}
+				data[field] = bad
+				raw, _ := json.Marshal(map[string]any{"structuredContent": data})
+				if _, ok := videoReadResult("video.result", args, pid, raw); ok {
+					t.Error("accepted", field)
+				}
+			}
+			if validVideoArguments(tc.preview, map[string]any{"video_task_id": task, "include_file": true}) {
+				t.Error("preview switch")
+			}
+		})
+	}
+}
+
 func TestVideoFixedResult(t *testing.T) {
 	fixed := "vfa1_019b1234-4321-7123-8123-123456789abc"
 	project := "019ac000-1111-7000-8000-000000000004"
