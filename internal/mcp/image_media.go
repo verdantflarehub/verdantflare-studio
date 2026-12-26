@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
@@ -19,7 +20,25 @@ func fixedImageDefinition(t ToolDefinition) bool {
 		return !legacyImageImport(t.Name)
 	}
 	props, _ := t.InputSchema["properties"].(map[string]any)
-	return len(props) == 3 && props["project_id"] != nil && props["artifact_id"] != nil && props["purpose"] != nil
+	pid, _ := props["project_id"].(map[string]any)
+	purpose, _ := props["purpose"].(map[string]any)
+	return t.InputSchema["type"] == "object" && t.InputSchema["additionalProperties"] == false &&
+		len(props) == 3 && pid["type"] == "string" && operatorArtifactSchema(props["artifact_id"]) &&
+		purpose["type"] == "string" && imageSchemaSet(purpose["enum"], "reference", "source", "mask", "style") &&
+		imageSchemaSet(t.InputSchema["required"], "project_id", "artifact_id", "purpose")
+}
+
+func imageSchemaSet(value any, names ...string) bool {
+	items, ok := value.([]any)
+	if !ok || len(items) != len(names) {
+		return false
+	}
+	for _, name := range names {
+		if !slices.Contains(items, any(name)) {
+			return false
+		}
+	}
+	return true
 }
 
 var imageTransport = regexp.MustCompile(`(?i)(?:https?|file|ftp|blob)://|data:[^,]*;base64,`)
@@ -175,8 +194,27 @@ func imageReadResult(name string, args map[string]any, projectID string, raw jso
 		if data["error"] == nil {
 			data["error"] = map[string]any{"code": "image_error"}
 		}
+		if name == "image.import" {
+			failure, _ := data["error"].(map[string]any)
+			code, _ := failure["code"].(string)
+			if text, ok := data["error"].(string); ok {
+				code = text
+			}
+			if len(code) > 128 || !imageErrorCode(code) {
+				code = "image_error"
+			}
+			safe := map[string]any{"code": code}
+			if retryable, ok := failure["retryable"].(bool); ok {
+				safe["retryable"] = retryable
+			}
+			data = map[string]any{"error": safe}
+		}
 	} else if name == "image.import" {
-		if data["status"] != "completed" || data["artifact_id"] != args["artifact_id"] || data["purpose"] != args["purpose"] {
+		pid, _ := args["project_id"].(string)
+		reported, present := reply.Data["project_id"]
+		if !validImageArguments(name, args) || projectID != "" && pid != projectID || present && reported != pid ||
+			reply.Data["error"] != nil || reply.Data["error_code"] != nil ||
+			data["status"] != "completed" || data["artifact_id"] != args["artifact_id"] || data["purpose"] != args["purpose"] {
 			return nil, false
 		}
 		data = videoFields(data, "status", "artifact_id", "purpose")

@@ -308,19 +308,9 @@ func projectDesktopImageCapabilities(raw []byte, version string) (any, error) {
 	if !seen[defaultEngine] {
 		return nil, project.ErrDependency
 	}
-	imports, ok := data["import"].(map[string]any)
-	if !ok {
+	ip, e := imageReferenceLimits(data["import"])
+	if e != nil {
 		return nil, project.ErrDependency
-	}
-	ip, e := projectImageFields(imports, imagePublicImport)
-	if e != nil || len(ip) != len(imagePublicImport) {
-		return nil, project.ErrDependency
-	}
-	if source, exists := imports["source"]; exists {
-		if source != "station_artifact_id" {
-			return nil, project.ErrDependency
-		}
-		ip["source"] = source
 	}
 	rating, ok := data["content_rating"].(map[string]any)
 	if !ok {
@@ -332,6 +322,21 @@ func projectDesktopImageCapabilities(raw []byte, version string) (any, error) {
 	}
 	return imagePublicResult(map[string]any{"service_version": version, "default_engine": defaultEngine, "engines": public, "import": ip, "content_rating": rp}, false)
 }
+func imageReferenceLimits(value any) (map[string]any, error) {
+	imports, _ := value.(map[string]any)
+	ip, e := projectImageFields(imports, imagePublicImport)
+	if e != nil || len(ip) != len(imagePublicImport) {
+		return nil, project.ErrDependency
+	}
+	if source, exists := imports["source"]; exists {
+		if source != "station_artifact_id" {
+			return nil, project.ErrDependency
+		}
+		ip["source"] = source
+	}
+	return ip, nil
+}
+
 func imageErrorCode(s string) bool {
 	if s == "" {
 		return false

@@ -187,6 +187,93 @@ func TestImageReceiptProjection(t *testing.T) {
 	}
 }
 
+func TestImageBindingSchema(t *testing.T) {
+	for _, field := range []string{"pattern", "required", "enum", "additionalProperties"} {
+		r := fixedImageRegistration(t)
+		for _, tool := range r.Tools {
+			if tool.Name != "image.import" {
+				continue
+			}
+			if !fixedImageDefinition(tool) {
+				t.Fatal("current binding hidden")
+			}
+			props := tool.InputSchema["properties"].(map[string]any)
+			switch field {
+			case "pattern":
+				delete(props["artifact_id"].(map[string]any), field)
+			case "enum":
+				props["purpose"].(map[string]any)[field] = []any{"source", "mask", "style", "upload"}
+			default:
+				delete(tool.InputSchema, field)
+			}
+			if fixedImageDefinition(tool) {
+				t.Fatal(field)
+			}
+		}
+		if _, _, err := imageDefinitions(r); err == nil {
+			t.Fatal("incomplete fixed catalog", field)
+		}
+		for _, tool := range SiteTools(r.Tools) {
+			if tool.Name == "image.import" {
+				t.Fatal("published", field)
+			}
+		}
+		args := map[string]any{"project_id": desktopArtifactID(), "artifact_id": "vfa1_" + desktopArtifactID(), "purpose": "reference"}
+		if _, _, _, err := UnwrapInvocation(r.Tools, map[string]any{"name": "image.import", "arguments": args}); err == nil {
+			t.Fatal("invoked", field)
+		}
+	}
+}
+
+func TestImageBindingFailure(t *testing.T) {
+	id, pid := "vfa1_"+desktopArtifactID(), desktopArtifactID()
+	args := map[string]any{"project_id": pid, "artifact_id": id, "purpose": "style"}
+	data := map[string]any{"status": "completed", "project_id": pid, "artifact_id": id, "purpose": "style"}
+	check := func(failed bool, project string, want bool) {
+		t.Helper()
+		raw := imageJSON(t, map[string]any{"isError": failed, "structuredContent": data})
+		result, ok := imageReadResult("image.import", args, project, raw)
+		if ok != want || failed && (strings.Contains(string(result), id) || !strings.Contains(string(result), "project_access_denied") || !strings.Contains(string(result), `"retryable":false`)) {
+			t.Fatal("binding", string(result))
+		}
+	}
+	check(false, pid, true)
+	check(false, desktopArtifactID(), false)
+	data["project_id"] = desktopArtifactID()
+	check(false, pid, false)
+	data["project_id"] = pid
+	data["error"] = map[string]any{"code": "project_access_denied", "retryable": false, "artifact_id": id}
+	check(false, pid, false)
+	check(true, pid, true)
+}
+
+func TestImageCapabilityImportLimits(t *testing.T) {
+	data := imageCapabilityFixture()
+	limits := data["import"].(map[string]any)
+	for _, source := range []string{"", "station_artifact_id", "legacy_upload"} {
+		if source != "" {
+			limits["source"] = source
+		}
+		raw := imageCapabilityEnvelope(t, data, false)
+		reply, ok := businessMediaReply(raw, "image.capabilities", nil)
+		if ok != (source != "legacy_upload") {
+			t.Fatal(source)
+		}
+		if !ok {
+			continue
+		}
+		b, _ := json.Marshal(reply)
+		for _, private := range []string{"max_chunk_bytes", "max_single_call_bytes", "delete_tool", "source_url"} {
+			if strings.Contains(string(b), private) {
+				t.Fatal(private)
+			}
+		}
+		if strings.Contains(string(b), "station_artifact_id") != (source != "") {
+			t.Fatal("source mismatch")
+		}
+	}
+}
+
 func TestImageBindingReceipt(t *testing.T) {
 	id := "vfa1_" + desktopArtifactID()
 	args := map[string]any{"project_id": desktopArtifactID(), "artifact_id": id, "purpose": "reference"}

@@ -134,6 +134,15 @@ func projectBusinessData(name string, obj, args map[string]any, failed bool) boo
 		pruneVideoTransportRequirements(obj)
 		return projectVideoReferenceLimits(obj, obj) == nil
 	}
+	if name == "image.capabilities" && !failed {
+		if value, present := obj["import"]; present {
+			limits, err := imageReferenceLimits(value)
+			if err != nil {
+				return false
+			}
+			obj["import"] = limits
+		}
+	}
 	if name == "music.audio.bind" {
 		if failed {
 			return projectMusicRead("failure", obj)
