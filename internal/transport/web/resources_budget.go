@@ -45,7 +45,8 @@ func (s *Server) resourcesBudget(c *gin.Context, request mcprpc.Request, args ma
 		return
 	}
 	ctx := c.Request.Context()
-	if actor := desktopoauth.CurrentSiteActor(ctx); actor != nil {
+	actor := desktopoauth.CurrentSiteActor(ctx)
+	if actor != nil {
 		// The site grant has no Station token. Recheck it without invoking the repair RPC.
 		if actor.RepairDatabase == nil || actor.Recheck(ctx) != 200 {
 			reject(403, "Tool unavailable")
@@ -88,5 +89,8 @@ func (s *Server) resourcesBudget(c *gin.Context, request mcprpc.Request, args ma
 		"basis": map[string]any{"count": 1, "operation": "database_repair"}, "status": "unknown", "reason": "rate_unknown",
 		"items": []any{map[string]any{"source": "resources", "unit": nil, "amount": nil}}, "points": nil}
 	data, _ := json.Marshal(result)
+	if actor != nil {
+		actor.RecordCall(ctx)
+	}
 	mcprpc.Result(c.Writer, request, map[string]any{"isError": false, "structuredContent": result, "content": []any{map[string]any{"type": "text", "text": string(data)}}})
 }
