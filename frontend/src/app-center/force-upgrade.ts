@@ -26,11 +26,15 @@ export function forceReasonText(reason: ForceReasonCode, detail = ''): string {
   }
 }
 
+function conflictReason(message: string) {
+  return forceReasonCodes.find(code => message === code || message.startsWith(`${code}:`) || message.startsWith(`${code} `))
+}
+
 /** Derives the force-upgrade reason from an operation error; other errors keep the code label. */
 export function operationFailure(error: CommandOperation['error'], label: (code: string) => string): OperationFailure | null {
   if (!error) return null
   if (error.code === 'CONFLICT') {
-    const reason = forceReasonCodes.find(code => error.message === code || error.message.startsWith(`${code}:`) || error.message.startsWith(`${code} `))
+    const reason = conflictReason(error.message)
     if (reason) return { code: error.code, reason, text: forceReasonText(reason, error.message.slice(reason.length)) }
   }
   return { code: error.code, reason: null, text: label(error.code) }
@@ -41,7 +45,8 @@ export function upgradeBlocked(card: AppCenterCard, stale: boolean): BlockedUpgr
   if (stale || card.state === 'processing') return null
   const lastBusy = card.lastOperation?.action === 'upgrade'
     && card.lastOperation.result === 'failed'
-    && card.lastOperation.reasonCode === 'INSTALLATION_BUSY'
+    && (card.lastOperation.reasonCode === 'INSTALLATION_BUSY'
+      || (card.lastOperation.reasonCode === 'CONFLICT' && conflictReason(card.lastOperation.message ?? '') === 'INSTALLATION_BUSY'))
   if (!lastBusy) return null
   return {
     forceBasisOperationId: card.lastOperation?.operationId ?? card.cardKey,
