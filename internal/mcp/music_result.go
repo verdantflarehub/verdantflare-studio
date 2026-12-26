@@ -13,6 +13,12 @@ func musicTaskRead(name string) bool {
 // Only declared containers may hold nested values. Retain json.Number so the
 // gateway never rounds pagination or file sizes through a float.
 var musicReadFields = map[string][]string{
+	"binding":                 strings.Fields("operation status project_id artifact_id source artifacts"),
+	"bound_track":             strings.Fields("artifact_id filename media_type size sha256"),
+	"project_file":            strings.Fields("kind revision_id file_id"),
+	"speech_output":           strings.Fields("kind task_id output_name speech_review_at_import"),
+	"speech_review_at_import": strings.Fields("candidate_state listening_review"),
+
 	"list":        strings.Fields("tasks total limit offset"),
 	"task":        strings.Fields("task_id project_id operation status delivery_status created_at updated_at duration_seconds lyrics_lrc artifact_id artifacts"),
 	"history":     strings.Fields("title title_revision workflow workflow_label type_code type_label spec_label audio_length channel_label status_label model voice_model_id bpm prompt duration_formatted duration_Formatted rating content_rating can_clear_rating can_mark_rating"),
@@ -53,6 +59,8 @@ func projectMusicRead(kind string, obj map[string]any) bool {
 			child := "file"
 			if k == "tasks" {
 				child = "history"
+			} else if kind == "binding" {
+				child = "bound_track"
 			}
 			for _, item := range items {
 				row, ok := item.(map[string]any)
@@ -60,7 +68,7 @@ func projectMusicRead(kind string, obj map[string]any) bool {
 					return false
 				}
 			}
-		case "error", "content_rating", "text_limits", "bounds", "candidate_number", "seed", "max_duration_seconds":
+		case "error", "content_rating", "text_limits", "bounds", "candidate_number", "seed", "max_duration_seconds", "speech_review_at_import":
 			if _, text := v.(string); k == "error" && text {
 				continue
 			}
@@ -93,7 +101,13 @@ func projectMusicRead(kind string, obj map[string]any) bool {
 				return false
 			}
 		default:
-			if kind == "text_limits" {
+			if kind == "binding" && k == "source" {
+				source, _ := v.(map[string]any)
+				label, _ := source["kind"].(string)
+				if (label != "project_file" && label != "speech_output") || !projectMusicRead(label, source) {
+					return false
+				}
+			} else if kind == "text_limits" {
 				if _, ok := v.(json.Number); !ok {
 					return false
 				}
@@ -103,6 +117,45 @@ func projectMusicRead(kind string, obj map[string]any) bool {
 		}
 	}
 	return true
+}
+
+func projectMusicBinding(obj, args map[string]any) bool {
+	id, _ := args["artifact_id"].(string)
+	pid, _ := args["project_id"].(string)
+	if !projectMusicRead("binding", obj) || obj["status"] != "completed" || obj["operation"] != "music.audio.bind" ||
+		pid == "" || obj["project_id"] != pid || !validMediaID(id) || obj["artifact_id"] != id {
+		return false
+	}
+	tracks, _ := obj["artifacts"].([]any)
+	if len(tracks) != 1 {
+		return false
+	}
+	track, _ := tracks[0].(map[string]any)
+	size, _ := track["size"].(json.Number)
+	n, err := size.Int64()
+	expected, _ := args["expected_sha256"].(string)
+	digest := strings.ToLower(strings.TrimSpace(expected))
+	// Reusing a cached version can preserve the first safe display name.
+	if err != nil || n <= 0 || track["artifact_id"] != id || track["media_type"] != "audio/wav" ||
+		!musicWAVLabel(track["filename"]) || !projectTransferSHA(digest) || track["sha256"] != digest {
+		return false
+	}
+	want, _ := args["source"].(map[string]any)
+	got, _ := obj["source"].(map[string]any)
+	matches := func(key string) bool {
+		value, _ := want[key].(string)
+		value = strings.TrimSpace(value)
+		return value != "" && got[key] == value
+	}
+	switch want["kind"] {
+	case "project_file":
+		_, file := want["file_id"]
+		_, returned := got["file_id"]
+		return got["kind"] == "project_file" && matches("revision_id") && file == returned && (!file || matches("file_id"))
+	case "speech_output":
+		return got["kind"] == "speech_output" && matches("task_id") && matches("output_name") && musicWAVLabel(got["output_name"])
+	}
+	return false
 }
 
 func musicReadMatches(name string, reply, args map[string]any, projectID string) bool {

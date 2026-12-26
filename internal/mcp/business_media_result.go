@@ -127,6 +127,12 @@ func projectBusinessData(name string, obj, args map[string]any, failed bool) boo
 	if !cleanBusinessData(obj, musicTool(name), video, 0) {
 		return false
 	}
+	if name == "music.audio.bind" {
+		if failed {
+			return projectMusicRead("failure", obj)
+		}
+		return projectMusicBinding(obj, args)
+	}
 	var kind string
 	switch name {
 	case "indextts2.synthesize", "cosyvoice3.synthesize":
