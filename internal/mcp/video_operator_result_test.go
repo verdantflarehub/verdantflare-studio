@@ -6,6 +6,36 @@ import (
 	"testing"
 )
 
+func TestMotionPreflightProjection(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		data := map[string]any{"status": "unavailable", "can_submit": false, "gpu_verified": false, "candidate_recipe": "hmt-14s-v2", "reason": "RECIPE_NOT_READY",
+			"source_media":        map[string]any{"frames": 336, "has_audio": true, "native": "art_private"},
+			"resolved_output":     map[string]any{"audio_mode": "mute", "width": 576, "fps": map[string]any{"extra": "private"}},
+			"fixed_motion_inputs": map[string]any{"source": "art_private"}}
+		if failed {
+			data["error"] = map[string]any{"code": "INVALID_ARGUMENT", "message": "private"}
+		}
+		raw, _ := json.Marshal(map[string]any{"isError": failed, "structuredContent": data, "content": []any{"private"}})
+		reply, ok := businessMediaResult(raw, "h3motion.preflight")
+		encoded, _ := json.Marshal(reply)
+		if !ok || strings.Contains(string(encoded), "private") {
+			t.Fatal("private preflight data escaped")
+		}
+		got := reply["structuredContent"].(map[string]any)
+		text, _ := json.Marshal(got)
+		if reply["content"].([]map[string]string)[0]["text"] != string(text) {
+			t.Fatal("text mismatch")
+		}
+		if failed {
+			if got["source_media"] != nil || got["error"].(map[string]any)["code"] != "INVALID_ARGUMENT" {
+				t.Fatal("error projection")
+			}
+		} else if got["can_submit"] != false || got["source_media"].(map[string]any)["frames"] != json.Number("336") || got["resolved_output"].(map[string]any)["audio_mode"] != "mute" {
+			t.Fatal("missing preflight details")
+		}
+	}
+}
+
 func TestOperatorTaskProjection(t *testing.T) {
 	main, pair := "vfa1_"+desktopArtifactID(), "vfa1_"+desktopArtifactID()
 	for _, name := range strings.Fields("videoh3.generate videoh3.regenerate2k videoh3.interpolate videoh3.depth videoh3.status videoh3.cancel videolipsync.sync videolipsync.status videolipsync.cancel h3motion.transfer h3motion.result h3motion.status h3motion.preview h3motion.cancel h3charswap.swap h3charswap.status h3charswap.cancel") {

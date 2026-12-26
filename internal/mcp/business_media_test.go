@@ -169,6 +169,53 @@ func TestWorldMediaDirectoryAndReceipts(t *testing.T) {
 	}
 }
 
+func TestVideoPrivateBindings(t *testing.T) {
+	var hits atomic.Int32
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer peer.Close()
+	g := NewGatewayWithClient(nil)
+	p := project.Principal{SubjectID: desktopArtifactID(), OrganizationID: desktopArtifactID(), RequestID: desktopArtifactID()}
+	pid := desktopArtifactID()
+	var tools []ToolDefinition
+	for _, name := range strings.Fields("h3motion.preflight h3motion.transfer videolipsync.sync h3charswap.swap videoh3.generate video.preflight video.budget h3motion.budget videolipsync.budget h3charswap.budget videoh3.budget") {
+		domain, _, _ := strings.Cut(name, ".")
+		reg := g.services[domain]
+		reg.Domain, reg.Endpoint = domain, peer.URL
+		tool := ToolDefinition{Name: name}
+		reg.Tools = append(reg.Tools, tool)
+		g.services[domain] = reg
+		tools = append(tools, tool)
+	}
+	var direct, proxy, dynamic int
+	for _, tool := range tools {
+		for _, field := range strings.Fields("fixed_source_id fixed_audio_id fixed_motion_inputs fixed_swap_inputs fixed_inputs station_inputs input_sha256") {
+			args := map[string]any{"project_id": pid, field: "art_private"}
+			if strings.HasSuffix(tool.Name, ".budget") {
+				target := map[string]string{"video.budget": "video.preflight", "h3motion.budget": "h3motion.transfer", "videolipsync.budget": "videolipsync.sync", "h3charswap.budget": "h3charswap.swap", "videoh3.budget": "videoh3.generate"}[tool.Name]
+				args = map[string]any{"tool": target, "arguments": args}
+			}
+			if _, status, _ := g.CallVerified(t.Context(), tool.Name, args, p, pid); status != 400 {
+				direct++
+			}
+			if _, status, _ := g.call(t.Context(), tool.Name, args, nil); status != 400 {
+				proxy++
+			}
+			if _, _, _, err := UnwrapInvocation(tools, map[string]any{"name": tool.Name, "arguments": args}); err == nil {
+				dynamic++
+			}
+		}
+	}
+	if direct+proxy+dynamic != 0 || hits.Load() != 0 {
+		t.Fatalf("non400=%d/%d dynamic accepted=%d upstream=%d", direct, proxy, dynamic, hits.Load())
+	}
+	if !validVideoArguments("video.shot_preview", map[string]any{"bindings": map[string]string{"fixed_inputs": "vfa1_" + desktopArtifactID()}}) {
+		t.Fatal("reserved user asset name")
+	}
+}
+
 func TestVideoShotBindings(t *testing.T) {
 	var hits atomic.Int32
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

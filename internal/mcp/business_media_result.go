@@ -93,6 +93,9 @@ func businessMediaResult(raw json.RawMessage, name string) (map[string]any, bool
 }
 
 func projectBusinessData(name string, obj map[string]any, failed bool) bool {
+	if name == "h3motion.preflight" {
+		projectMotionPreflight(obj, failed)
+	}
 	if operatorTaskTool(name) {
 		projectOperatorTask(name, obj, failed)
 	}

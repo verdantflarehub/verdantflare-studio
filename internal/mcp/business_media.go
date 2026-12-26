@@ -83,6 +83,14 @@ func validBusinessValue(value any, domain, field string) bool {
 	case map[string]any:
 		for raw, v := range node {
 			key := strings.ToLower(raw)
+			if domain == "video" || domain == "video-shot" {
+				// Only the private Video bridge may supply cache bindings.
+				switch key {
+				case "fixed_source_id", "fixed_audio_id", "fixed_motion_inputs", "fixed_swap_inputs",
+					"fixed_inputs", "station_inputs", "input_sha256":
+					return false
+				}
+			}
 			if transportField(key) {
 				return false
 			}

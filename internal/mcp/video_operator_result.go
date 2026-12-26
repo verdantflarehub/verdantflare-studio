@@ -7,6 +7,72 @@ import (
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
+// Probe responses can include local decoder details. Expose only the public
+// recipe decision and typed media measurements, never the raw probe.
+func projectMotionPreflight(in map[string]any, failed bool) {
+	out := map[string]any{}
+	for _, k := range []string{"canonical_tool", "code", "error_code", "status"} {
+		if value, ok := in[k].(string); ok {
+			out[k] = value
+		}
+	}
+	if flag, ok := in["isError"].(bool); ok {
+		out["isError"] = flag
+		failed = failed || flag
+	}
+	if detail, ok := in["error"].(map[string]any); ok {
+		failed = true
+		err := map[string]any{}
+		for _, k := range []string{"code", "error_code"} {
+			if v, ok := detail[k].(string); ok {
+				err[k] = v
+			}
+		}
+		if status, ok := detail["http_status"].(json.Number); ok {
+			err["http_status"] = status
+		}
+		out["error"] = err
+	}
+	if !failed {
+		for _, k := range []string{"capability_status", "candidate_recipe", "resolved_recipe", "blocked_reason", "reason"} {
+			if value, ok := in[k].(string); ok {
+				out[k] = value
+			}
+		}
+		for _, k := range []string{"gpu_verified", "can_submit"} {
+			if value, ok := in[k].(bool); ok {
+				out[k] = value
+			}
+		}
+		for _, key := range []string{"source_media", "resolved_output"} {
+			raw, ok := in[key].(map[string]any)
+			if !ok {
+				continue
+			}
+			media := map[string]any{}
+			for _, k := range []string{"width", "height", "fps", "frames", "duration_seconds"} {
+				if v, ok := raw[k].(json.Number); ok {
+					media[k] = v
+				}
+			}
+			if v, ok := raw["has_audio"].(bool); ok {
+				media["has_audio"] = v
+			}
+			if v, ok := raw["audio_codec"]; ok && (v == nil || v == "aac") {
+				media["audio_codec"] = v
+			}
+			if v := raw["audio_mode"]; v == "mute" || v == "preserve_source" {
+				media["audio_mode"] = v
+			}
+			out[key] = media
+		}
+	}
+	clear(in)
+	for k, v := range out {
+		in[k] = v
+	}
+}
+
 func operatorTaskTool(name string) bool {
 	domain, action, _ := strings.Cut(name, ".")
 	switch domain {
