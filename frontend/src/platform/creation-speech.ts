@@ -1,3 +1,4 @@
+import { fixedID } from './creation-receipt.ts'
 import { digest } from './creation-reference.ts'
 import { fields, record, selected, type Row } from './creation-request.ts'
 import type { creationSpaceClient } from './creation-space'
@@ -26,6 +27,16 @@ const id = (v: unknown) => {
 function ref(v: unknown) {
   const r = record(v)
   return { store_id: id(r.store_id), artifact_id: id(r.artifact_id), version_id: id(r.version_id) }
+}
+function revisionArtifact(files: Row[], path: unknown) {
+  const matches = files.filter(file => file.path === path)
+  if (matches.length !== 1) throw Error('INVALID_SPEECH_FILE')
+  const file = matches[0]
+  const version = file.content_ref === undefined ? undefined : 'vfa1_' + ref(file.content_ref).version_id
+  const fixed = file.artifact_id === undefined ? version : file.artifact_id
+  if (typeof fixed !== 'string' || !fixedID.test(fixed) || (version && version !== fixed))
+    throw Error('INVALID_SPEECH_FILE')
+  return fixed
 }
 function rows(v: unknown): Row[] {
   if (!Array.isArray(v)) throw new Error('INVALID_SPEECH_RESPONSE')
@@ -232,15 +243,16 @@ if (action === 'status' && input.taskId) {
   const { scope, voices, files } = await openSpace(host, project_id, true)
   const voice = voices.find(v => v.voice_id === input.voiceId && v.engine === engine && v.model_manifest_sha256 === model.model)
   if (!voice) throw new Error('SPEECH_VOICE_REQUIRED')
-  const args: Row = { revision_id: scope.revision_id, voice_profile: ref(voice.voice_profile), engine, text, language }
+  const voice_profile = revisionArtifact(files, voice.path)
+  if (voice.voice_profile !== voice_profile) throw Error('INVALID_SPEECH_VOICE')
+  const args: Row = { revision_id: scope.revision_id, voice_profile, engine, text, language }
   if (note) args.emotion_text = note
   if (input.emotionId) {
     const path = 'speech/emotions/' + id(input.emotionId) + '.wav'
-    const file = files.find(f => f.path === path)
     const alpha = input.alpha
-    if (!file || !model.emotion || typeof alpha !== 'number' || !(alpha > 0 && alpha <= 1))
+    if (!model.emotion || typeof alpha !== 'number' || !(alpha > 0 && alpha <= 1))
       throw new Error('INVALID_SPEECH_EMOTION')
-    args.emotion_reference = { content_ref: ref(file.content_ref), alpha }
+    args.emotion_reference = { artifact_id: revisionArtifact(files, path), alpha }
   }
   if (host.storage.getItem(key)) throw new Error('CHECK_PREVIOUS_SUBMISSION')
   const intent = host.uuid()
