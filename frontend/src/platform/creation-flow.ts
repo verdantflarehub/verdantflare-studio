@@ -18,7 +18,7 @@ interface Dependencies {
   pickImages?: () => Promise<readonly File[]>
   verifyPicker?: () => Promise<void>
   imageThumbnail?: (id: string, project: string, sha: string, task: string) => Promise<string>
-  videoFile?: (id: string, project: string) => Promise<File>
+  videoFile?: (id: string, project: string, task: string, sha: string, index: number) => Promise<File>
   uuid: () => string
 }
 
@@ -71,13 +71,23 @@ async function readImage(call: Dependencies['call'], project: string, id: unknow
   return resultSummary('image', row, project, id)
 }
 
+// Files obtained from a task are preview-only. They must never go through user_import.
+const historyFiles = new WeakMap<File, { project: string; task: string; index: number; artifactId: string; sha256: string }>()
+
 async function videoImages(call: Dependencies['call'], project: string, id: unknown) {
   if (!validTask('video', id)) throw Error('INVALID_TASK')
   const task = record(await call('video.status', {task_id:id}, project))
-  if (task.task_id !== id || task.project_id !== project || task.isError || task.error ||
-      !Array.isArray(task.reference_mapping)) throw Error('REFERENCE_MISMATCH')
-  return task.reference_mapping.map(record).filter(r => r.role === 'images' &&
-    typeof r.artifact_id === 'string' && /^art_[a-f0-9]{32}$/.test(r.artifact_id)).map(r => String(r.artifact_id))
+  if (task.task_id !== id || task.video_task_id !== id || task.project_id !== project || task.isError || task.error) {
+    throw Error('REFERENCE_MISMATCH')
+  }
+  if (task.reference_mapping === undefined) return []
+  if (!Array.isArray(task.reference_mapping) || task.reference_mapping.length > 9) throw Error('REFERENCE_MISMATCH')
+  return task.reference_mapping.map(entry => {
+    const r = record(entry)
+    if (r.role !== 'images' || typeof r.artifact_id !== 'string' || !fixedID.test(r.artifact_id) ||
+        typeof r.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(r.sha256)) throw Error('REFERENCE_MISMATCH')
+    return { artifactId:r.artifact_id, sha256:r.sha256 }
+  })
 }
 
 function checkCapacity(store: Map<string, File>, files: readonly File[]) {
@@ -134,17 +144,25 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       if (medium !== 'image') throw Error('INVALID_REFERENCE')
       fields(input,['action','taskId','index'])
       const state = await space.lookup()
-      if (state.state !== 'ready' || !deps.videoFile || !Number.isSafeInteger(input.index)) throw Error('INVALID_REFERENCE')
-      const ids = await videoImages(call, state.projectID, input.taskId)
-      const id = ids[Number(input.index)]
-      if (!id) throw Error('REFERENCE_MISMATCH')
-      files = [await deps.videoFile(id, state.projectID)]
+      if (state.state !== 'ready' || !deps.videoFile || !Number.isSafeInteger(input.index) ||
+          !validTask('video', input.taskId)) throw Error('INVALID_REFERENCE')
+      const project = state.projectID, task = input.taskId, index = Number(input.index)
+      const ref = (await videoImages(call, project, task))[index]
+      if (!ref) throw Error('REFERENCE_MISMATCH')
+      const file = await deps.videoFile(ref.artifactId, project, task, ref.sha256, index)
+      historyFiles.set(file, {project, task, index, ...ref})
+      files = [file]
     }
     if (!files.length) throw Error('REQUEST_CANCELLED')
     checkCapacity(store, files)
     // Decode sequentially, then publish the entire selection in one turn.
     const previews = []
-    for (const file of files) previews.push(await referencePreview(file))
+    for (const file of files) {
+      const preview = await referencePreview(file)
+      const prior = historyFiles.get(file)
+      if (prior && prior.sha256 !== preview.sha256) throw Error('REFERENCE_MISMATCH')
+      previews.push(preview)
+    }
     await deps.verifyPicker?.()
     checkCapacity(store, files)
     const results = previews.map(preview => ({ handle: deps.uuid(), ...preview }))
@@ -258,8 +276,17 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
         if (source.source === 'picked') {
           const chosen = deps.pickedImages?.get(source.handle)
           if (!chosen) throw Error('REFERENCE_EXPIRED')
-          const uploaded = await uploadReference(deps, project, await readReference(chosen))
-          original = {artifactId:uploaded.artifactID, sha256:uploaded.sha256}
+          const prior = historyFiles.get(chosen)
+          if (prior) {
+            if (prior.project !== project) throw Error('CREATION_SPACE_CHANGED')
+            original = (await videoImages(call, project, prior.task))[prior.index]
+            if (!original || original.artifactId !== prior.artifactId || original.sha256 !== prior.sha256) {
+              throw Error('REFERENCE_MISMATCH')
+            }
+          } else {
+            const uploaded = await uploadReference(deps, project, await readReference(chosen))
+            original = {artifactId:uploaded.artifactID, sha256:uploaded.sha256}
+          }
         } else {
           const group = await readImage(call, project, source.taskId)
           original = group.outputs.find(o => 'index' in o && o.index === source.index && o.sha256 === source.sha256)

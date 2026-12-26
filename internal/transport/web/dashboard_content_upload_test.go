@@ -120,7 +120,7 @@ func TestDashboardUploadRouteKeepsCookieOriginAndMetadataBoundaries(t *testing.T
 	}
 }
 
-func (s *dashboardUploaderStub) PreviewMoss(_ context.Context, token, id string, _ io.Reader, _ application.DashboardContentGateway) ([]byte, string, application.Result) {
+func (s *dashboardUploaderStub) PreviewReference(_ context.Context, token, id string, _ io.Reader, _ application.DashboardContentGateway) ([]byte, string, application.Result) {
 	s.record(token, "preview:"+id)
 	return []byte("image"), "image/png", application.Result{Status: 200}
 }
@@ -129,7 +129,7 @@ func TestDashboardMossPreviewRoute(t *testing.T) {
 	server.sessions["browser-session"] = session{token: "server-owned-session", expires: time.Now().Add(time.Hour)}
 	stub := &dashboardUploaderStub{dashboardWriterStub: &dashboardWriterStub{dashboardWebStub: &dashboardWebStub{t: t}}}
 	server.EnableDashboards(r, stub)
-	path := "/studio/dashboards/" + uuid.NewString() + "/artifacts/moss-preview"
+	path := "/studio/dashboards/" + uuid.NewString() + "/artifacts/reference-preview"
 	for _, bad := range []string{"Range", "Origin", ""} {
 		req := dashboardWebRequest("POST", path, "{}")
 		if bad != "" {

@@ -93,7 +93,7 @@ const transfer = imageTransfer()
 export async function callDashboardCreation(name: 'image.creation' | 'video.creation' | 'speech.creation' | 'music.creation', input: Json,
   context: AppContext, signal: AbortSignal, authorize: () => Promise<void>, pick: () => Promise<File>,
   pickedImages?: Map<string, File>, pickImages?: () => Promise<readonly File[]>, writeReference?: ReferenceWriter,
-  previewMoss?: (project: string, task: string, fixed: string, sha: string) => Promise<Blob>): Promise<Json> {
+  previewReference?: (project: string, task: string, fixed: string, sha: string, index?: number) => Promise<Blob>): Promise<Json> {
   const medium = name === 'image.creation' ? 'image' : name === 'video.creation' ? 'video' : name === 'music.creation' ? 'music' : 'speech'
   function active() {
     if (signal.aborted || isMockEnabled() || context.appId !== medium + '-mcp' ||
@@ -124,8 +124,8 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
   }
   async function imageThumbnail(id: string, project: string, sha: string, task: string) {
     active()
-    if (!previewMoss || medium !== 'video') throw Error('CAPABILITY_DENIED')
-    const blob = await previewMoss(project, task, id, sha)
+    if (!previewReference || medium !== 'video') throw Error('CAPABILITY_DENIED')
+    const blob = await previewReference(project, task, id, sha)
     if (await digest(await blob.arrayBuffer()) !== sha) throw Error('REFERENCE_MISMATCH')
     await authorize()
     active()
@@ -180,19 +180,12 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
       await authorize()
       active()
     },
-    async videoFile(id, project) {
-      await authorize()
+    async videoFile(id, project, task, sha, index) {
       active()
-      if (!/^art_[a-f0-9]{32}$/.test(id)) throw Error('INVALID_REFERENCE')
-      const response = await fetch('/apps/video/artifacts/' + id + '/content', {
-        headers: {'X-Project-Id':project}, credentials:'same-origin', cache:'no-store', redirect:'error', signal
-      })
-      const size = Number(response.headers.get('Content-Length'))
-      const sha = response.headers.get('ETag')?.replace(/^"([a-f0-9]{64})"$/, '$1')
-      if (!response.ok || !Number.isSafeInteger(size) || size < 1 || size > 20*1024*1024 || !sha || !/^[a-f0-9]{64}$/.test(sha)) throw Error('INVALID_REFERENCE')
-      const blob = await response.blob()
+      if (!previewReference || medium !== 'image') throw Error('CAPABILITY_DENIED')
+      const blob = await previewReference(project, task, id, sha, index)
       const ext = new Map([['image/jpeg','jpg'],['image/png','png'],['image/webp','webp']]).get(blob.type)
-      if (!ext || blob.size !== size || await digest(await blob.arrayBuffer()) !== sha) throw Error('REFERENCE_MISMATCH')
+      if (!ext) throw Error('REFERENCE_MISMATCH')
       return new File([blob], 'reference.' + ext, {type:blob.type})
     },
     space,

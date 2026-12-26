@@ -2,17 +2,23 @@ package application
 
 import (
 	"context"
+	"io"
+
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 	"github.com/verdantflarehub/verdantflare-studio/internal/strictjson"
-	"io"
 )
+
+type videoReferenceReader interface {
+	VideoReferencePreview(context.Context, project.Principal, string, string, string, string, int) ([]byte, string, error)
+}
 
 type mossPreviewReader interface {
 	MossPreview(context.Context, project.Principal, string, string, string, string) ([]byte, string, error)
 }
 
-func (d *Dashboards) PreviewMoss(ctx context.Context, token, session string, body io.Reader, g DashboardContentGateway) ([]byte, string, Result) {
+func (d *Dashboards) PreviewReference(ctx context.Context, token, session string, body io.Reader, g DashboardContentGateway) ([]byte, string, Result) {
 	var in struct {
+		Index   *int   `json:"video_index,omitempty"`
 		Project string `json:"project_id"`
 		Task    string `json:"task_id"`
 		ID      string `json:"artifact_id"`
@@ -21,20 +27,39 @@ func (d *Dashboards) PreviewMoss(ctx context.Context, token, session string, bod
 	if strictjson.Decode(body, 4096, &in) != nil || !project.ValidID(in.Project) || !contentHash.MatchString(in.SHA) {
 		return nil, "", Error(400, "INVALID_CONTENT_REQUEST")
 	}
-	ctx, actor, launch, out := d.contentBeginCapability(ctx, token, session, "video.creation")
+	expected := "video-mcp"
+	if in.Index != nil {
+		expected = "image-mcp"
+	}
+	ctx, actor, launch, out := d.contentBeginCapability(ctx, token, session, mediaCapability(expected))
 	if out.Status != 200 {
 		return nil, "", out
 	}
-	reader, ok := g.(mossPreviewReader)
+
 	p := project.Principal{OrganizationID: actor.OrganizationID, SubjectID: actor.UserID, RequestID: out.RequestID}
-	if !ok || launch.AppID != "video-mcp" || !ownCreationSpace(ctx, g, p, in.Project) {
+	if g == nil || launch.AppID != expected || !ownCreationSpace(ctx, g, p, in.Project) {
 		return nil, "", contentFailure(403, out.RequestID)
 	}
-	data, mime, err := reader.MossPreview(ctx, p, in.Project, in.Task, in.ID, in.SHA)
+	var data []byte
+	var mime string
+	var err error
+	if in.Index != nil {
+		reader, ok := g.(videoReferenceReader)
+		if !ok {
+			return nil, "", contentFailure(503, out.RequestID)
+		}
+		data, mime, err = reader.VideoReferencePreview(ctx, p, in.Project, in.Task, in.ID, in.SHA, *in.Index)
+	} else {
+		reader, ok := g.(mossPreviewReader)
+		if !ok {
+			return nil, "", contentFailure(503, out.RequestID)
+		}
+		data, mime, err = reader.MossPreview(ctx, p, in.Project, in.Task, in.ID, in.SHA)
+	}
 	if err != nil || !ownCreationSpace(ctx, g, p, in.Project) {
 		return nil, "", contentFailure(403, out.RequestID)
 	}
-	_, current, app, check := d.contentBeginCapability(ctx, token, session, "video.creation")
+	_, current, app, check := d.contentBeginCapability(ctx, token, session, mediaCapability(expected))
 	if check.Status != 200 || current.OrganizationID != actor.OrganizationID || current.UserID != actor.UserID || app.AppID != launch.AppID {
 		return nil, "", contentFailure(403, out.RequestID)
 	}

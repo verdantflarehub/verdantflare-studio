@@ -402,3 +402,51 @@ test('image to video uses one selected first frame without a tail', async () => 
     assert.deepEqual(args.references,{images:[{artifact_id:videoArtifact,purpose:'first_frame'}]})
   }
 })
+
+test('video history selection verifies the preview and reuses the same fixed ID without an upload', async t => {
+  const previous = Object.getOwnPropertyDescriptors(globalThis)
+  t.after(() => {
+    for (const key of ['createImageBitmap', 'document']) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key])
+      else Reflect.deleteProperty(globalThis, key)
+    }
+  })
+  Object.assign(globalThis, {
+    createImageBitmap: async () => ({ width: 1, height: 1, close() {} }),
+    document: { createElement: () => ({ getContext: () => ({ drawImage() {} }), toDataURL: () => 'preview' }) }
+  })
+  const {deps,overrides,calls}=fixture()
+  const fixed='vfa1_'+project, sha256=await digest(await local.arrayBuffer())
+  const entry={role:'images',artifact_id:fixed,sha256}
+  const task={project_id:project,task_id:videoId,video_task_id:videoId,reference_mapping:[entry]}
+  overrides['video.list']=()=>({tasks:[task],total:1})
+  overrides['video.status']=()=>task
+  overrides.write=()=>assert.fail('must not re-upload history images')
+  const options=await deps.catalog()
+  Object.assign(options[0],{maxImages:2})
+  await deps.space.beginWrite()
+  let file=new File(['wrong'],'wrong.png')
+  const host={...deps,catalog:async()=>options,pickedImages:new Map<string,File>(),
+    videoFile:async(...args:unknown[])=>{
+      assert.deepEqual(args,[fixed,project,videoId,sha256,0])
+      return file
+    }}
+  const run=(args:Row)=>runCreation('image',args,host)
+  assert.deepEqual(await run({action:'videoReferences'}),{items:[{taskId:videoId,index:0}],total:1,unavailable:false})
+  const select={action:'pick',taskId:videoId,index:0}
+  await assert.rejects(run(select),/REFERENCE_MISMATCH/)
+  assert.equal(host.pickedImages.size,0)
+  file=new File([local],'preview.png')
+  const picked=await run(select) as Row
+  assert.deepEqual(Object.keys(picked).sort(),['handle','thumbnail'])
+  const submit={...image,references:[{source:'picked',handle:picked.handle}]}
+  task.reference_mapping=[{...entry,artifact_id:'vfa1_'+intentId}]
+  await assert.rejects(run(submit),/REFERENCE_MISMATCH/)
+  task.reference_mapping=[{...entry,artifact_id:'art_'+'b'.repeat(32)}]
+  await assert.rejects(run(submit),/REFERENCE_MISMATCH/)
+  task.reference_mapping=[entry]
+  await run(submit)
+  const created=calls.filter(([tool])=>tool==='image.create')
+  assert.equal(created.length,1)
+  assert.deepEqual(created[0][1].reference_artifact_ids,[fixed])
+})

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/url"
+	"regexp"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
@@ -66,7 +67,70 @@ func (g *Gateway) MossPreview(ctx context.Context, p project.Principal, pid, tas
 	if !p.Valid() || !project.ValidID(pid) || !imageTransferTask.MatchString(task) || !validMediaID(fixed) || !projectTransferSHA(sha) {
 		return nil, "", project.ErrInvalid
 	}
-	v, err := g.mossVersion(ctx, p, pid, task, fixed, sha)
+	return g.previewReference(ctx, p, sha, func() (project.ContentVersion, error) { return g.mossVersion(ctx, p, pid, task, fixed, sha) })
+}
+
+var videoReferenceTask = regexp.MustCompile(`^(video_task_[0-9a-f]{32}|vec-[0-9]{14}-[0-9]{4,})$`)
+
+func (g *Gateway) VideoReferencePreview(ctx context.Context, p project.Principal, pid, task, fixed, sha string, index int) ([]byte, string, error) {
+	if !p.Valid() || !project.ValidID(pid) || !videoReferenceTask.MatchString(task) || !validMediaID(fixed) || !projectTransferSHA(sha) || index < 0 || index >= 9 {
+		return nil, "", project.ErrInvalid
+	}
+	return g.previewReference(ctx, p, sha, func() (project.ContentVersion, error) {
+		var zero project.ContentVersion
+		result, status, err := g.CallVerified(ctx, "video.status", map[string]any{"task_id": task}, p, pid)
+		if err != nil || status != 200 {
+			return zero, project.ErrForbidden
+		}
+		var reply struct {
+			Failed bool `json:"isError"`
+			Data   struct {
+				Task    string          `json:"task_id"`
+				Alias   string          `json:"video_task_id"`
+				Project string          `json:"project_id"`
+				Error   json.RawMessage `json:"error"`
+				Mapping []struct {
+					Role string `json:"role"`
+					ID   string `json:"artifact_id"`
+					SHA  string `json:"sha256"`
+				} `json:"reference_mapping"`
+			} `json:"structuredContent"`
+		}
+		raw, err := json.Marshal(result)
+		if err != nil || json.Unmarshal(raw, &reply) != nil || reply.Failed {
+			return zero, project.ErrForbidden
+		}
+		d := reply.Data
+		if d.Error != nil || d.Task != task || d.Alias != task || d.Project != pid || index >= len(d.Mapping) || len(d.Mapping) > 9 {
+			return zero, project.ErrForbidden
+		}
+		for _, item := range d.Mapping {
+			if item.Role != "images" || !validMediaID(item.ID) || !projectTransferSHA(item.SHA) {
+				return zero, project.ErrForbidden
+			}
+		}
+		if item := d.Mapping[index]; item.ID != fixed || item.SHA != sha {
+			return zero, project.ErrForbidden
+		}
+		v, err := g.resolveMediaID(ctx, p, pid, fixed)
+		if err != nil {
+			return zero, err
+		}
+		if v.CreatedBy != p.SubjectID || v.SHA256 != sha || v.Size <= 0 || v.Size > 20<<20 || (v.MIME != "image/png" && v.MIME != "image/jpeg" && v.MIME != "image/webp") {
+			return zero, project.ErrForbidden
+		}
+		if v.Source == (project.Source{Kind: "user_import", ProjectID: pid}) {
+			return v, nil
+		}
+		if v.Source.ServiceID == "image" && imageTransferTask.MatchString(v.Source.RunID) {
+			return g.mossVersion(ctx, p, pid, v.Source.RunID, fixed, sha)
+		}
+		return zero, project.ErrForbidden
+	})
+}
+
+func (g *Gateway) previewReference(ctx context.Context, p project.Principal, sha string, resolve func() (project.ContentVersion, error)) ([]byte, string, error) {
+	v, err := resolve()
 	if err != nil {
 		return nil, "", err
 	}
@@ -84,7 +148,7 @@ func (g *Gateway) MossPreview(ctx context.Context, p project.Principal, pid, tas
 	if err != nil || int64(len(data)) != v.Size || hex.EncodeToString(digest[:]) != sha {
 		return nil, "", project.ErrDependency
 	}
-	current, err := g.mossVersion(ctx, p, pid, task, fixed, sha)
+	current, err := resolve()
 	if err != nil || current.ContentRef != v.ContentRef || current.Size != v.Size || current.MIME != v.MIME {
 		return nil, "", project.ErrForbidden
 	}

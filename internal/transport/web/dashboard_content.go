@@ -38,19 +38,19 @@ func (s *Server) enableDashboardContent(r *gin.Engine, dashboards DashboardServi
 		}
 		return s.mcpGateway
 	}
-	r.POST("/studio/dashboards/:session_id/artifacts/moss-preview", func(c *gin.Context) {
+	r.POST("/studio/dashboards/:session_id/artifacts/reference-preview", func(c *gin.Context) {
 		token, ok := gate(c)
 		if !ok {
 			return
 		}
 		reader, ok := dashboards.(interface {
-			PreviewMoss(context.Context, string, string, io.Reader, application.DashboardContentGateway) ([]byte, string, application.Result)
+			PreviewReference(context.Context, string, string, io.Reader, application.DashboardContentGateway) ([]byte, string, application.Result)
 		})
 		if !ok || c.Request.Header.Get("Range") != "" {
 			result(c, application.Error(400, "INVALID_CONTENT_REQUEST"))
 			return
 		}
-		data, mime, out := reader.PreviewMoss(c.Request.Context(), token, c.Param("session_id"), c.Request.Body, gateway())
+		data, mime, out := reader.PreviewReference(c.Request.Context(), token, c.Param("session_id"), c.Request.Body, gateway())
 		if out.Status != 200 {
 			result(c, out)
 			return

@@ -368,7 +368,7 @@ test('MOSS preview binds task and fixed version to the current session and rejec
   const task='imgtask-0123456789abcdef', fixed='vfa1_'+installationId, sha='a'.repeat(64)
   for (const state of ['valid','size','type','denied']) {
     const client=createDashboardWebClient('https://studio.invalid',async(url,init)=>{
-      assert.equal(String(url),'https://studio.invalid/studio/dashboards/'+sessionId+'/artifacts/moss-preview')
+      assert.equal(String(url),'https://studio.invalid/studio/dashboards/'+sessionId+'/artifacts/reference-preview')
       assert.equal(init?.method,'POST')
       assert.equal(init?.credentials,'same-origin')
       assert.equal(init?.redirect,'error')
@@ -377,8 +377,18 @@ test('MOSS preview binds task and fixed version to the current session and rejec
       return new Response('image',{status:state==='denied'?403:200,headers:{
         'Content-Length':state==='size'?'6':'5','Content-Type':state==='type'?'image/svg+xml':'image/png'}})
     })
-    const result=client.mossPreview(sessionId,installationId,task,fixed,sha,new AbortController().signal)
+    const result=client.referencePreview(sessionId,installationId,task,fixed,sha,new AbortController().signal)
     if(state==='valid') assert.equal(await (await result).text(),'image')
     else await assert.rejects(result)
   }
+})
+
+test('video history preview includes the exact zero-based reference position', async()=>{
+  const task='vec-20261201000000-0012', fixed='vfa1_'+installationId, sha='a'.repeat(64)
+  const client=createDashboardWebClient('https://studio.invalid',async(url,init)=>{
+    assert.equal(String(url),'https://studio.invalid/studio/dashboards/'+sessionId+'/artifacts/reference-preview')
+    assert.deepEqual(JSON.parse(String(init?.body)),{project_id:installationId,task_id:task,artifact_id:fixed,sha256:sha,video_index:0})
+    return new Response('image',{headers:{'Content-Length':'5','Content-Type':'image/png'}})
+  })
+  await client.referencePreview(sessionId,installationId,task,fixed,sha,new AbortController().signal,0)
 })

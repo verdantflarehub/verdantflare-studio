@@ -140,3 +140,43 @@ func TestVideoFixedResult(t *testing.T) {
 		t.Fatal("proof leaked media")
 	}
 }
+
+func TestVideoHistoryProjection(t *testing.T) {
+	pid, task := desktopArtifactID(), "vec-20261201000000-0012"
+	first, second := "vfa1_"+desktopArtifactID(), "vfa1_"+desktopArtifactID()
+	for _, state := range []string{"valid", "wrongProject", "wrongTask", "wrongAlias", "legacy", "wrongDigest", "error", "list"} {
+		t.Run(state, func(t *testing.T) {
+			a := map[string]any{"role": "images", "artifact_id": first, "sha256": strings.Repeat("a", 64), "url": "private"}
+			b := map[string]any{"role": "images", "artifact_id": second, "sha256": strings.Repeat("b", 64), "purpose": "private"}
+			args := map[string]any{"task_id": task}
+			data := map[string]any{"project_id": pid, "task_id": task, "video_task_id": task, "reference_mapping": []any{a, b}}
+			name := "video.status"
+			switch state {
+			case "wrongProject":
+				data["project_id"] = desktopArtifactID()
+			case "wrongTask":
+				args["task_id"] = "other"
+			case "wrongAlias":
+				args["video_task_id"] = "other"
+			case "legacy":
+				a["artifact_id"] = "art_private"
+			case "wrongDigest":
+				a["sha256"] = "bad"
+			case "list":
+				name = "video.list"
+			}
+			raw, _ := json.Marshal(map[string]any{"structuredContent": data, "isError": state == "error"})
+			out, ok := videoReadResult(name, args, pid, raw)
+			if !ok || strings.Contains(string(out), "private") {
+				t.Fatal(string(out))
+			}
+			if state == "valid" {
+				if strings.Count(string(out), first) != 2 || strings.Count(string(out), second) != 2 || strings.Index(string(out), first) > strings.Index(string(out), second) {
+					t.Fatal(string(out))
+				}
+			} else if strings.Contains(string(out), "reference_mapping") {
+				t.Fatal(string(out))
+			}
+		})
+	}
+}

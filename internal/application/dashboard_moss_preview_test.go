@@ -25,19 +25,30 @@ func (f *previewFixture) MossPreview(_ context.Context, p project.Principal, pid
 	return []byte("image"), "image/png", nil
 }
 
+func (f *previewFixture) VideoReferencePreview(ctx context.Context, p project.Principal, pid, task, id, sha string, index int) ([]byte, string, error) {
+	if index != 0 || task != "vec-20261201000000-0012" {
+		f.t.Fatal("wrong slot")
+	}
+	return f.MossPreview(ctx, p, pid, "imgtask-0123456789abcdef", id, sha)
+}
+
 func TestDashboardMossPreview(t *testing.T) {
+	t.Run("moss", func(t *testing.T) { checkPreview(t, "video-mcp", "image-mcp", "video.creation") })
+	t.Run("video", func(t *testing.T) { checkPreview(t, "image-mcp", "video-mcp", "image.creation") })
+}
+func checkPreview(t *testing.T, expected, other, capability string) {
 	for _, state := range []string{"valid", "revoked", "wrongApp", "wrongSpace", "changedSpace", "extra", "noGrant"} {
 		t.Run(state, func(t *testing.T) {
 			f, _, source, stub, _ := uploadFixture(t)
-			app := "video-mcp"
+			app := expected
 			if state == "wrongApp" {
-				app = "image-mcp"
+				app = other
 			}
 			source.binding.AppID = app
 			source.binding.Declaration.AppID = app
 			if state != "noGrant" {
-				source.binding.Grants = append(source.binding.Grants, "video.creation")
-				source.binding.Declaration.Dashboard.OptionalCapabilities = []string{"video.creation"}
+				source.binding.Grants = append(source.binding.Grants, capability)
+				source.binding.Declaration.Dashboard.OptionalCapabilities = []string{capability}
 			}
 			ctx, actor, _ := f.service.begin(t.Context(), "test-session")
 			launch, err := f.service.resolver.Open(ctx, actor, f.installation.InstallationID)
@@ -54,12 +65,16 @@ func TestDashboardMossPreview(t *testing.T) {
 					g.state = "wrongSpace"
 				}
 			}
-			req := map[string]string{"task_id": "imgtask-0123456789abcdef", "project_id": stub.in.Source.ProjectID, "artifact_id": "vfa1_" + stub.u.VersionID, "sha256": stub.in.SHA256}
+			req := map[string]any{"task_id": "imgtask-0123456789abcdef", "project_id": stub.in.Source.ProjectID, "artifact_id": "vfa1_" + stub.u.VersionID, "sha256": stub.in.SHA256}
+			if expected == "image-mcp" {
+				req["task_id"] = "vec-20261201000000-0012"
+				req["video_index"] = 0
+			}
 			if state == "extra" {
 				req["url"] = "other"
 			}
 			raw, _ := json.Marshal(req)
-			data, mime, out := f.service.PreviewMoss(ctx, "test-session", launch.DashboardSessionID, bytes.NewReader(raw), g)
+			data, mime, out := f.service.PreviewReference(ctx, "test-session", launch.DashboardSessionID, bytes.NewReader(raw), g)
 			if state == "valid" {
 				if out.Status != 200 || string(data) != "image" || mime != "image/png" || g.calls != 1 {
 					t.Fatal(out.Status, g.calls)

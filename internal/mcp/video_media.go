@@ -88,6 +88,11 @@ func videoReadResult(name string, args map[string]any, projectID string, raw jso
 		return nil, false
 	}
 	data := videoSummary(reply.Structured)
+	if name == "video.status" && !reply.IsError && reply.Structured["error"] == nil && projectID != "" && data["project_id"] == projectID && matchesHistoryTask(args, data, projectID) {
+		if refs := videoHistoryImages(reply.Structured["reference_mapping"]); len(refs) > 0 {
+			data["reference_mapping"] = refs
+		}
+	}
 	if name == "video.result" {
 		switch {
 		case reply.IsError:
@@ -199,4 +204,38 @@ func videoSummary(data map[string]any) map[string]any {
 		}
 	}
 	return out
+}
+
+// Preserve image positions or omit the whole mapping. Never promote arbitrary
+// operator fields or a mapping from another task into a selectable reference.
+func videoHistoryImages(value any) []map[string]string {
+	rows, ok := value.([]any)
+	if !ok || len(rows) > 9 {
+		return nil
+	}
+	var out []map[string]string
+	for _, entry := range rows {
+		r, _ := entry.(map[string]any)
+		id, _ := r["artifact_id"].(string)
+		sha, _ := r["sha256"].(string)
+		if r["role"] != "images" || !validMediaID(id) || !projectTransferSHA(sha) {
+			return nil
+		}
+		out = append(out, map[string]string{"role": "images", "artifact_id": id, "sha256": sha})
+	}
+	return out
+}
+
+func matchesHistoryTask(args, data map[string]any, pid string) bool {
+	task, _ := data["task_id"].(string)
+	if !videoReferenceTask.MatchString(task) || data["video_task_id"] != task || args["task_id"] != task && args["video_task_id"] != task {
+		return false
+	}
+	for _, key := range []string{"task_id", "video_task_id"} {
+		if v, ok := args[key]; ok && v != task {
+			return false
+		}
+	}
+	requested, ok := args["project_id"]
+	return !ok || requested == pid
 }

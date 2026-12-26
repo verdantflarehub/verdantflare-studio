@@ -13,6 +13,11 @@ import (
 )
 
 func TestMossPreview(t *testing.T) {
+	t.Run("moss", func(t *testing.T) { checkReferencePreview(t, false) })
+	t.Run("video", func(t *testing.T) { checkReferencePreview(t, true) })
+}
+func checkReferencePreview(t *testing.T, video bool) {
+	const videoTask = "vec-20261201000000-0012"
 	p := project.Principal{SubjectID: desktopArtifactID(), OrganizationID: desktopArtifactID(), RequestID: desktopArtifactID()}
 	pid, task := desktopArtifactID(), "imgtask-0123456789abcdef"
 	sha := fmt.Sprintf("%x", sha256.Sum256([]byte("image")))
@@ -37,6 +42,13 @@ func TestMossPreview(t *testing.T) {
 					for k, val := range slot {
 						d[k] = val
 					}
+					if video {
+						slot = map[string]any{"role": "images", "artifact_id": fixed, "sha256": sha}
+						d = map[string]any{"project_id": pid, "task_id": videoTask, "video_task_id": videoTask, "reference_mapping": []any{slot}}
+						if state == "wrongEngine" {
+							slot["role"] = "videos"
+						}
+					}
 					if state == "wrongTask" {
 						d["task_id"] = "other"
 					}
@@ -49,6 +61,9 @@ func TestMossPreview(t *testing.T) {
 					json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": state == "revoked" && checks > 1, "structuredContent": d}})
 				case "/v2/artifacts/media/resolve":
 					ver := v
+					if video {
+						ver.Source = project.Source{Kind: "user_import", ProjectID: pid}
+					}
 					if state == "wrongSource" {
 						ver.Source.RunID = "other"
 					}
@@ -79,7 +94,16 @@ func TestMossPreview(t *testing.T) {
 			t.Setenv("STUDIO_ARTIFACT_URL", peer.URL)
 			t.Setenv("STUDIO_ARTIFACT_SERVICE_TOKEN", strings.Repeat("s", 48))
 			t.Setenv("STUDIO_IMAGE_TOKEN", strings.Repeat("m", 48))
-			data, mime, err := g.MossPreview(t.Context(), p, pid, task, fixed, sha)
+			var data []byte
+			var mime string
+			var err error
+			if video {
+				g.services["video"] = ServiceRegistration{Domain: "video", Endpoint: peer.URL + "/mcp", Tools: []ToolDefinition{{Name: "video.status"}}}
+				t.Setenv("STUDIO_VIDEO_TOKEN", strings.Repeat("v", 48))
+				data, mime, err = g.VideoReferencePreview(t.Context(), p, pid, videoTask, fixed, sha, 0)
+			} else {
+				data, mime, err = g.MossPreview(t.Context(), p, pid, task, fixed, sha)
+			}
 			if state == "valid" {
 				if err != nil || string(data) != "image" || mime != v.MIME || reads != 1 || checks != 2 {
 					t.Fatal(err, reads, checks)
