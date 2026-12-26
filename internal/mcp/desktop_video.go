@@ -82,10 +82,17 @@ func videoDefinitions(r ServiceRegistration) ([]ToolDefinition, string, error) {
 		}
 		tools = append(tools, clone)
 	}
-	// Older pins include all five retired imports. Keep their definitions
-	// in the digest only, and reject mixed or incomplete catalogs.
+	// Historical pins include all three processing previews. The fixed-only
+	// catalog omits the entire group. Imports predate both variants.
+	if seen["video.import"] && !seen["video.depth.preview"] {
+		return nil, "", project.ErrDependency
+	}
 	for _, name := range desktopVideoNames {
 		required := !legacyVideoImport(name) || seen["video.import"]
+		switch name {
+		case "video.depth.preview", "video.interpolate.preview", "video.regenerate_2k.preview":
+			required = seen["video.depth.preview"]
+		}
 		if seen[name] != required {
 			return nil, "", project.ErrDependency
 		}

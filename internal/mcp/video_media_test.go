@@ -11,6 +11,46 @@ import (
 
 const singleFrameInput = `{"project_id":"019ac000-1111-7000-8000-000000000004","prompt":"move","route":"jimeng","model":"seedance_2_6","mode":"first_last_frame_to_video","duration_seconds":8,"aspect_ratio":"16:9","references":{"images":[{"purpose":"first_frame","artifact_id":"vfa1_019b1234-4321-7123-8123-123456789abc"}]}}`
 
+func TestVideoFixedOnlyCatalog(t *testing.T) {
+	r := desktopVideoRegistration(t)
+	_, legacy, _ := videoDefinitions(r)
+	all := r.Tools
+	r.Tools = nil
+	var previews []ToolDefinition
+	for _, tool := range all {
+		switch tool.Name {
+		case "video.depth.preview", "video.interpolate.preview", "video.regenerate_2k.preview":
+			previews = append(previews, tool)
+		default:
+			if !legacyVideoImport(tool.Name) {
+				r.Tools = append(r.Tools, tool)
+			}
+		}
+	}
+	tools, pin, err := videoDefinitions(r)
+	if err != nil || len(tools) != 36 || pin == legacy {
+		t.Fatal("fixed catalog", err)
+	}
+	g := &Gateway{httpClient: &http.Client{}, services: map[string]ServiceRegistration{"video": r}}
+	d, err := NewDesktopVideo(g, &desktopconnection.CredentialConsumer{}, DesktopVideoPolicy{r.Version, pin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = d.arguments("video.preflight", []byte(singleFrameInput)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range previews {
+		if _, err := d.arguments(tool.Name, []byte(`{"video_task_id":"shot"}`)); err == nil {
+			t.Fatal(tool.Name)
+		}
+		mixed := r
+		mixed.Tools = append(mixed.Tools, tool)
+		if _, _, err := videoDefinitions(mixed); err == nil {
+			t.Fatal("partial preview group", tool.Name)
+		}
+	}
+}
+
 func TestVideoMigrationPins(t *testing.T) {
 	old := desktopVideoRegistration(t)
 	_, oldHash, _ := videoDefinitions(old)
