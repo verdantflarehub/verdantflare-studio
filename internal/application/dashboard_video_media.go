@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"regexp"
 	"strings"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/dashboard"
@@ -17,14 +16,12 @@ type videoMediaReader interface {
 	DownloadVideoMedia(context.Context, project.Principal, string, string, string, project.ContentVersion) (*http.Response, int, error)
 }
 
-var videoTaskID = regexp.MustCompile(`^(video_task_[0-9a-f]{32}|vec-[0-9]{14}-[0-9]{4,})$`)
-
 func (in DashboardContentInput) validVideoMedia() bool {
 	id, ok := strings.CutPrefix(in.MediaID, "vfa1_")
 	if in.VideoRole != "" && (!strings.HasPrefix(in.VideoTask, "video_task_") || (in.VideoRole != "original" && in.VideoRole != "corrected")) {
 		return false
 	}
-	return ok && project.ValidID(id) && (videoTaskID.MatchString(in.VideoTask) || telaTaskID.MatchString(in.VideoTask)) &&
+	return ok && project.ValidID(id) && mcp.DashboardVideoTask(in.VideoTask) &&
 		project.ValidID(in.Access.ProjectID) && in.Access == (project.Access{ProjectID: in.Access.ProjectID}) &&
 		in.Ref == (project.ContentRef{}) && in.Representation == "" && in.MusicTask == "" && in.TelaTask == "" && in.TelaRole == "" &&
 		(in.Mode == "download" || in.Mode == "metadata")

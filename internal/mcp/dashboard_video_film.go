@@ -27,12 +27,19 @@ func validComfySource(pid, task, role string, src project.Source) bool {
 		src == (project.Source{Kind: "task_output", ServiceID: "comfyui", ProjectID: pid, RunID: src.RunID, TaskID: src.TaskID})
 }
 
+var dashboardProcessingTask = regexp.MustCompile(`^(vls|hcs|hmt)-[0-9]{14}-[0-9]{4,}$`)
+
+// DashboardVideoTask does not grant access to member films or generation inputs.
+func DashboardVideoTask(task string) bool {
+	return videoReferenceTask.MatchString(task) || telaTask.MatchString(task) || dashboardProcessingTask.MatchString(task)
+}
+
 // Use the read-only receipt route. Polling a provider for a dashboard read
 // could start collection and must not be part of authorization.
 func (g *Gateway) VideoMedia(ctx context.Context, p project.Principal, pid, task, role, fixed string) (project.ContentVersion, int, error) {
 	var zero project.ContentVersion
-	operator := strings.HasPrefix(task, "vec-") || telaTask.MatchString(task)
-	if !p.Valid() || !project.ValidID(pid) || !validMediaID(fixed) || (!videoReferenceTask.MatchString(task) && !telaTask.MatchString(task)) || (role != "" && operator) {
+	operator := !strings.HasPrefix(task, "video_task_")
+	if !p.Valid() || !project.ValidID(pid) || !validMediaID(fixed) || !DashboardVideoTask(task) || (role != "" && operator) {
 		return zero, 400, project.ErrInvalid
 	}
 	suffix := "/receipt"
@@ -74,6 +81,9 @@ func (g *Gateway) VideoMedia(ctx context.Context, p project.Principal, pid, task
 	if err != nil {
 		status, _ = desktopArtifactHTTPError(err)
 		return zero, status, err
+	}
+	if dashboardProcessingTask.MatchString(task) && v.CreatedBy != p.SubjectID {
+		return zero, 403, project.ErrForbidden
 	}
 	if role != "" && (v.CreatedBy != p.SubjectID || !memberOrder.MatchString(v.Source.RunID)) {
 		return zero, 403, project.ErrForbidden

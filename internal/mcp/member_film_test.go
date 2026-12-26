@@ -115,6 +115,31 @@ func TestCopyMemberFilm(t *testing.T) {
 	if _, err := g.memberVersion(t.Context(), p, task, film); err == nil {
 		t.Fatal("tela in member channel")
 	}
+	for _, prefix := range []string{"vls", "hmt", "hcs"} {
+		task = prefix + "-20261226000000-0001"
+		film.Task = task
+		film.Source.RunID = task
+		v.Source = film.Source
+		if _, status, _ := g.VideoMedia(t.Context(), p, film.Project, task, "", film.Fixed); status != 403 {
+			t.Fatal("other owner", task, status)
+		}
+		saved := v.CreatedBy
+		v.CreatedBy = p.SubjectID
+		if _, status, err := g.VideoMedia(t.Context(), p, film.Project, task, "", film.Fixed); status != 200 || err != nil {
+			t.Fatal(task, status, err)
+		}
+		if _, err := g.memberVersion(t.Context(), p, task, film); err == nil {
+			t.Fatal("member", task)
+		}
+		if _, status, _ := g.VideoMedia(t.Context(), p, film.Project, task, "original", film.Fixed); status != 400 {
+			t.Fatal("role", task, status)
+		}
+		film.Source.RunID = originalTask
+		if _, status, _ := g.VideoMedia(t.Context(), p, film.Project, task, "", film.Fixed); status != 403 {
+			t.Fatal("wrong run", task, status)
+		}
+		v.CreatedBy = saved
+	}
 	task = originalTask
 	film.Task = task
 	film.Source = project.Source{Kind: "task_output", ProjectID: film.Project, ServiceID: "comfyui", RunID: "bdef0000-0000-4000-8000-000000000001"}
