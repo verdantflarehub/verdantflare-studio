@@ -117,10 +117,45 @@ func TestCopyMemberFilm(t *testing.T) {
 	}
 	task = originalTask
 	film.Task = task
+	film.Source = project.Source{Kind: "task_output", ProjectID: film.Project, ServiceID: "comfyui", RunID: "bdef0000-0000-4000-8000-000000000001"}
+	v.Source = film.Source
+	v.MIME = "video/webm"
+	comfy, status, err := g.VideoMedia(t.Context(), p, film.Project, task, "", film.Fixed)
+	if err != nil || status != 200 {
+		t.Fatal("comfy receipt", status, err)
+	}
+	resp, status, err = g.DownloadVideoMedia(t.Context(), p, film.Project, task, "", comfy)
+	if status != 200 || err != nil || reads != 2 {
+		t.Fatal("comfy content", status, err)
+	}
+	resp.Body.Close()
+	if _, err := g.memberVersion(t.Context(), p, task, film); err == nil {
+		t.Fatal("comfy member")
+	}
+	for _, role := range []string{"original", "corrected"} {
+		if _, status, _ := g.VideoMedia(t.Context(), p, film.Project, task, role, film.Fixed); status != 403 {
+			t.Fatal("comfy role", role, status)
+		}
+	}
+	v.Source.RunID = id()
+	if _, status, _ := g.DownloadVideoMedia(t.Context(), p, film.Project, task, "", comfy); status != 403 || reads != 2 {
+		t.Fatal("comfy changed", status)
+	}
+	v.Source = film.Source
+	v.MIME = "video/mp4"
+	if _, status, _ := g.DownloadVideoMedia(t.Context(), p, film.Project, task, "", comfy); status != 403 || reads != 2 {
+		t.Fatal("comfy mime changed", status)
+	}
+	film.Source.RunID = id()
+	film.Source.TaskID = film.Source.RunID
+	v.Source = film.Source
+	if _, status, err := g.VideoMedia(t.Context(), p, film.Project, task, "", film.Fixed); status != 200 || err != nil {
+		t.Fatal("comfy task", status, err)
+	}
 	film.Source = src
 	v.Source = src
 	revoked = true
-	if _, status, _ := g.DownloadVideoMedia(t.Context(), p, film.Project, task, "", version); status != 403 || reads != 1 {
+	if _, status, _ := g.DownloadVideoMedia(t.Context(), p, film.Project, task, "", version); status != 403 || reads != 2 {
 		t.Fatal("revoked")
 	}
 	reads = 0

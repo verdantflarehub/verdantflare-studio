@@ -4,12 +4,28 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 	"github.com/verdantflarehub/verdantflare-studio/internal/strictjson"
 )
+
+var comfyRun = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+// ComfyUI owns the original. Only an ordinary Video dashboard task may
+// reference it, and only under the same project and producer run.
+func ValidComfyFilm(pid, task, role string, v project.ContentVersion) bool {
+	return (v.MIME == "video/mp4" || v.MIME == "video/webm") && validComfySource(pid, task, role, v.Source)
+}
+
+func validComfySource(pid, task, role string, src project.Source) bool {
+	return role == "" && strings.HasPrefix(task, "video_task_") && videoReferenceTask.MatchString(task) &&
+		comfyRun.MatchString(src.RunID) &&
+		(src.TaskID == "" || src.TaskID == src.RunID) &&
+		src == (project.Source{Kind: "task_output", ServiceID: "comfyui", ProjectID: pid, RunID: src.RunID, TaskID: src.TaskID})
+}
 
 // Use the read-only receipt route. Polling a provider for a dashboard read
 // could start collection and must not be part of authorization.
@@ -38,6 +54,21 @@ func (g *Gateway) VideoMedia(ctx context.Context, p project.Principal, pid, task
 	var film MemberFilm
 	if status != 200 || strictjson.Decode(resp.Body, 4096, &film) != nil || film.Project != pid || film.Fixed != fixed || (operator && (film.Source.RunID != task || film.Source.TaskID != "")) {
 		return zero, 403, project.ErrForbidden
+	}
+	if film.Source.ServiceID == "comfyui" {
+		if film.Task != task || !validComfySource(pid, task, role, film.Source) ||
+			!projectTransferSHA(film.SHA) || film.Size < 1 || film.Size > 1<<30 {
+			return zero, 403, project.ErrForbidden
+		}
+		v, err := g.resolveMediaID(ctx, p, pid, fixed)
+		if err != nil {
+			code, _ := desktopArtifactHTTPError(err)
+			return zero, code, err
+		}
+		if v.Source != film.Source || v.Size != film.Size || v.SHA256 != film.SHA || !ValidComfyFilm(pid, task, role, v) {
+			return zero, 403, project.ErrForbidden
+		}
+		return v, 200, nil
 	}
 	v, err := g.verifyFilmVersion(ctx, p, task, film)
 	if err != nil {

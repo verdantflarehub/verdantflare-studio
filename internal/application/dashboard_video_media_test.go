@@ -15,12 +15,17 @@ import (
 
 type videoStub struct {
 	*contentGatewayStub
-	deny bool
+	deny      bool
+	comfyTask string
 }
 
 func (g *videoStub) VideoMedia(_ context.Context, p project.Principal, pid, task, role, fixed string) (project.ContentVersion, int, error) {
 	g.calls++
-	if g.deny || !p.Valid() || pid != g.version.Source.ProjectID || task != g.version.Source.RunID || fixed != "vfa1_"+g.version.VersionID {
+	wantTask := g.version.Source.RunID
+	if g.comfyTask != "" {
+		wantTask = g.comfyTask
+	}
+	if g.deny || !p.Valid() || pid != g.version.Source.ProjectID || task != wantTask || fixed != "vfa1_"+g.version.VersionID {
 		return project.ContentVersion{}, 403, project.ErrForbidden
 	}
 
@@ -134,5 +139,32 @@ func TestVideoDashboardContent(t *testing.T) {
 	g.deny = true
 	if _, got = f.service.DownloadContent(ctx, "test-session", sid, key, g); got.Status != 403 || g.transfers != 2 {
 		t.Fatal("revoked tela download", got.Status)
+	}
+	g.deny = false
+	g.comfyTask = raw["video_task_id"]
+	in.VideoTask = g.comfyTask
+	stub.version.Source.ServiceID = "comfyui"
+	stub.version.Source.RunID = uuid.NewString()
+	stub.version.VersionID = uuid.Must(uuid.NewV7()).String()
+	stub.version.MIME = "video/webm"
+	in.MediaID = "vfa1_" + stub.version.VersionID
+	out = f.service.ReadContent(ctx, "test-session", sid, in, g)
+	var comfy dashboardMediaReceipt
+	if out.Status != 200 || json.Unmarshal(out.Data, &comfy) != nil || comfy.MIME != "video/webm" || comfy.ArtifactID != in.MediaID {
+		t.Fatal("comfy receipt", out.Status)
+	}
+	key = strings.TrimPrefix(comfy.ContentPath, "/studio/dashboards/"+sid+"/content/")
+	r, got = f.service.DownloadContent(ctx, "test-session", sid, key, g)
+	if got.Status != 200 || g.transfers != 3 {
+		t.Fatal("comfy download", got.Status)
+	}
+	body, err := io.ReadAll(r.Body)
+	r.Body.Close()
+	if err != nil || string(body) != stub.text {
+		t.Fatal("comfy bytes", err)
+	}
+	g.deny = true
+	if _, got = f.service.DownloadContent(ctx, "test-session", sid, key, g); got.Status != 403 || g.transfers != 3 {
+		t.Fatal("comfy revoked", got.Status)
 	}
 }

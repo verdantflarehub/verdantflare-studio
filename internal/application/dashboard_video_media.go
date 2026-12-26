@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/dashboard"
+	"github.com/verdantflarehub/verdantflare-studio/internal/mcp"
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
@@ -49,9 +50,10 @@ func (d *Dashboards) readVideoMedia(ctx context.Context, token, session string, 
 	if err != nil || status != 200 {
 		return contentFailure(status, out.RequestID)
 	}
+	video := v.Source == (project.Source{Kind: "task_output", ServiceID: "video", RunID: v.Source.RunID, TaskID: v.Source.TaskID, ProjectID: in.Access.ProjectID}) && v.Source.RunID != "" && v.MIME == "video/mp4"
 	if !v.ContentRef.Valid() || v.SchemaVersion != 2 || v.OrganizationID != p.OrganizationID ||
-		v.Source != (project.Source{Kind: "task_output", ServiceID: "video", RunID: v.Source.RunID, TaskID: v.Source.TaskID, ProjectID: in.Access.ProjectID}) ||
-		"vfa1_"+v.VersionID != in.MediaID || v.Source.RunID == "" || v.MIME != "video/mp4" ||
+		(!video && !mcp.ValidComfyFilm(in.Access.ProjectID, in.VideoTask, in.VideoRole, v)) ||
+		"vfa1_"+v.VersionID != in.MediaID ||
 		!contentHash.MatchString(v.SHA256) || v.Size <= 0 || v.Size > DashboardContentLimit {
 		return contentFailure(503, out.RequestID)
 	}
