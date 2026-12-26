@@ -31,7 +31,7 @@ var videoPublicReferences = func() imagePublicShape {
 }()
 var videoPublicRoute = func() imagePublicShape {
 	s := imageLeafShape("route model display_name execution_state readiness limit_scope verification_status frame_grid version runtime_version duration_basis prompt_usage",
-		"configured enabled can_submit poll cancel", "fps", "aspect_ratios modes resolutions output_resolutions quality_profiles")
+		"configured enabled can_submit poll cancel operator_managed wake_on_task", "fps", "aspect_ratios modes resolutions output_resolutions quality_profiles")
 	s["duration_seconds"] = videoPublicDuration
 	s["reference_limits"] = videoPublicReferences
 	s["defaults"] = imageLeafShape("model mode aspect_ratio quality_profile resolution", "", "duration_seconds fps", "")
@@ -40,9 +40,10 @@ var videoPublicRoute = func() imagePublicShape {
 	s["audio_guidance"] = imageLeafShape("default timeline_audio_format", "timeline_experimental gpu_verified exact_audio_preservation lip_sync_verified", "timeline_maximum_requested_seconds", "modes")
 	return s
 }()
-var videoPublicImports = func() imagePublicShape {
-	s := imageLeafShape("", "", "max_chunk_bytes max_file_bytes max_image_pixels max_video_pixels max_video_decoded_pixels max_video_fps", "formats")
+var videoPublicMediaLimits = func() imagePublicShape {
+	s := imageLeafShape("", "", "max_file_bytes max_image_pixels max_video_pixels max_video_decoded_pixels max_video_fps", "formats")
 	s["reference_duration_seconds"] = videoPublicDuration
+	s["reference_audio_duration_seconds"] = videoPublicDuration
 	return s
 }()
 var videoPublicPostprocess = imageLeafShape("profile default_grid_mode readiness runtime_version", "default_enabled configured backend_ready wake_on_task orchestration_alive", "factor", "generation_routes grid_modes")
@@ -157,6 +158,11 @@ func projectDesktopVideoCapabilities(raw []byte) (any, error) {
 		}
 		switch r["readiness"] {
 		case "not_checked", "not_ready", "ready", "unreachable":
+		case "scaled_to_zero", "degraded", "stopped":
+			if (routeID != "h3-fasth3" && routeID != "h3-singularity") ||
+				r["operator_managed"] != true || r["wake_on_task"] != (r["readiness"] != "stopped") {
+				return nil, project.ErrDependency
+			}
 		default:
 			return nil, project.ErrDependency
 		}
@@ -184,35 +190,17 @@ func projectDesktopVideoCapabilities(raw []byte) (any, error) {
 		return nil, project.ErrDependency
 	}
 	out, err := projectImageFields(data, imagePublicShape{
-		"default_model": "s", "default_route": "s", "inline_image_max_bytes": "n",
+		"default_model": "s", "default_route": "s",
 		"model_specification": imageLeafShape("", "omni_adaptive", "", "aspect_ratios"),
-		"chunk_import":        videoPublicImports, "content_rating": imagePublicRating,
-		"postprocess": imagePublicShape{"interpolate": videoPublicPostprocess, "regenerate_2k": videoPublicPostprocess},
+		"content_rating":      imagePublicRating,
+		"postprocess":         imagePublicShape{"interpolate": videoPublicPostprocess, "regenerate_2k": videoPublicPostprocess},
 	})
 	if err != nil {
 		return nil, err
 	}
 	out["routes"] = public
-	if imports, exists := out["chunk_import"]; exists {
-		if value, exists := data["chunk_import"].(map[string]any)["audio_channels"]; exists {
-			channels, ok := value.([]any)
-			if !ok || len(channels) == 0 || len(channels) > 2 {
-				return nil, project.ErrDependency
-			}
-			seen := map[int64]bool{}
-			for _, channel := range channels {
-				number, ok := channel.(json.Number)
-				if !ok {
-					return nil, project.ErrDependency
-				}
-				count, err := number.Int64()
-				if err != nil || (count != 1 && count != 2) || seen[count] {
-					return nil, project.ErrDependency
-				}
-				seen[count] = true
-			}
-			imports.(map[string]any)["audio_channels"] = channels
-		}
+	if err := projectVideoReferenceLimits(data, out); err != nil {
+		return nil, err
 	}
 	if models, exists := data["models"]; exists {
 		out["models"], err = projectVideoModels(models)
@@ -221,4 +209,43 @@ func projectDesktopVideoCapabilities(raw []byte) (any, error) {
 		}
 	}
 	return imagePublicResult(out, false)
+}
+
+// Older peers grouped reference limits with their retired upload protocol.
+func projectVideoReferenceLimits(data, out map[string]any) error {
+	value, exists := data["reference_media_limits"]
+	if !exists {
+		value, exists = data["chunk_import"]
+	}
+	delete(out, "inline_image_max_bytes")
+	delete(out, "chunk_import")
+	if !exists {
+		return nil
+	}
+	input, _ := value.(map[string]any)
+	limits, err := projectImageFields(input, videoPublicMediaLimits)
+	if err != nil {
+		return err
+	}
+	if value, exists := input["audio_channels"]; exists {
+		channels, ok := value.([]any)
+		if !ok || len(channels) == 0 || len(channels) > 2 {
+			return project.ErrDependency
+		}
+		seen := map[int64]bool{}
+		for _, channel := range channels {
+			number, ok := channel.(json.Number)
+			if !ok {
+				return project.ErrDependency
+			}
+			count, err := number.Int64()
+			if err != nil || (count != 1 && count != 2) || seen[count] {
+				return project.ErrDependency
+			}
+			seen[count] = true
+		}
+		limits["audio_channels"] = channels
+	}
+	out["reference_media_limits"] = limits
+	return nil
 }

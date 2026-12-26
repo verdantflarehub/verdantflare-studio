@@ -91,9 +91,65 @@ func TestDesktopVideoCapabilitiesPublicProjection(t *testing.T) {
 		if interpolate["factor"] != json.Number("2") || interpolate["readiness"] != "not_ready" || regenerate["backend_ready"] != false || regenerate["wake_on_task"] != true || regenerate["readiness"] != "scaled_to_zero" {
 			t.Fatal("postprocess parameters or actual readiness were lost")
 		}
-		channels := data["chunk_import"].(map[string]any)["audio_channels"].([]any)
+		if strings.Contains(string(raw), "chunk_import") || strings.Contains(string(raw), "inline_image_max_bytes") || strings.Contains(string(raw), "max_chunk_bytes") {
+			t.Fatal("retired transport advertised")
+		}
+		channels := data["reference_media_limits"].(map[string]any)["audio_channels"].([]any)
 		if len(channels) != 2 || channels[0] != json.Number("1") || channels[1] != json.Number("2") {
 			t.Fatal("accepted audio channel counts were lost")
+		}
+	}
+}
+
+func TestVideoCapabilitiesFixedReferences(t *testing.T) {
+	data := videoCapabilitiesExample()
+	data["reference_media_limits"] = map[string]any{"max_file_bytes": 1024, "reference_audio_duration_seconds": map[string]any{"minimum": 2, "maximum": 15}}
+	// The current limits take precedence even during a mixed-version rollout.
+	data["catalog"] = map[string]any{"properties": map[string]any{"image_url": map[string]any{}, "resolution": map[string]any{}},
+		"required": []string{"image_url", "resolution"}}
+	raw := videoCapabilitiesEnvelope(t, data, false, false)
+	web, ok := businessMediaReply(raw, "video.capabilities", nil)
+	b, _ := json.Marshal(web)
+	if !ok || strings.Contains(string(b), "image_url") || !strings.Contains(string(b), `"required":["resolution"]`) {
+		t.Fatal("provider transport in schema")
+	}
+	desktop, err := projectDesktopVideoCapabilities(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reply := range []any{web, desktop} {
+		obj := reply.(map[string]any)["structuredContent"].(map[string]any)
+		limits := obj["reference_media_limits"].(map[string]any)
+		if len(limits) != 2 || limits["max_file_bytes"] != json.Number("1024") || limits["reference_audio_duration_seconds"] == nil ||
+			obj["inline_image_max_bytes"] != nil || obj["chunk_import"] != nil {
+			t.Fatal("reference limits", limits)
+		}
+	}
+}
+
+func TestDesktopVideoManagedReadiness(t *testing.T) {
+	for _, route := range []string{"h3-fasth3", "h3-singularity", "fal"} {
+		for _, state := range []string{"scaled_to_zero", "degraded", "stopped"} {
+			data := videoCapabilitiesExample()
+			data["default_route"] = route
+			row := data["routes"].([]any)[0].(map[string]any)
+			row["route"], row["readiness"] = route, state
+			for _, managed := range []bool{true, false} {
+				for _, wake := range []bool{true, false} {
+					row["operator_managed"], row["wake_on_task"] = managed, wake
+					reply, err := projectDesktopVideoCapabilities(videoCapabilitiesEnvelope(t, data, false, false))
+					want := route != "fal" && managed && wake == (state != "stopped")
+					if (err == nil) != want {
+						t.Fatal(route, state, managed, wake, err)
+					}
+					if want {
+						got := reply.(map[string]any)["structuredContent"].(map[string]any)["routes"].([]any)[0].(map[string]any)
+						if got["readiness"] != state || got["operator_managed"] != true || got["wake_on_task"] != wake {
+							t.Fatal(got)
+						}
+					}
+				}
+			}
 		}
 	}
 }
@@ -147,7 +203,7 @@ func TestDesktopVideoCapabilitiesRejectInvalidDirectory(t *testing.T) {
 		"nested private object": func(d map[string]any) {
 			d["routes"].([]any)[0].(map[string]any)["defaults"] = map[string]any{"model": map[string]any{"private": "PRIVATE_BACKEND_CANARY"}}
 		},
-		"invalid limit":    func(d map[string]any) { d["chunk_import"] = map[string]any{"max_chunk_bytes": true} },
+		"invalid limit":    func(d map[string]any) { d["reference_media_limits"] = map[string]any{"max_file_bytes": true} },
 		"empty routes":     func(d map[string]any) { d["routes"] = []any{} },
 		"invalid model ID": func(d map[string]any) { d["models"].([]any)[0].(map[string]any)["model"] = "https://backend.invalid" },
 		"invalid model route": func(d map[string]any) {

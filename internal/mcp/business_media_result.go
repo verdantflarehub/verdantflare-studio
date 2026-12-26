@@ -130,6 +130,10 @@ func projectBusinessData(name string, obj, args map[string]any, failed bool) boo
 	if !cleanBusinessData(obj, musicTool(name), video, 0) {
 		return false
 	}
+	if name == "video.capabilities" && !failed {
+		pruneVideoTransportRequirements(obj)
+		return projectVideoReferenceLimits(obj, obj) == nil
+	}
 	if name == "music.audio.bind" {
 		if failed {
 			return projectMusicRead("failure", obj)
@@ -149,6 +153,32 @@ func projectBusinessData(name string, obj, args map[string]any, failed bool) boo
 		kind = "failure"
 	}
 	return projectSpeechFields(kind, obj)
+}
+
+// Older Video catalogs duplicate provider schemas in routes and channel
+// metadata. Remove required names alongside the corresponding private fields.
+func pruneVideoTransportRequirements(value any) {
+	switch node := value.(type) {
+	case []any:
+		for _, v := range node {
+			pruneVideoTransportRequirements(v)
+		}
+	case map[string]any:
+		if _, schema := node["properties"].(map[string]any); schema {
+			if required, ok := node["required"].([]any); ok {
+				kept := required[:0]
+				for _, v := range required {
+					if field, ok := v.(string); ok && !transportField(strings.ToLower(field)) {
+						kept = append(kept, field)
+					}
+				}
+				node["required"] = kept
+			}
+		}
+		for _, v := range node {
+			pruneVideoTransportRequirements(v)
+		}
+	}
 }
 
 func cleanBusinessData(value any, music, video bool, depth int) bool {
