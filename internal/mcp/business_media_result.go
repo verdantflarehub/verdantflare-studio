@@ -99,6 +99,9 @@ func businessMediaReply(raw json.RawMessage, name string, args map[string]any) (
 }
 
 func projectBusinessData(name string, obj, args map[string]any, failed bool) bool {
+	if frame, single := h3ProjectStart(name, args); single {
+		return projectH3Start(name, obj, args, frame, failed)
+	}
 	if musicTaskRead(name) {
 		kind := "task"
 		if failed {
