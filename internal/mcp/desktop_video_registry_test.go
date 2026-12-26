@@ -92,7 +92,7 @@ func TestDesktopVideoRegistryDiscoveryAndMultisegmentDispatch(t *testing.T) {
 	defer client.Close()
 	g := NewGatewayWithClient(client)
 	g.httpClient = peer.Client()
-	if _, err = g.snapshot(t.Context()); err != nil || len(g.ListTools()) != 44 {
+	if _, err = g.snapshot(t.Context()); err != nil || len(g.ListTools()) != 39 {
 		t.Fatal("real snapshot failed to admit actual full directory", err)
 	}
 	_, expected, _ := videoDefinitions(r)

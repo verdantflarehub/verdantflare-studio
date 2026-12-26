@@ -194,7 +194,7 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 	if _, nested := inner[DirectorExpectation]; !ok || inner == nil || nested || !siteBusinessTool(name) || len(name) > 160 {
 		return "", nil, nil, errLite
 	}
-	if !validMusicArguments(name, inner) || publicTelaTool(name) && !validTelaArguments(name, inner) {
+	if !validVideoArguments(name,inner) || !validMusicArguments(name, inner) || publicTelaTool(name) && !validTelaArguments(name, inner) {
 		return "", nil, nil, errLite
 	}
 	if preset, present := args["preset"]; present {

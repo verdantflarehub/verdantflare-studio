@@ -347,8 +347,11 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	if privateTelaTool(name) {
 		return nil, 404, errors.New("tool not registered")
 	}
-	if legacyMusicImport(name) {
+	if legacyMusicImport(name) || legacyVideoImport(name) {
 		return nil, 404, errors.New("tool not registered")
+	}
+	if !validVideoArguments(name, args) {
+		return nil, 400, errors.New("invalid Video media arguments")
 	}
 	if !validMusicArguments(name, args) {
 		return nil, 400, errors.New("invalid Music media arguments")
@@ -543,8 +546,11 @@ func (g *Gateway) callPinned(ctx context.Context, name string, args map[string]a
 // credential is supplied only by the verified multi-domain Music consumer.
 // It is never taken from tool parameters or caller headers.
 func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args map[string]any, headers map[string]string, expectedVersion, expectedDefinition, credential string) (any, int, error) {
-	if legacyMusicImport(name) {
+	if legacyMusicImport(name) || legacyVideoImport(name) {
 		return nil, 404, errors.New("tool not registered")
+	}
+	if !validVideoArguments(name, args) {
+		return nil, 400, errors.New("invalid Video media arguments")
 	}
 	if !validMusicArguments(name, args) {
 		return nil, 400, errors.New("invalid Music media arguments")
@@ -742,7 +748,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	}
 	var envelope map[string]json.RawMessage
 	if json.Unmarshal(b, &envelope) != nil {
-		if Managed(name) || expectedVersion != "" || musicTool(name) {
+		if Managed(name) || expectedVersion != "" || musicTool(name) || videoReadTool(name) {
 			return fail("invalid downstream response", "protocol", "invalid_json", resp.StatusCode)
 		}
 		return map[string]any{"content": []map[string]string{{"type": "text", "text": string(b)}}}, resp.StatusCode, nil
@@ -760,6 +766,13 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 				return fail("downstream response identity mismatch", "protocol", "identity_mismatch", resp.StatusCode)
 			}
 		}
+		if videoReadTool(name) {
+			projected, ok := videoReadResult(result)
+			if !ok {
+				return fail("invalid Video response", "protocol", "invalid_receipt", resp.StatusCode)
+			}
+			return projected, resp.StatusCode, nil
+		}
 		if musicTool(name) {
 			return musicResult(result), resp.StatusCode, nil
 		}
@@ -772,7 +785,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		_ = json.Unmarshal(result, &out)
 		return out, resp.StatusCode, nil
 	}
-	if Managed(name) || expectedVersion != "" || musicTool(name) {
+	if Managed(name) || expectedVersion != "" || musicTool(name) || videoReadTool(name) {
 		return fail("invalid downstream response", "protocol", "invalid_envelope", resp.StatusCode)
 	}
 	var out any

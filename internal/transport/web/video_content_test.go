@@ -39,7 +39,7 @@ func (v *videoRegistry) Range(context.Context, *pb.RangeRequest) (*pb.RangeRespo
 	return &pb.RangeResponse{Header: &pb.ResponseHeader{Revision: 1}, Kvs: []*mvccpb.KeyValue{{Key: []byte(mcp.ServicesPrefix + domain), Value: v.registration}}}, nil
 }
 
-func TestVideoResultDownloadThroughStudio(t *testing.T) {
+func TestVideoResultRejectsLegacyDownloadThroughStudio(t *testing.T) {
 	testLegacyResultDownloadThroughStudio(t, "video", "video.result", "")
 }
 func TestMusicReportDownloadThroughStudio(t *testing.T) {
@@ -143,19 +143,32 @@ func testLegacyResultDownloadThroughStudio(t *testing.T, domain, tool, prefix st
 			} `json:"structuredContent"`
 		} `json:"result"`
 	}
-	if resp.StatusCode != 200 || json.Unmarshal(body, &result) != nil || result.Result.StructuredContent.DownloadPath != path {
-		t.Fatal("result lookup failed", string(body))
-	}
-	for _, tc := range []struct {
-		rangeHeader, want string
-		code              int
-	}{{"", "video-bytes", 200}, {"bytes=0-4", "video", 206}, {"bytes=500-", "", 416}} {
-		resp, body = call("GET", result.Result.StructuredContent.DownloadPath, "Bearer studio-secret", "", "", "", tc.rangeHeader)
-		if resp.StatusCode != tc.code || string(body) != tc.want {
-			t.Fatalf("download: %d %q", resp.StatusCode, body)
+	if domain == "video" {
+		if resp.StatusCode != 200 || json.Unmarshal(body, &result) != nil || result.Result.StructuredContent.DownloadPath != "" || strings.Contains(string(body), internalPath) {
+			t.Fatal("private path exposed", string(body))
 		}
-		if tc.code != 416 && (resp.Header.Get("Content-Type") != mediaType || resp.Header.Get("Content-Disposition") != "attachment" || resp.Header.Get("Cache-Control") != "no-store") {
-			t.Fatal("download headers lost")
+		before := upstreamCalls
+		for _, header := range []string{"", "bytes=0-4", "bytes=500-"} {
+			resp, body = call("GET", path, "Bearer studio-secret", "", "", "", header)
+			if resp.StatusCode != 410 || len(body) != 0 || upstreamCalls != before {
+				t.Fatal("legacy download", resp.StatusCode)
+			}
+		}
+	} else {
+		if resp.StatusCode != 200 || json.Unmarshal(body, &result) != nil || result.Result.StructuredContent.DownloadPath != path {
+			t.Fatal("result lookup failed", string(body))
+		}
+		for _, tc := range []struct {
+			rangeHeader, want string
+			code              int
+		}{{"", "video-bytes", 200}, {"bytes=0-4", "video", 206}, {"bytes=500-", "", 416}} {
+			resp, body = call("GET", result.Result.StructuredContent.DownloadPath, "Bearer studio-secret", "", "", "", tc.rangeHeader)
+			if resp.StatusCode != tc.code || string(body) != tc.want {
+				t.Fatalf("download: %d %q", resp.StatusCode, body)
+			}
+			if tc.code != 416 && (resp.Header.Get("Content-Type") != mediaType || resp.Header.Get("Content-Disposition") != "attachment" || resp.Header.Get("Cache-Control") != "no-store") {
+				t.Fatal("download headers lost")
+			}
 		}
 	}
 	before := upstreamCalls

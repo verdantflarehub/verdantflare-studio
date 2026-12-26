@@ -44,7 +44,7 @@ func TestVerifiedUserCanCallMediaWithoutSeparateApproval(t *testing.T) {
 		t.Setenv("STUDIO_"+strings.ToUpper(domain)+"_TOKEN", "internal-media-token")
 		names := []string{domain + ".create"}
 		if domain == "video" {
-			names = append(names, "video.import", "video.import_prepare", "video.import_chunk", "video.import_status", "video.import_commit", "video.preflight")
+			names = append(names, "video.preflight")
 		}
 		reg := ServiceRegistration{Domain: domain, Endpoint: provider.URL}
 		for _, name := range names {

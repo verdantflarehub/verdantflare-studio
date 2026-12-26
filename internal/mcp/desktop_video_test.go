@@ -37,23 +37,21 @@ func TestDesktopVideoBoundaryActualSchemasAndAdmission(t *testing.T) {
 	}
 	g := &Gateway{httpClient: &http.Client{}, services: map[string]ServiceRegistration{"video": r}}
 	d, err := NewDesktopVideo(g, &desktopconnection.CredentialConsumer{}, DesktopVideoPolicy{r.Version, digest})
-	if err != nil || len(d.validators) != 44 {
+	if err != nil || len(d.validators) != 39 {
 		t.Fatal("original schemas must compile", err)
 	}
 	valid := map[string]string{
 		"video.capabilities": `{}`, "video.status": `{"task_id":"native-task"}`,
-		"video.result":        `{"video_task_id":"native-task","execution_proof_only":true}`,
-		"video.generate":      `{"project_id":"project","idempotency_key":"original-key","model":"minimax-h3-ref2va","prompt":"move","duration_seconds":5,"aspect_ratio":"16:9","references":{},"route":"h3-fasth3"}`,
-		"video.create":        `{"project_id":"project","idempotency_key":"original-key","prompt":"move","route":"h3-fasth3"}`,
-		"video.import_chunk":  `{"project_id":"project","import_id":"original-import","offset":0,"content_base64":"eA==","sha256":"` + strings.Repeat("a", 64) + `"}`,
-		"video.import_status": `{"project_id":"project","import_id":"original-import"}`,
+		"video.result":   `{"video_task_id":"native-task","execution_proof_only":true}`,
+		"video.generate": `{"project_id":"project","idempotency_key":"original-key","model":"minimax-h3-ref2va","prompt":"move","duration_seconds":5,"aspect_ratio":"16:9","references":{},"route":"h3-fasth3"}`,
+		"video.create":   `{"project_id":"project","idempotency_key":"original-key","prompt":"move","route":"h3-fasth3"}`,
 	}
 	for name, raw := range valid {
 		if _, err := d.arguments(name, []byte(raw)); err != nil {
 			t.Fatal(name, err)
 		}
 	}
-	for _, name := range []string{"artifact.import", "video.hidden", "video.channel_config", "Video.generate", "video.generate.extra"} {
+	for _, name := range []string{"artifact.import", "video.import_chunk", "video.import_status", "video.import_commit", "video.import_prepare", "video.import", "video.hidden", "video.channel_config", "Video.generate", "video.generate.extra"} {
 		if _, err := d.arguments(name, []byte(`{}`)); !errors.Is(err, project.ErrForbidden) {
 			t.Fatal("uncompiled tool admitted", name, err)
 		}
@@ -126,7 +124,7 @@ func TestDesktopVideoTLSScopedDirectoryAndDispatch(t *testing.T) {
 				if json.NewDecoder(r.Body).Decode(&rpc) != nil {
 					t.Error("invalid peer input")
 				}
-				var result any = json.RawMessage(`{"content":[{"type":"text","text":"native-result"}],"structuredContent":{"task_id":"original-task","extension":9007199254740993},"isError":false}`)
+				var result any = json.RawMessage(`{"content":[{"type":"text","text":"native-result"}],"structuredContent":{"task_id":"original-task","total":9007199254740993,"content_ref":"private"},"isError":false}`)
 				if rpc.Params.Name == "video.capabilities" {
 					result = json.RawMessage(videoCapabilitiesEnvelope(t, videoCapabilitiesExample(), false, false))
 				}
@@ -153,7 +151,7 @@ func TestDesktopVideoTLSScopedDirectoryAndDispatch(t *testing.T) {
 			tools, err := d.Tools(t.Context(), f.resolve)
 			want := 27
 			if scope == desktopconnection.WorkBuddyVideoScope {
-				want += 44
+				want += 39
 			}
 			if err != nil || len(tools) != want {
 				t.Fatal("scope directory", len(tools), err)

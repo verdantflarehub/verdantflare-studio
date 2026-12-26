@@ -78,10 +78,10 @@ func TestPersonalMediaRouting(t *testing.T) {
 				t.Error("legacy project changed")
 			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]bool{"isError": false}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": false, "structuredContent": map[string]any{"status": "running"}}})
 	}))
 	defer s.Close()
-	for _, name := range []string{"image.create", "video.preflight", "video.generate", "video.import_commit", "image.status", "video.status", "video.result"} {
+	for _, name := range []string{"image.create", "video.preflight", "video.generate", "image.status", "video.status", "video.result"} {
 		t.Run(name, func(t *testing.T) {
 			domain, _, _ := strings.Cut(name, ".")
 			tokenEnv := "STUDIO_" + strings.ToUpper(domain) + "_TOKEN"

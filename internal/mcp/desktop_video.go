@@ -41,6 +41,13 @@ type DesktopVideo struct {
 }
 
 func videoToolAllowed(name string) bool {
+	if legacyVideoImport(name) {
+		return false
+	}
+	return pinnedVideoName(name)
+}
+
+func pinnedVideoName(name string) bool {
 	if name == "video.budget" {
 		return true
 	}
@@ -59,7 +66,7 @@ func videoDefinitions(r ServiceRegistration) ([]ToolDefinition, string, error) {
 			return nil, "", project.ErrDependency
 		}
 		seen[tool.Name] = true
-		if tool.Name == "video.budget" || !videoToolAllowed(tool.Name) {
+		if tool.Name == "video.budget" || !pinnedVideoName(tool.Name) {
 			continue
 		}
 		if tool.InputSchema == nil {
@@ -75,8 +82,13 @@ func videoDefinitions(r ServiceRegistration) ([]ToolDefinition, string, error) {
 		}
 		tools = append(tools, clone)
 	}
-	if len(tools) != len(desktopVideoNames) {
-		return nil, "", project.ErrDependency
+	// Older pins include all five retired imports. Keep their definitions
+	// in the digest only, and reject mixed or incomplete catalogs.
+	for _, name := range desktopVideoNames {
+		required := !legacyVideoImport(name) || seen["video.import"]
+		if seen[name] != required {
+			return nil, "", project.ErrDependency
+		}
 	}
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
 	raw, _ := json.Marshal(tools)
@@ -101,6 +113,9 @@ func NewDesktopVideo(g *Gateway, c *desktopconnection.CredentialConsumer, policy
 	}
 	d := &DesktopVideo{g, c, policy, map[string]ToolDefinition{}, map[string]*jsonschema.Schema{}}
 	for _, tool := range tools {
+		if !videoToolAllowed(tool.Name) {
+			continue
+		}
 		compiler := desktopSchemaCompiler()
 		id := "vf://desktop-video/" + tool.Name
 		if compiler.AddResource(id, tool.InputSchema) != nil {
@@ -125,7 +140,11 @@ func (d *DesktopVideo) current() error {
 }
 
 func (d *DesktopVideo) arguments(name string, raw []byte) (map[string]any, error) {
-	return desktopMediaArguments(d.definitions, d.validators, name, raw)
+	args, err := desktopMediaArguments(d.definitions, d.validators, name, raw)
+	if err == nil && !validVideoArguments(name, args) {
+		return nil, project.ErrInvalid
+	}
+	return args, err
 }
 
 func desktopMediaArguments(definitions map[string]ToolDefinition, validators map[string]*jsonschema.Schema, name string, raw []byte) (map[string]any, error) {

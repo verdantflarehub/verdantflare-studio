@@ -219,7 +219,7 @@ func validRegistrationForKey(key string, r ServiceRegistration, releaseDeclared 
 			if !strings.HasPrefix(t.Name, r.Domain+".") {
 				return false
 			}
-			if t.Description == "" && !(r.Domain == "video" && videoToolAllowed(t.Name)) {
+			if t.Description == "" && !(r.Domain == "video" && pinnedVideoName(t.Name)) {
 				return false
 			}
 		} else if t.Description == "" {
@@ -393,7 +393,7 @@ func (g *Gateway) resolveToolTableLocked() map[string]resolvedToolRoute {
 	}
 	// Internal callbacks are never available via legacy or release discovery.
 	for name := range routes {
-		if privateTelaTool(name) || legacyMusicImport(name) {
+		if privateTelaTool(name) || legacyMusicImport(name) || legacyVideoImport(name) || (name == "artifact.import" && routes[name].service.Domain != "artifact") {
 			delete(routes, name)
 		}
 	}
