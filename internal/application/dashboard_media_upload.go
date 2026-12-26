@@ -119,8 +119,51 @@ func (d *Dashboards) mediaUpload(ctx context.Context, token, session string, in 
 		}
 		return out
 	}
+	return writeScopedMedia(ctx, g, p, in, body, launch.AppID == "world", "/studio/dashboards/"+session+"/uploads/"+in.WriteID, check, out)
+}
+
+const VideoReferencePath = "/studio/artifacts/video-reference"
+
+// Legacy embedded pages have no Dashboard launch. Bind the browser identity
+// to Core and let the Artifact gateway check project write access at every step.
+func (d *Dashboards) VideoReference(ctx context.Context, token, scope string, metadata io.Reader, body io.Reader, length int64, g DashboardContentGateway) Result {
+	var in DashboardUploadRequest
+	if strictjson.Decode(metadata, 4096, &in) != nil || in.IntentID != "" || in.Consent || in.Mode != "prepare_media" || uploadApp(in.Source) != "project" || !project.ValidID(in.WriteID) || !contentHash.MatchString(in.SHA256) || in.Size < 1 || (body != nil && length != in.Size) {
+		return Error(400, "INVALID_CONTENT_REQUEST")
+	}
+	switch in.MIME {
+	case "image/jpeg", "image/png", "image/webp":
+		if in.Size > 10<<20 {
+			return Error(413, "INVALID_CONTENT_REQUEST")
+		}
+	case "video/mp4":
+		if in.Size > 128<<20 {
+			return Error(413, "INVALID_CONTENT_REQUEST")
+		}
+	default:
+		return Error(400, "INVALID_CONTENT_REQUEST")
+	}
+	ctx, actor, out := d.begin(ctx, token)
+	if out.Status != 200 {
+		return out
+	}
+	if scope != strings.Join([]string{actor.StationID, actor.OrganizationID, actor.UserID}, ":") {
+		return contentFailure(403, out.RequestID)
+	}
+	p := project.Principal{SubjectID: actor.UserID, OrganizationID: actor.OrganizationID, RequestID: out.RequestID}
+	check := func() Result {
+		_, current, r := d.begin(ctx, token)
+		if r.Status != 200 || current != actor {
+			return contentFailure(403, out.RequestID)
+		}
+		return out
+	}
+	return writeScopedMedia(ctx, g, p, in, body, false, VideoReferencePath, check, out)
+}
+
+func writeScopedMedia(ctx context.Context, g DashboardContentGateway, p project.Principal, in DashboardUploadRequest, body io.Reader, draft bool, path string, check func() Result, out Result) Result {
 	scope, id := "project_id", in.Source.ProjectID
-	if launch.AppID == "world" {
+	if draft {
 		scope, id = "world_draft_id", in.Source.WorldDraftID
 	}
 	args := map[string]any{"mode": "prepare_media", "write_id": in.WriteID, scope: id, "sha256": in.SHA256, "size": in.Size, "mime": in.MIME}
@@ -137,11 +180,11 @@ func (d *Dashboards) mediaUpload(ctx context.Context, token, session string, in 
 	}
 	if v.Status == "prepared" && body == nil {
 		v.UploadID = ""
-		v.ContentPath = "/studio/dashboards/" + session + "/uploads/" + in.WriteID
+		v.ContentPath = path
 	} else if v.Status == "prepared" || v.Status == "ready" {
 		if v.Status == "prepared" {
 			var put func(context.Context, project.Principal, string, string, io.Reader, int64) (*http.Response, int, error)
-			if launch.AppID == "world" {
+			if draft {
 				writer, ok := g.(draftMediaWriter)
 				if !ok {
 					return contentFailure(503, out.RequestID)
@@ -177,7 +220,7 @@ func (d *Dashboards) mediaUpload(ctx context.Context, token, session string, in 
 			return r
 		}
 	}
-	if launch.AppID == "world" && v.Status == "hit" {
+	if draft && v.Status == "hit" {
 		writer, ok := g.(draftMediaWriter)
 		if !ok {
 			return contentFailure(503, out.RequestID)

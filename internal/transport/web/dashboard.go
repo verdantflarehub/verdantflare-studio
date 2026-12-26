@@ -89,9 +89,13 @@ func (s *Server) EnableDashboards(r *gin.Engine, service DashboardService) {
 			if len(req.Header.Values("Content-Type")) != 1 || err != nil || value != "application/json" {
 				return fail(400, "INVALID_DASHBOARD_REQUEST")
 			}
-		} else if req.Method == "PUT" && c.FullPath() == "/studio/dashboards/:session_id/uploads/:write_id" {
+		} else if req.Method == "PUT" && (c.FullPath() == "/studio/dashboards/:session_id/uploads/:write_id" || c.FullPath() == application.VideoReferencePath) {
+			limit := application.DashboardUploadLimit
+			if c.FullPath() == application.VideoReferencePath {
+				limit = 128 << 20
+			}
 			value, _, err := mime.ParseMediaType(req.Header.Get("Content-Type"))
-			if len(req.Header.Values("Content-Type")) != 1 || err != nil || value != "application/octet-stream" || req.ContentLength < 0 || req.ContentLength > application.DashboardUploadLimit {
+			if len(req.Header.Values("Content-Type")) != 1 || err != nil || value != "application/octet-stream" || req.ContentLength < 0 || req.ContentLength > limit {
 				return fail(400, "INVALID_DASHBOARD_REQUEST")
 			}
 		} else {

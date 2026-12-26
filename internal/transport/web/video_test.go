@@ -62,7 +62,11 @@ func TestVideoIsolation(t *testing.T) {
 	var assets fs.FS = fstest.MapFS{}
 	router := New(station, "https://studio.example", assets, VideoConfig{upstream.URL, "video-secret"})
 	call := func(method, path, origin string, cookie *http.Cookie) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(method, path, strings.NewReader(`{}`))
+		body := `{}`
+		if strings.HasSuffix(path, "/attempt") {
+			body = `{"project_id":"` + id() + `","idempotency_key":"key"}`
+		}
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Origin", origin)
 		r.Header.Set("X-User-Id", "spoofed")
@@ -188,7 +192,41 @@ func TestVideoIsolation(t *testing.T) {
 			t.Fatal("member read denied", path)
 		}
 	}
-	for _, path := range []string{"preflight", "tasks", "attempt", "imports/prepare", "imports/chunk", "imports/status", "imports/commit", "tasks/task_1/result"} {
+	for _, prefix := range []string{"/apps/video", "/studio/apps/video"} {
+		asset := prefix + "/api/higgsfield/assets/vfa1_" + id()
+		out := call("GET", asset+"/thumbnail", "", cookie)
+		if out.Code != 200 || out.Header().Get("Cache-Control") != "no-store" || call("GET", asset+"/content", "", cookie).Code != 404 {
+			t.Fatal("member thumbnail boundary", out.Code)
+		}
+		for _, tc := range []struct {
+			path, body string
+			want       int
+		}{
+			{"assets/bind", `{"artifact_id":"vfa1_` + id() + `","project_id":"` + id() + `","kind":"image"}`, 200},
+			{"assets/bind", `{"artifact_id":"art_private","project_id":"` + id() + `","kind":"video"}`, 400},
+			{"assets/bind", `{"artifact_id":"vfa1_` + id() + `","project_id":"` + id() + `","kind":"image","url":"bad"}`, 400},
+			{"tasks", `{"references":{"images":[{"artifact_id":"art_old","purpose":"identity"}]}}`, 400},
+			{"preflight", `{"references":{"images":[{"artifact_id":"art_old","purpose":"identity"}]}}`, 400},
+		} {
+			before := calls
+			req := httptest.NewRequest("POST", prefix+"/api/higgsfield/"+tc.path, strings.NewReader(tc.body))
+			req.AddCookie(cookie)
+			req.Header.Set("Origin", "https://studio.example")
+			req.Header.Set("Content-Type", "application/json")
+			resp := httptest.NewRecorder()
+			router.ServeHTTP(resp, req)
+			if resp.Code != tc.want || (calls != before) != (tc.want == 200) {
+				t.Fatal(tc.path, resp.Code, calls-before)
+			}
+		}
+		for _, op := range []string{"prepare", "chunk", "status", "commit"} {
+			before := calls
+			if call("POST", prefix+"/api/higgsfield/imports/"+op, "https://studio.example", cookie).Code != 410 || calls != before {
+				t.Fatal("old member upload forwarded", op)
+			}
+		}
+	}
+	for _, path := range []string{"preflight", "tasks", "attempt", "tasks/task_1/result"} {
 		if call("POST", "/apps/video/api/higgsfield/"+path, "https://studio.example", cookie).Code != 200 {
 			t.Fatal("member action denied", path)
 		}

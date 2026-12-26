@@ -351,3 +351,52 @@ func TestDashboardMediaDraftRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestVideoReferenceArtifact(t *testing.T) {
+	for _, state := range []string{"hit", "prepared", "ready", "pending", "ambiguous", "identity", "wrongType", "tooLarge", "length"} {
+		t.Run(state, func(t *testing.T) {
+			f, _, _, stub, data := uploadFixture(t)
+			ctx, actor, _ := f.service.begin(t.Context(), "test-session")
+			g := &mediaUploadGateway{stub, state}
+			g.in.Mode = "prepare_media"
+			g.in.MIME = "video/mp4"
+			g.in.Source = project.Source{Kind: "user_import", ProjectID: uuid.Must(uuid.NewV7()).String()}
+			scope := strings.Join([]string{actor.StationID, actor.OrganizationID, actor.UserID}, ":")
+			switch state {
+			case "identity":
+				scope += "other"
+			case "wrongType":
+				g.in.MIME = "audio/wav"
+			case "tooLarge":
+				g.in.MIME = "image/png"
+				g.in.Size = 10<<20 + 1
+			case "length":
+				g.in.Size++
+			case "ready":
+				g.stored = true
+			}
+			raw, _ := json.Marshal(g.in)
+			run := func(body io.Reader) Result {
+				return f.service.VideoReference(ctx, "test-session", scope, bytes.NewReader(raw), body, int64(len(data)), g)
+			}
+			if state == "prepared" {
+				out := run(nil)
+				if out.Status != 200 || !strings.Contains(string(out.Data), VideoReferencePath) || g.transfers != 0 {
+					t.Fatal("prepare", out.Status)
+				}
+			}
+			body := bytes.NewReader(data)
+			out := run(body)
+			switch state {
+			case "identity", "wrongType", "tooLarge", "length":
+				if out.Status == 200 || g.prepares != 0 || body.Len() != len(data) {
+					t.Fatal("invalid request reached storage")
+				}
+			default:
+				if out.Status != 200 || strings.Contains(string(out.Data), g.u.UploadID) || (g.transfers == 1) != (state == "prepared") || (g.commits == 1) != (state == "prepared" || state == "ready") || state != "prepared" && body.Len() != len(data) {
+					t.Fatal(out.Status, g.transfers, g.commits)
+				}
+			}
+		})
+	}
+}

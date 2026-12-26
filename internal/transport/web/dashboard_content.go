@@ -38,6 +38,34 @@ func (s *Server) enableDashboardContent(r *gin.Engine, dashboards DashboardServi
 		}
 		return s.mcpGateway
 	}
+	videoReference := func(c *gin.Context) {
+		token, ok := gate(c)
+		if !ok {
+			return
+		}
+		writer, ok := dashboards.(interface {
+			VideoReference(context.Context, string, string, io.Reader, io.Reader, int64, application.DashboardContentGateway) application.Result
+		})
+		req := c.Request
+		put := req.Method == "PUT"
+		metaCount := 0
+		if put {
+			metaCount = 1
+		}
+		if !ok || len(req.Header.Values("X-VF-Actor")) != 1 || len(req.Header.Values("Range")) != 0 || len(req.Header.Values("X-Artifact-Metadata")) != metaCount {
+			result(c, application.Error(400, "INVALID_CONTENT_REQUEST"))
+			return
+		}
+		var meta io.Reader = req.Body
+		var body io.Reader
+		if put {
+			meta = strings.NewReader(req.Header.Get("X-Artifact-Metadata"))
+			body = req.Body
+		}
+		result(c, writer.VideoReference(req.Context(), token, req.Header.Get("X-VF-Actor"), meta, body, req.ContentLength, gateway()))
+	}
+	r.POST(application.VideoReferencePath, videoReference)
+	r.PUT(application.VideoReferencePath, videoReference)
 	r.POST("/studio/dashboards/:session_id/artifacts/reference-preview", func(c *gin.Context) {
 		token, ok := gate(c)
 		if !ok {

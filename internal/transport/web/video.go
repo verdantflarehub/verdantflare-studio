@@ -24,9 +24,9 @@ var videoRead = regexp.MustCompile(`^/(api/(dashboard|capabilities|model-catalog
 var videoWrite = regexp.MustCompile(`^/api/(tasks|tasks/cleanup|tasks/[a-zA-Z0-9_-]+/(result|title|delete|content-rating)|artifacts/import)$`)
 var videoTask = regexp.MustCompile(`^/dashboard/tasks/[a-zA-Z0-9_-]+$`)
 var videoFrontendAsset = regexp.MustCompile(`^/dashboard/frontend/assets/[a-zA-Z0-9_-]+\.(js|css)$`)
-var videoMemberRead = regexp.MustCompile(`^/api/higgsfield/(projects|capabilities|assets|assets/art_[a-zA-Z0-9_-]+/content|tasks|tasks/[a-zA-Z0-9_-]+(/(thumbnail|content))?)$`)
-var videoMemberWrite = regexp.MustCompile(`^/api/higgsfield/(preflight|tasks|attempt|imports/(prepare|chunk|status|commit)|tasks/[a-zA-Z0-9_-]+/result)$`)
-var videoImmutableMedia = regexp.MustCompile(`^/(api/tasks/[a-zA-Z0-9_-]+/(thumbnail|content)|artifacts/[a-zA-Z0-9_-]+/content|api/higgsfield/(assets/art_[a-zA-Z0-9_-]+/content|tasks/[a-zA-Z0-9_-]+/(thumbnail|content)))$`)
+var videoMemberRead = regexp.MustCompile(`^/api/higgsfield/(projects|capabilities|assets|assets/vfa1_[a-f0-9-]{36}/thumbnail|tasks|tasks/[a-zA-Z0-9_-]+(/(thumbnail|content))?)$`)
+var videoMemberWrite = regexp.MustCompile(`^/api/higgsfield/(preflight|tasks|attempt|assets/bind|imports/(prepare|chunk|status|commit)|tasks/[a-zA-Z0-9_-]+/result)$`)
+var videoImmutableMedia = regexp.MustCompile(`^/(api/tasks/[a-zA-Z0-9_-]+/(thumbnail|content)|artifacts/[a-zA-Z0-9_-]+/content|api/higgsfield/tasks/[a-zA-Z0-9_-]+/(thumbnail|content))$`)
 
 func videoStatic(path string) bool {
 	if path == "/dashboard" || videoTask.MatchString(path) || videoFrontendAsset.MatchString(path) {
@@ -124,7 +124,7 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 			s.setCachedMCPAuth(token, admin, &principal)
 		}
 	}
-	if path == "/api/artifacts/import" {
+	if path == "/api/artifacts/import" || strings.HasPrefix(path, "/api/higgsfield/imports/") {
 		c.JSON(http.StatusGone, gin.H{"error": "artifact_id_required", "code": "ARTIFACT_ID_REQUIRED"})
 		return
 	}
@@ -150,9 +150,9 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 		}
 	}
 	if c.Request.Method == "POST" {
-		if path == "/api/tasks" {
+		if path == "/api/tasks" || path == "/api/higgsfield/tasks" || path == "/api/higgsfield/preflight" || path == "/api/higgsfield/assets/bind" || path == "/api/higgsfield/attempt" {
 			body, readErr := strictjson.ReadValue(req.Body, 65536)
-			if readErr != nil || c.Request.URL.RawQuery != "" || c.Request.URL.ForceQuery || !validVideoSubmission(body) {
+			if readErr != nil || c.Request.URL.RawQuery != "" || c.Request.URL.ForceQuery || !validVideoRequest(path, body) {
 				c.Status(400)
 				return
 			}
@@ -230,10 +230,21 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 
 // Validate the management form before forwarding its JSON to Video.
 // The workflow adapter owns the model-specific parameter schema.
-func validVideoSubmission(body []byte) bool {
+func validVideoRequest(path string, body []byte) bool {
 	var args map[string]json.RawMessage
 	if json.Unmarshal(body, &args) != nil || args == nil {
 		return false
+	}
+	if path == "/api/higgsfield/assets/bind" || path == "/api/higgsfield/attempt" {
+		var fields map[string]string
+		if json.Unmarshal(body, &fields) != nil || !project.ValidID(fields["project_id"]) {
+			return false
+		}
+		if path == "/api/higgsfield/attempt" {
+			return len(fields) == 2 && len(fields["idempotency_key"]) > 0 && len(fields["idempotency_key"]) <= 128
+		}
+		id, ok := strings.CutPrefix(fields["artifact_id"], "vfa1_")
+		return len(fields) == 3 && ok && project.ValidID(id) && (fields["kind"] == "image" || fields["kind"] == "video")
 	}
 	for key, value := range args {
 		switch key {
