@@ -60,7 +60,11 @@ func (g *Gateway) DraftImportVersion(ctx context.Context, p project.Principal, d
 	if status, err := g.checkDraftMedia(ctx, p, project.Access{WorldDraftID: draft}, nil); err != nil {
 		return project.ContentVersion{}, status, err
 	}
-	return g.resolveDraftVersion(ctx, p, draft, id)
+	v, status, err := g.resolveDraftVersion(ctx, p, draft, id)
+	if err != nil {
+		return project.ContentVersion{}, status, err
+	}
+	return g.draftWriteReceipt(ctx, p, draft, v)
 }
 
 func (g *Gateway) PutDraftMedia(ctx context.Context, p project.Principal, draft, uploadID string, body io.Reader, length int64) (*http.Response, int, error) {
@@ -92,6 +96,14 @@ func (g *Gateway) CommitDraftUpload(ctx context.Context, p project.Principal, dr
 	}
 	if err := g.scopedJSON(ctx, p, "artifact", "POST", "/v2/artifacts/uploads/"+uploadID+"/commit", "", draft, nil, &v); err != nil {
 		status, _ := desktopArtifactHTTPError(err)
+		return project.ContentVersion{}, status, err
+	}
+	return g.draftWriteReceipt(ctx, p, draft, v)
+}
+
+// A draft can close while Artifact resolves or commits a version.
+func (g *Gateway) draftWriteReceipt(ctx context.Context, p project.Principal, draft string, v project.ContentVersion) (project.ContentVersion, int, error) {
+	if status, err := g.checkDraftMedia(ctx, p, project.Access{WorldDraftID: draft}, nil); err != nil {
 		return project.ContentVersion{}, status, err
 	}
 	return v, 200, nil

@@ -169,7 +169,11 @@ func TestWorldMediaAdmission(t *testing.T) {
 			if !validWorldMediaArguments(tool, outer) {
 				t.Fatal("valid project selector", tool)
 			}
-			if _, _, _, err := UnwrapInvocation([]ToolDefinition{{Name: tool}}, map[string]any{"name": tool, "arguments": outer}); (err == nil) == (domain == "worldcapture") {
+			tools := []ToolDefinition{{Name: tool}}
+			if tool != name {
+				tools = append(tools, ToolDefinition{Name: name})
+			}
+			if _, _, _, err := UnwrapInvocation(tools, map[string]any{"name": tool, "arguments": outer}); (err == nil) == (domain == "worldcapture") {
 				t.Errorf("valid %s: %v", tool, err)
 			}
 		}
