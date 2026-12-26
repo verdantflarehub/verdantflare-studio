@@ -134,10 +134,45 @@ func TestFixedImageCapabilityLimits(t *testing.T) {
 	}
 }
 
+func TestImageResultVersionSelector(t *testing.T) {
+	reg := fixedImageRegistration(t)
+	g := NewGatewayWithClient(nil)
+	g.services["image"] = reg
+	_, digest, _ := imageDefinitions(reg)
+	d, err := NewDesktopImage(g, &desktopconnection.CredentialConsumer{}, DesktopImagePolicy{reg.Version, digest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "image.result"
+	const task = "imgtask-0123456789abcdef"
+	for _, original := range []bool{true, false} {
+		args := map[string]any{"task_id": task, "original": original}
+		if _, err := d.arguments(name, imageJSON(t, args)); err != nil {
+			t.Fatal(err)
+		}
+		_, inner, _, err := UnwrapInvocation(g.ListTools(), map[string]any{"name": name, "arguments": args})
+		if err != nil || inner["original"] != original || args["original"] != original {
+			t.Fatal("lost version selector", err)
+		}
+		if validImageArguments("image.status", args) || validImageArguments("image.budget", map[string]any{"tool": name, "arguments": args}) {
+			t.Fatal("selector outside image.result")
+		}
+	}
+	for _, args := range []map[string]any{
+		{"original": true}, {"task_id": task, "original": "true"}, {"task_id": task, "original": nil},
+		{"task_id": task, "original": true, "execution_proof_only": true}, {"task_id": task, "original": false, "content_base64": "x"},
+		{"task_id": task, "original": true, "options": map[string]any{"original": true}}, {"task_id": task, "original": true, "download_url": "x"},
+	} {
+		if validImageArguments(name, args) {
+			t.Fatal("invalid selector", args)
+		}
+	}
+}
+
 func TestImageReceiptProjection(t *testing.T) {
 	pid, task := desktopArtifactID(), "imgtask-0123456789abcdef"
 	fixed, sha := "vfa1_"+desktopArtifactID(), strings.Repeat("a", 64)
-	for _, state := range []string{"valid", "original", "wrongProject", "wrongTask", "wrongLead", "badSHA", "legacy", "missing", "badIndex", "wrongCount", "unknownMime"} {
+	for _, state := range []string{"valid", "original", "wrongKind", "missingKind", "originalOnly", "wrongProject", "wrongTask", "wrongLead", "badSHA", "legacy", "missing", "badIndex", "wrongCount", "unknownMime"} {
 		t.Run(state, func(t *testing.T) {
 			args := map[string]any{"task_id": task, "original": state == "original"}
 			slot := map[string]any{"index": 0, "artifact_id": fixed, "sha256": sha, "size_bytes": 5, "media_type": "image/png", "content_base64": "private"}
@@ -146,6 +181,12 @@ func TestImageReceiptProjection(t *testing.T) {
 				data[k] = v
 			}
 			switch state {
+			case "original", "wrongKind":
+				data["result_kind"] = "original"
+			case "missingKind":
+				args["original"] = true
+			case "originalOnly":
+				slot["delivery"] = "original_only"
 			case "wrongProject":
 				data["project_id"] = desktopArtifactID()
 			case "wrongTask":

@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -52,6 +53,19 @@ func validImageArguments(name string, args map[string]any) bool {
 	}
 	if legacyImageImport(name) {
 		return false
+	}
+	// Image uses this top-level boolean to select a fixed version. Keep the
+	// transport filter on every other field, including nested switches.
+	if name == "image.result" {
+		if value, present := args["original"]; present {
+			original, ok := value.(bool)
+			task, _ := args["task_id"].(string)
+			if !ok || task == "" || original && args["execution_proof_only"] == true {
+				return false
+			}
+			args = maps.Clone(args)
+			delete(args, "original")
+		}
 	}
 	if name == "image.import" {
 		pid, _ := args["project_id"].(string)
@@ -243,6 +257,10 @@ func imageReceiptMedia(data map[string]any, sizeKey string) bool {
 }
 
 func validImageOutput(data, args map[string]any, pid string) bool {
+	original := args["original"] == true
+	if original != (data["result_kind"] == "original") {
+		return false
+	}
 	task, _ := data["task_id"].(string)
 	projectID, _ := data["project_id"].(string)
 	if task == "" || task != args["task_id"] || projectID == "" || pid != "" && projectID != pid {
@@ -262,6 +280,9 @@ func validImageOutput(data, args map[string]any, pid string) bool {
 		slot, _ := row.(map[string]any)
 		index, _ := slot["index"].(json.Number)
 		idx, err := index.Int64()
+		if !original && slot["delivery"] == "original_only" {
+			return false
+		}
 		if err != nil || idx < 0 || seen[idx] || !imageReceiptMedia(slot, "size_bytes") {
 			return false
 		}
