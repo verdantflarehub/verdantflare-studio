@@ -16,11 +16,6 @@ func TestImageContentBearer(t *testing.T) {
 	calls := 0
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		if r.URL.Path != "/artifacts/art-0123456789abcdef/content" || r.Header.Get("Authorization") != "Bearer image-service-token" || r.Header.Get("Cookie") != "" || r.Header.Get("X-User-Id") == "" || r.Header.Get("X-User-Id") == "forged" || r.Header.Get("X-Organization-Id") == "" {
-			t.Error("unexpected upstream path or missing verified identity")
-		}
-		w.Header().Set("Content-Type", "image/png")
-		_, _ = w.Write([]byte("image-content"))
 	}))
 	defer upstream.Close()
 	router, server := NewServer(bearerStation(t, token), "https://studio.example", fstest.MapFS{})
@@ -29,16 +24,16 @@ func TestImageContentBearer(t *testing.T) {
 		name, method, path, auth, body, site, user string
 		want                                       int
 	}{
-		{"valid", "GET", path, "Bearer " + token, "", "", "", 200},
-		{"alias", "GET", "/studio" + path, "Bearer " + token, "", "", "", 200},
+		{"valid", "GET", path, "Bearer " + token, "", "", "", 410},
+		{"alias", "GET", "/studio" + path, "Bearer " + token, "", "", "", 410},
 		{"anonymous", "GET", path, "", "", "", "", 401},
-		{"invalid", "GET", path, "Bearer wrong", "", "", "", 401},
+		{"invalid", "GET", path, "Bearer wrong", "", "", "", 410},
 		{"cross-site", "GET", path, "Bearer " + token, "", "cross-site", "", 403},
-		{"same-site", "GET", path, "Bearer " + token, "", "same-site", "", 403},
-		{"query", "GET", path + "?url=anything", "Bearer " + token, "", "", "", 400},
-		{"body", "GET", path, "Bearer " + token, "{}", "", "", 400},
+		{"same-site", "GET", path, "Bearer " + token, "", "same-site", "", 410},
+		{"query", "GET", path + "?url=anything", "Bearer " + token, "", "", "", 410},
+		{"body", "GET", path, "Bearer " + token, "{}", "", "", 410},
 		{"encoded", "GET", strings.Replace(path, "art-", "%61rt-", 1), "Bearer " + token, "", "", "", 404},
-		{"forged-identity", "GET", path, "Bearer " + token, "", "", "forged", 403},
+		{"forged-identity", "GET", path, "Bearer " + token, "", "", "forged", 410},
 		{"dashboard-not-expanded", "GET", "/apps/image/api/tasks", "Bearer " + token, "", "", "", 400},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -54,11 +49,7 @@ func TestImageContentBearer(t *testing.T) {
 			if w.Code != tc.want {
 				t.Fatalf("status = %d; want %d", w.Code, tc.want)
 			}
-			if tc.want == 200 {
-				if w.Body.String() != "image-content" || calls != before+1 {
-					t.Fatal("content not returned")
-				}
-			} else if calls != before {
+			if calls != before {
 				t.Fatal("denied request reached Image")
 			}
 		})
@@ -108,6 +99,26 @@ func TestImageIdentityForwardingAndMemberReadBoundary(t *testing.T) {
 	lw := httptest.NewRecorder()
 	router.ServeHTTP(lw, loginReq)
 	cookie := lw.Result().Cookies()[0]
+	for _, prefix := range []string{"/apps/image", "/studio/apps/image"} {
+		for _, tc := range []struct {
+			method, path string
+			want         int
+		}{
+			{"GET", "/artifacts/art-0123456789abcdef/content", 410}, {"POST", "/api/sr/upload", 400},
+		} {
+			req := httptest.NewRequest(tc.method, prefix+tc.path, nil)
+			req.AddCookie(cookie)
+			req.Header.Set("Origin", "https://studio.example")
+			req.Header.Set("Range", "bytes=0-4")
+			req.Header.Add("Authorization", "")
+			req.Header.Add("Authorization", "Bearer test")
+			out := httptest.NewRecorder()
+			router.ServeHTTP(out, req)
+			if out.Code != tc.want {
+				t.Fatalf("mixed credentials %s: %d", tc.path, out.Code)
+			}
+		}
+	}
 
 	// 1. Verified non-admin member can read artifact thumbnail/content & task detail,
 	//    and Studio forwards verified X-User-Id + X-Organization-Id + X-Request-Id.

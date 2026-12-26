@@ -65,6 +65,15 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 			c.Status(403)
 			return
 		}
+		// Never fall back to a browser session for a credentialed API client.
+		if len(c.Request.Header.Values("Authorization")) != 0 {
+			if immutableMedia {
+				c.Status(http.StatusGone)
+			} else {
+				c.Status(http.StatusBadRequest)
+			}
+			return
+		}
 		sid, _ := c.Cookie(cookieName)
 		token, valid := s.getSession(c.Request.Context(), sid)
 		if !valid {

@@ -76,6 +76,27 @@ func TestVideoIsolation(t *testing.T) {
 	}
 	w := call("POST", "/api/login", "https://studio.example", nil)
 	cookie := w.Result().Cookies()[0]
+	for _, prefix := range []string{"/apps/video", "/studio/apps/video"} {
+		for _, tc := range []struct {
+			method, path string
+			want         int
+		}{
+			{"GET", "/api/tasks/task_1/content", 410}, {"POST", "/api/higgsfield/imports/chunk", 400},
+		} {
+			req := httptest.NewRequest(tc.method, prefix+tc.path, nil)
+			req.AddCookie(cookie)
+			req.Header.Set("Origin", "https://studio.example")
+			req.Header.Set("Range", "bytes=0-4")
+			req.Header.Add("Authorization", "")
+			req.Header.Add("Authorization", "Bearer test")
+			out := httptest.NewRecorder()
+			router.ServeHTTP(out, req)
+			if out.Code != tc.want {
+				t.Fatalf("mixed credentials %s: %d", tc.path, out.Code)
+			}
+		}
+	}
+
 	if call("GET", "/apps/video/api/dashboard", "", nil).Code != 401 {
 		t.Fatal("anonymous data access")
 	}

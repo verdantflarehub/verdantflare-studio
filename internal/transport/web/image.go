@@ -22,7 +22,6 @@ type ImageConfig struct{ URL, Token string }
 var imageRead = regexp.MustCompile(`^/(api/(tasks|tasks/[a-zA-Z0-9_-]+|tasks/stats|mcp/status|sr/(status|tasks|tasks/[a-zA-Z0-9_-]+))|artifacts/[a-zA-Z0-9_-]+/(content|thumbnail))$`)
 var imageMemberRead = regexp.MustCompile(`^/(api/(tasks|tasks/[a-zA-Z0-9_-]+)|artifacts/[a-zA-Z0-9_-]+/(content|thumbnail))$`)
 var imageWrite = regexp.MustCompile(`^/api/(tasks|tasks/cleanup|tasks/[a-zA-Z0-9_-]+/(title|delete|content-rating)|artifacts/upload|sr/(tasks|upload))$`)
-var imageContent = regexp.MustCompile(`^/artifacts/art-[0-9a-f]{16}/content$`)
 var imageImmutableMedia = regexp.MustCompile(`^/artifacts/[a-zA-Z0-9_-]+/(content|thumbnail)$`)
 var imageSrTaskStatic = regexp.MustCompile(`^/(?:image/)?sr/tasks/[a-zA-Z0-9_-]+$`)
 
@@ -78,94 +77,80 @@ func (s *Server) proxyImage(c *gin.Context, cfg ImageConfig, path string, style 
 			c.Status(403)
 			return
 		}
-		var token string
-		isBearer := c.GetHeader("Authorization") != ""
-		if isBearer {
-			// Bearer access is strictly scoped to immutable artifact content downloads and carries
-			// verified caller identity so Image MCP enforces per-artifact project read permission.
-			r := c.Request
-			if r.Method != http.MethodGet || !imageContent.MatchString(path) || r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength != 0 || len(r.TransferEncoding) != 0 || r.Header.Get("Content-Encoding") != "" || len(r.Header.Values("Range")) > 1 {
-				c.Status(400)
-				return
+		// Never fall back to a browser session for a credentialed API client.
+		if len(c.Request.Header.Values("Authorization")) != 0 {
+			if immutableMedia {
+				c.Status(http.StatusGone)
+			} else {
+				c.Status(http.StatusBadRequest)
 			}
-			if c.GetHeader("Sec-Fetch-Site") == "same-site" {
+			return
+		}
+		sid, _ := c.Cookie(cookieName)
+		token, valid := s.getSession(c.Request.Context(), sid)
+		if !valid {
+			c.Status(401)
+			return
+		}
+		cachedAuth, hasCached := mcpAuthEntry{}, false
+		if immutableMedia {
+			cachedAuth, hasCached = s.getCachedMCPAuth(token)
+		}
+		if hasCached {
+			if !cachedAuth.admin && !(memberRead && cachedAuth.hasPrincipal && cachedAuth.principal.Valid()) {
 				c.Status(403)
 				return
 			}
-			var valid bool
-			principal, valid = s.authenticateMCP(c)
-			if !valid {
-				return
-			}
-			admin := c.GetBool("verifiedOrgAdmin")
-			if !admin && !principal.Valid() {
-				c.Status(403)
-				return
+			if cachedAuth.hasPrincipal {
+				principal = cachedAuth.principal
+				principal.RequestID = uuid.Must(uuid.NewV7()).String()
 			}
 		} else {
-			sid, _ := c.Cookie(cookieName)
-			var valid bool
-			token, valid = s.getSession(c.Request.Context(), sid)
-			if !valid {
-				c.Status(401)
+			auth := s.station.Call(c.Request.Context(), token, application.Request{Path: "me", Method: "GET"})
+			if auth.Status != 200 {
+				s.evictCachedMCPAuth(token)
+				c.Status(auth.Status)
 				return
 			}
-			cachedAuth, hasCached := mcpAuthEntry{}, false
-			if immutableMedia {
-				cachedAuth, hasCached = s.getCachedMCPAuth(token)
+			var identity struct {
+				UserID         string   `json:"user_id"`
+				OrganizationID string   `json:"organization_id"`
+				Roles          []string `json:"roles"`
 			}
-			if hasCached {
-				if !cachedAuth.admin && !(memberRead && cachedAuth.hasPrincipal && cachedAuth.principal.Valid()) {
-					c.Status(403)
-					return
-				}
-				if cachedAuth.hasPrincipal {
-					principal = cachedAuth.principal
-					principal.RequestID = uuid.Must(uuid.NewV7()).String()
-				}
-			} else {
-				auth := s.station.Call(c.Request.Context(), token, application.Request{Path: "me", Method: "GET"})
-				if auth.Status != 200 {
-					s.evictCachedMCPAuth(token)
-					c.Status(auth.Status)
-					return
-				}
-				var identity struct {
-					UserID         string   `json:"user_id"`
-					OrganizationID string   `json:"organization_id"`
-					Roles          []string `json:"roles"`
-				}
-				_ = json.Unmarshal(auth.Data, &identity)
-				admin := false
-				for _, role := range identity.Roles {
-					if role == "admin" {
-						admin = true
-					}
-				}
-				var principalPtr *project.Principal
-				if identity.UserID != "" && identity.OrganizationID != "" {
-					p := project.Principal{
-						SubjectID:      identity.UserID,
-						OrganizationID: identity.OrganizationID,
-						RequestID:      uuid.Must(uuid.NewV7()).String(),
-					}
-					if p.Valid() {
-						principal = p
-						principalPtr = &p
-					}
-				}
-				s.setCachedMCPAuth(token, admin, principalPtr)
-				if !admin && !(memberRead && principal.Valid()) {
-					c.Status(403)
-					return
+			_ = json.Unmarshal(auth.Data, &identity)
+			admin := false
+			for _, role := range identity.Roles {
+				if role == "admin" {
+					admin = true
 				}
 			}
-			if (c.GetHeader("X-User-Id") != "" && c.GetHeader("X-User-Id") != principal.SubjectID) ||
-				(c.GetHeader("X-Organization-Id") != "" && c.GetHeader("X-Organization-Id") != principal.OrganizationID) {
+			var principalPtr *project.Principal
+			if identity.UserID != "" && identity.OrganizationID != "" {
+				p := project.Principal{
+					SubjectID:      identity.UserID,
+					OrganizationID: identity.OrganizationID,
+					RequestID:      uuid.Must(uuid.NewV7()).String(),
+				}
+				if p.Valid() {
+					principal = p
+					principalPtr = &p
+				}
+			}
+			s.setCachedMCPAuth(token, admin, principalPtr)
+			if !admin && !(memberRead && principal.Valid()) {
 				c.Status(403)
 				return
 			}
 		}
+		if (c.GetHeader("X-User-Id") != "" && c.GetHeader("X-User-Id") != principal.SubjectID) ||
+			(c.GetHeader("X-Organization-Id") != "" && c.GetHeader("X-Organization-Id") != principal.OrganizationID) {
+			c.Status(403)
+			return
+		}
+	}
+	if !style && path == "/api/artifacts/upload" {
+		c.JSON(http.StatusGone, gin.H{"error": "artifact_upload_required"})
+		return
 	}
 	if style && !principal.Valid() {
 		c.AbortWithStatus(http.StatusForbidden)
@@ -211,7 +196,7 @@ func (s *Server) proxyImage(c *gin.Context, cfg ImageConfig, path string, style 
 		contentType := c.GetHeader("Content-Type")
 		mediaType, params, parseErr := mime.ParseMediaType(contentType)
 		valid := parseErr == nil && mediaType == "application/json"
-		if path == "/api/artifacts/upload" || path == "/api/sr/upload" {
+		if path == "/api/sr/upload" {
 			valid = parseErr == nil && mediaType == "multipart/form-data" && params["boundary"] != ""
 		}
 		if !valid {

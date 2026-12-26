@@ -19,7 +19,6 @@ func TestLegacyMediaRoutePolicy(t *testing.T) {
 		{"image-iframe-v1", "GET", "/dashboard/static/dashboard.js", "text/javascript"},
 		{"image-iframe-v1", "GET", "/api/tasks?limit=50&offset=0&project_id=project", "application/json"},
 		{"image-iframe-v1", "GET", "/api/tasks/stats", "application/json"},
-		{"image-iframe-v1", "POST", "/api/artifacts/upload", "application/json"},
 		{"video-iframe-v1", "GET", "/dashboard/tasks/task_1", "text/html"},
 		{"video-iframe-v1", "GET", "/dashboard/frontend/studio-embed.js", "text/javascript"},
 		{"video-iframe-v1", "GET", "/dashboard/frontend/model-catalog.js", "text/javascript"},
