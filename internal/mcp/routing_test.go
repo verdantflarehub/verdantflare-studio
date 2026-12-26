@@ -566,7 +566,7 @@ func TestGatewayBindsLegacyDomainKeyedInClusterMCPHubs(t *testing.T) {
 		Version:        "0.2.18",
 		UpdatedAt:      nowStr,
 		Tools: []ToolDefinition{
-			{Name: "speech.create", Description: "create", InputSchema: map[string]any{"type": "object"}},
+			speechRegistrationTool("speech.create"),
 			{Name: "speech.list", Description: "list", InputSchema: map[string]any{"type": "object"}},
 			{Name: "speech.undeclared", Description: "drop me", InputSchema: map[string]any{"type": "object"}},
 		},

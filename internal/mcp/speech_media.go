@@ -60,8 +60,12 @@ func fixedSpeechDefinition(t ToolDefinition) bool {
 			return false
 		}
 	}
-	if props == nil {
-		return true
+	if t.Name == "speech.create" || t.Name == "speech.rate_content" {
+		defs, _ := t.InputSchema["$defs"].(map[string]any)
+		if t.InputSchema["type"] != "object" || t.InputSchema["additionalProperties"] != false ||
+			!operatorArtifactSchema(defs["fixed_artifact_id"]) {
+			return false
+		}
 	}
 	fixed := func(value any) bool {
 		schema, _ := value.(map[string]any)
@@ -71,9 +75,13 @@ func fixedSpeechDefinition(t ToolDefinition) bool {
 	case "speech.create":
 		emotion, _ := props["emotion_reference"].(map[string]any)
 		nested, _ := emotion["properties"].(map[string]any)
-		return fixed(props["voice_profile"]) && fixed(props["lexicon_ref"]) && fixed(props["script_ref"]) && fixed(nested["artifact_id"]) && len(nested) == 2 && nested["alpha"] != nil
+		return fixed(props["voice_profile"]) && fixed(props["lexicon_ref"]) && fixed(props["script_ref"]) &&
+			emotion["type"] == "object" && emotion["additionalProperties"] == false &&
+			schemaStringSet(emotion["required"], "artifact_id", "alpha") &&
+			fixed(nested["artifact_id"]) && len(nested) == 2 && nested["alpha"] != nil
 	case "speech.rate_content":
-		return fixed(props["artifact_id"])
+		return fixed(props["artifact_id"]) && props["project_id"] != nil && props["rating"] != nil &&
+			schemaStringSet(t.InputSchema["required"], "project_id", "artifact_id", "rating")
 	}
 	return true
 }

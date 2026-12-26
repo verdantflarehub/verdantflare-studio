@@ -24,11 +24,11 @@ func fixedImageDefinition(t ToolDefinition) bool {
 	purpose, _ := props["purpose"].(map[string]any)
 	return t.InputSchema["type"] == "object" && t.InputSchema["additionalProperties"] == false &&
 		len(props) == 3 && pid["type"] == "string" && operatorArtifactSchema(props["artifact_id"]) &&
-		purpose["type"] == "string" && imageSchemaSet(purpose["enum"], "reference", "source", "mask", "style") &&
-		imageSchemaSet(t.InputSchema["required"], "project_id", "artifact_id", "purpose")
+		purpose["type"] == "string" && schemaStringSet(purpose["enum"], "reference", "source", "mask", "style") &&
+		schemaStringSet(t.InputSchema["required"], "project_id", "artifact_id", "purpose")
 }
 
-func imageSchemaSet(value any, names ...string) bool {
+func schemaStringSet(value any, names ...string) bool {
 	items, ok := value.([]any)
 	if !ok || len(items) != len(names) {
 		return false

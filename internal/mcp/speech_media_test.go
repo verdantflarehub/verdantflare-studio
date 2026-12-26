@@ -11,6 +11,58 @@ import (
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
+func speechRegistrationTool(name string) ToolDefinition {
+	t := ToolDefinition{Name: name}
+	if name != "speech.create" && name != "speech.rate_content" {
+		return t
+	}
+	ref := map[string]any{"$ref": "#/$defs/fixed_artifact_id"}
+	props := map[string]any{"project_id": map[string]any{"type": "string"}}
+	t.InputSchema = map[string]any{"type": "object", "additionalProperties": false, "properties": props,
+		"$defs": map[string]any{"fixed_artifact_id": map[string]any{"type": "string", "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}}}
+	if name == "speech.rate_content" {
+		props["artifact_id"], props["rating"] = ref, map[string]any{"type": "string"}
+		t.InputSchema["required"] = []any{"artifact_id", "project_id", "rating"}
+	} else {
+		props["voice_profile"], props["script_ref"], props["lexicon_ref"] = ref, ref, ref
+		props["emotion_reference"] = map[string]any{"type": "object", "additionalProperties": false, "required": []any{"alpha", "artifact_id"},
+			"properties": map[string]any{"alpha": map[string]any{"type": "number"}, "artifact_id": ref}}
+	}
+	return t
+}
+
+func TestSpeechDefinitionTarget(t *testing.T) {
+	for _, name := range []string{"speech.create", "speech.rate_content"} {
+		valid := speechRegistrationTool(name)
+		args := map[string]any{"project_id": desktopArtifactID(), "voice_profile": "vfa1_" + desktopArtifactID()}
+		if name == "speech.rate_content" {
+			args = map[string]any{"project_id": desktopArtifactID(), "artifact_id": "vfa1_" + desktopArtifactID(), "rating": "general"}
+		}
+		invoke := map[string]any{"name": name, "arguments": args}
+		if _, _, _, err := UnwrapInvocation([]ToolDefinition{valid}, invoke); !fixedSpeechDefinition(valid) || err != nil {
+			t.Fatal(name)
+		}
+		open, legacy, incomplete := speechRegistrationTool(name), speechRegistrationTool(name), speechRegistrationTool(name)
+		open.InputSchema["additionalProperties"] = true
+		legacy.InputSchema["$defs"].(map[string]any)["fixed_artifact_id"].(map[string]any)["pattern"] = "^art_"
+		if name == "speech.create" {
+			incomplete.InputSchema["properties"].(map[string]any)["emotion_reference"].(map[string]any)["additionalProperties"] = true
+		} else {
+			incomplete.InputSchema["required"] = []any{"rating"}
+		}
+		missing := speechRegistrationTool(name)
+		delete(missing.InputSchema, "$defs")
+		for _, bad := range []ToolDefinition{{Name: name}, missing, open, legacy, incomplete} {
+			if fixedSpeechDefinition(bad) || len(SiteTools([]ToolDefinition{bad})) != 0 {
+				t.Fatal("published", name)
+			}
+			if _, _, _, err := UnwrapInvocation([]ToolDefinition{bad}, invoke); err == nil {
+				t.Fatal("invoked", name)
+			}
+		}
+	}
+}
+
 func TestSpeechMediaBoundary(t *testing.T) {
 	p := project.Principal{SubjectID: desktopArtifactID(), OrganizationID: desktopArtifactID(), RequestID: desktopArtifactID()}
 	pid, task, fixed := desktopArtifactID(), desktopArtifactID(), "vfa1_"+desktopArtifactID()
@@ -39,7 +91,7 @@ func TestSpeechMediaBoundary(t *testing.T) {
 	g := NewGatewayWithClient(nil)
 	reg := ServiceRegistration{Domain: "speech", Endpoint: peer.URL}
 	for _, name := range append([]string{"speech.budget"}, desktopSpeechNames...) {
-		reg.Tools = append(reg.Tools, ToolDefinition{Name: name})
+		reg.Tools = append(reg.Tools, speechRegistrationTool(name))
 	}
 	g.services["speech"] = reg
 	tools := g.ListTools()

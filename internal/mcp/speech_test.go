@@ -90,7 +90,7 @@ func TestSpeechRequiresVerifiedIdentityAndExplicitProject(t *testing.T) {
 	}))
 	defer provider.Close()
 	g := NewGatewayWithClient(nil)
-	g.services["speech"] = ServiceRegistration{Domain: "speech", Endpoint: provider.URL, Tools: []ToolDefinition{{Name: "speech.create"}, {Name: "speech.capabilities"}}}
+	g.services["speech"] = ServiceRegistration{Domain: "speech", Endpoint: provider.URL, Tools: []ToolDefinition{speechRegistrationTool("speech.create"), {Name: "speech.capabilities"}}}
 	t.Setenv("STUDIO_SPEECH_TOKEN", "speech-internal")
 	if _, status, _ := g.CallTool(context.Background(), "speech.create", nil, nil); status != 403 {
 		t.Fatal("unverified speech accepted")

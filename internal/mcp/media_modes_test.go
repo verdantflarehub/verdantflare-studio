@@ -13,7 +13,7 @@ import (
 )
 
 func TestMediaModesDiscovery(t *testing.T) {
-	tools := append(shotTools(), ToolDefinition{Name: "music.generate"}, ToolDefinition{Name: "speech.create"}, ToolDefinition{Name: "video.create"})
+	tools := append(shotTools(), ToolDefinition{Name: "music.generate"}, speechRegistrationTool("speech.create"), ToolDefinition{Name: "video.create"})
 	search := func(catalog []ToolDefinition, args map[string]any) map[string]any {
 		t.Helper()
 		r, err := Discover(catalog, args)
@@ -96,6 +96,9 @@ func TestMediaModesDirectDispatch(t *testing.T) {
 			defer server.Close()
 			g := NewGatewayWithClient(nil)
 			tools := []ToolDefinition{{Name: c.name}}
+			if domain == "speech" {
+				tools[0] = speechRegistrationTool(c.name)
+			}
 			g.services[domain] = ServiceRegistration{Domain: domain, Endpoint: server.URL + "/mcp", Tools: tools}
 			for i := 0; i < 2; i++ {
 				name, inputs := c.name, args
