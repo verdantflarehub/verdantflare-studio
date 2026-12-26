@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/verdantflarehub/verdantflare-studio/internal/appcenter"
@@ -225,27 +226,38 @@ func (n *Navigation) input(ctx context.Context, token string) (navigationInput, 
 		}
 		in.Bindings = memberNavigation(catalog, releases)
 	} else if n.appCenter != nil {
-		view, metadata, result := n.appCenter.read(ctx, token)
-		if result.Status != 200 {
+		// Bound optional enrichment so unavailable runtime facts cannot block
+		// the authenticated installation list. Never retry invalid or denied data.
+		snapshotCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		view, metadata, result := n.appCenter.read(snapshotCtx, token)
+		cancel()
+		if result.Status == http.StatusServiceUnavailable && ctx.Err() == nil {
+			bindings, fallback := n.registryBindings(ctx, token, requestID, actor, catalog)
+			if fallback.Status != 200 {
+				return in, "", fallback
+			}
+			in.Bindings = bindings
+		} else if result.Status != 200 {
 			return in, "", result
+		} else {
+			if view.Scope != (appcenter.Scope{UserID: in.Scope.UserID, OrganizationID: in.Scope.OrganizationID, StationID: in.Scope.StationID, AuthorizationEpoch: in.Scope.AuthorizationEpoch}) {
+				return in, "", navigationError(navigation.ErrInvalid, requestID)
+			}
+			// Reload catalog after AppCenter synced any dynamic studio blocks from Core facts.
+			catalog, err = n.source.Load(ctx)
+			if err != nil {
+				return in, "", navigationError(err, requestID)
+			}
+			in.Defaults, in.Rules = catalog.Defaults, catalog.Rules
+			bindings, diagnostics := appCenterNavigationBindings(view, metadata, catalog)
+			for _, diag := range diagnostics {
+				slog.WarnContext(ctx, "navigation binding skipped for app", "appId", diag.AppID, "code", diag.Code, "requestId", requestID)
+			}
+			in.Bindings = bindings
+			in.Diagnostics = diagnostics
 		}
-		if view.Scope != (appcenter.Scope{UserID: in.Scope.UserID, OrganizationID: in.Scope.OrganizationID, StationID: in.Scope.StationID, AuthorizationEpoch: in.Scope.AuthorizationEpoch}) {
-			return in, "", navigationError(navigation.ErrInvalid, requestID)
-		}
-		// Reload catalog after AppCenter synced any dynamic studio blocks from Core facts.
-		catalog, err = n.source.Load(ctx)
-		if err != nil {
-			return in, "", navigationError(err, requestID)
-		}
-		in.Defaults, in.Rules = catalog.Defaults, catalog.Rules
-		bindings, diagnostics := appCenterNavigationBindings(view, metadata, catalog)
-		for _, diag := range diagnostics {
-			slog.WarnContext(ctx, "navigation binding skipped for app", "appId", diag.AppID, "code", diag.Code, "requestId", requestID)
-		}
-		in.Bindings = bindings
-		in.Diagnostics = diagnostics
 	} else {
-		bindings, result := n.legacyBindings(ctx, token, requestID, actor, catalog)
+		bindings, result := n.registryBindings(ctx, token, requestID, actor, catalog)
 		if result.Status != 200 {
 			return in, "", result
 		}
@@ -262,8 +274,8 @@ func (n *Navigation) input(ctx context.Context, token string) (navigationInput, 
 	return in, revision, Result{Status: 200, RequestID: requestID}
 }
 
-// Kept for older embedders; production Web wiring always supplies AppCenter.
-func (n *Navigation) legacyBindings(ctx context.Context, token, requestID string, actor dashboard.Actor, catalog navigation.Catalog) ([]navigation.Binding, Result) {
+// Only exact registered versions with a trusted catalog declaration are eligible.
+func (n *Navigation) registryBindings(ctx context.Context, token, requestID string, actor dashboard.Actor, catalog navigation.Catalog) ([]navigation.Binding, Result) {
 	bindings := []navigation.Binding{}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, n.station.base+"/app-installations", nil)
 	if err != nil {
@@ -307,7 +319,7 @@ func (n *Navigation) legacyBindings(ctx context.Context, token, requestID string
 		}
 		seenApps[installed.AppID] = true
 		binding, exists := catalog.Releases[installed.AppID+"@"+installed.AppVersion]
-		if !exists {
+		if !exists || catalog.FailedReleases[installed.AppID+"@"+installed.AppVersion] != "" {
 			continue
 		}
 		binding.InstallationID, binding.OrganizationID, binding.StationID, binding.State = installed.InstallationID, installed.OrganizationID, installed.StationID, installed.State
