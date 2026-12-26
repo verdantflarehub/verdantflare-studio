@@ -169,6 +169,32 @@ func TestWorldMediaDirectoryAndReceipts(t *testing.T) {
 	}
 }
 
+func TestVideoPrivateBindingReply(t *testing.T) {
+	fixed := "vfa1_" + desktopArtifactID()
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fields := map[string]string{"source_artifact_id": fixed}
+		for _, key := range strings.Fields("FIXED_SOURCE_ID fixed_audio_id fixed_motion_inputs fixed_swap_inputs fixed_inputs station_inputs input_sha256") {
+			fields[key] = "private"
+		}
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": r.Header.Get("X-Request-Id"), "result": map[string]any{
+			"structuredContent": map[string]any{"items": []any{fields}},
+			"content":           []any{map[string]string{"type": "text", "text": "private"}},
+		}})
+	}))
+	defer peer.Close()
+	g := NewGatewayWithClient(nil)
+	g.services["video"] = ServiceRegistration{Domain: "video", Endpoint: peer.URL, Tools: []ToolDefinition{{Name: "video.preflight"}}}
+	var args map[string]any
+	if err := json.Unmarshal([]byte(singleFrameInput), &args); err != nil {
+		t.Fatal(err)
+	}
+	reply, status, err := g.call(t.Context(), "video.preflight", args, nil)
+	raw, marshalErr := json.Marshal(reply)
+	if err != nil || status != 200 || marshalErr != nil || strings.Contains(string(raw), "private") || strings.Count(string(raw), fixed) != 2 {
+		t.Fatalf("reply %s status %d err %v", raw, status, err)
+	}
+}
+
 func TestVideoPrivateBindings(t *testing.T) {
 	var hits atomic.Int32
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

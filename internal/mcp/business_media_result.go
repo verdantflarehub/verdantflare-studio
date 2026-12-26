@@ -102,7 +102,8 @@ func projectBusinessData(name string, obj map[string]any, failed bool) bool {
 	if strings.HasPrefix(name, "world.") && name != "world.reconstruct" && name != "world.budget" {
 		return visitWorldFields(name, obj, true, 0)
 	}
-	if !cleanBusinessData(obj, musicTool(name), 0) {
+	video := strings.HasPrefix(name, "video.") || videoOperatorTool(name) && !strings.HasPrefix(name, "tela.")
+	if !cleanBusinessData(obj, musicTool(name), video, 0) {
 		return false
 	}
 	var kind string
@@ -120,14 +121,14 @@ func projectBusinessData(name string, obj map[string]any, failed bool) bool {
 	return projectSpeechFields(kind, obj)
 }
 
-func cleanBusinessData(value any, music bool, depth int) bool {
+func cleanBusinessData(value any, music, video bool, depth int) bool {
 	if depth > 64 {
 		return false
 	}
 	switch node := value.(type) {
 	case []any:
 		for _, child := range node {
-			if !cleanBusinessData(child, music, depth+1) {
+			if !cleanBusinessData(child, music, video, depth+1) {
 				return false
 			}
 		}
@@ -140,7 +141,7 @@ func cleanBusinessData(value any, music bool, depth int) bool {
 		for key, child := range node {
 			k := strings.ToLower(key)
 			s, isText := child.(string)
-			if k == "_meta" || k == "content" || k == "structuredcontent" {
+			if k == "_meta" || k == "content" || k == "structuredcontent" || video && privateVideoBinding(k) {
 				delete(node, key)
 				continue
 			}
@@ -193,7 +194,7 @@ func cleanBusinessData(value any, music bool, depth int) bool {
 				}
 				continue
 			}
-			if !cleanBusinessData(child, music, depth+1) {
+			if !cleanBusinessData(child, music, video, depth+1) {
 				return false
 			}
 		}
