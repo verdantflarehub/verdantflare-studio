@@ -79,7 +79,7 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
   // Renew only a visible dashboard. The independent expiry timer remains
   // authoritative while the host checks permissions or the network is down.
   function scheduleRefresh(retry = false) {
-    if(refreshTimer!==undefined) clearTimeout(refreshTimer)
+    clearTimeout(refreshTimer)
     const refresh = adapters.refreshSession
     if (!refresh || state !== 'active' || refreshing || globalThis.document?.hidden) return
     const remaining = expiry - now()
@@ -116,7 +116,7 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
     if (state === 'dispose') return
     state = 'dispose'
     clearTimeout(expiryTimer)
-    if(refreshTimer!==undefined) clearTimeout(refreshTimer)
+    clearTimeout(refreshTimer)
     if (adapters.refreshSession) globalThis.document?.removeEventListener('visibilitychange', visibilityChanged)
     for (const controller of inflight.keys()) controller.abort()
     inflight.clear()
@@ -233,11 +233,6 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
         body && typeof body === 'object' && !Array.isArray(body) && body.action === 'gallery' && Object.keys(body).length === 1
       grant(gallery ? 'app.request' : id(name))
       if (gallery && !adapters.hasUserActivation()) fail('USER_ACTIVATION_REQUIRED')
-      if(name==='project.creation'){
-        if(launch.appId!=='project'||!body||typeof body!=='object'||Array.isArray(body))return fail('CAPABILITY_DENIED')
-        if((body.action==='submit'||body.action==='plan')&&!adapters.hasUserActivation())return fail('USER_ACTIVATION_REQUIRED')
-        return invoke(signal=>adapters.callCapability(name,body,signal),true,options?.signal,60_000)
-      }
       if (name === 'image.creation' || name === 'video.creation' || name === 'speech.creation' || name === 'music.creation') {
         if (name !== (launch.appId === 'image-mcp' ? 'image.creation' :
           launch.appId === 'video-mcp' ? 'video.creation' :

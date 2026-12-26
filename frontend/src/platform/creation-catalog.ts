@@ -27,6 +27,7 @@ export interface CreationCandidate {
   edit?: { max: number; inheritAspect: boolean; scene: boolean }
   resolutionHint?: string
   nativeCandidates?: number
+  budgetUnit?: 'gpu_minutes'
   // An empty list only permits further checks, never authorizes a generation.
   personalBlockers: string[]
 }
@@ -77,7 +78,7 @@ export async function readCreationCatalog(
   medium: Medium,
   list: () => Promise<unknown[]>,
   call: (name: string, args: Row) => Promise<unknown>,
-  includeDirectory = false, projectScoped = false
+  includeDirectory = false
 ): Promise<CreationCandidate[]> {
   const tools = new Map<string, Row>()
   for (const entry of (await list()).map(row)) {
@@ -95,8 +96,9 @@ export async function readCreationCatalog(
 
   const operation = medium + '.create'
   const defaultMode = image ? 'generate' : 'reference_to_video'
-  const required = [...(projectScoped ? [] : ['project.creation_space']), operation, ...['status', 'result', 'list', 'cancel'].map(op => medium + '.' + op)]
-  if (!image) required.push('video.preflight')
+  const required = ['project.creation_space', operation, ...['status', 'result', 'list', 'cancel'].map(op => medium + '.' + op)]
+  if (!image) required.push('video.preflight', 'video.import_prepare', 'video.import_chunk',
+    'video.import_status', 'video.import_commit')
   const blockers = required.flatMap(name => {
     const schema = tools.get(name)
     if (!schema) return ['缺少工具：' + name]
@@ -107,7 +109,8 @@ export async function readCreationCatalog(
         strings(schema.required).every(key => key === 'action') ? [] : ['创作项目契约不兼容']
     }
     if (strings(schema.required).includes('scope')) return ['要求额外作用域：' + name]
-    if ((name === operation || name === 'video.preflight' || name.endsWith('.list')) && !acceptsString(props.project_id)) return ['缺少项目参数：' + name]
+    if ((name === operation || name === 'video.preflight' || name.endsWith('.list') ||
+      name.startsWith('video.import_')) && !acceptsString(props.project_id)) return ['缺少项目参数：' + name]
     if ((name === operation || name.endsWith('.status')) &&
       (!acceptsString(props.idempotency_key) || !acceptsString(props.project_id) || (name.endsWith('.status') &&
         strings(schema.required).some(key => key !== 'project_id' && key !== 'idempotency_key')))) {
@@ -118,6 +121,8 @@ export async function readCreationCatalog(
   const fields = (image ? [operation] : [operation, 'video.preflight'])
     .filter(name => tools.has(name)).map(name => row(tools.get(name)?.properties))
   const editFields = row(tools.get('image.edit')?.properties)
+  const imageInputs = image && ['prepare', 'chunk', 'status', 'commit'].every(op =>
+    acceptsString(row(tools.get('image.import_' + op)?.properties).project_id))
   const result: CreationCandidate[] = []
   for (const item of items.map(row)) {
     const path = text(image ? item.engine : item.route)
@@ -169,9 +174,10 @@ export async function readCreationCatalog(
         const atSubmit = channel && (image || item.can_submit === true) && (!readiness || readiness === 'not_checked')
         if (readiness !== 'ready' && !wake && !atSubmit) reasons.push('就绪状态未确认')
         const nativeMJ = image && path === 'midjourney'
-        if (nativeMJ && (specific.native_candidates !== 4 ||
+        if (nativeMJ && (specific.native_candidates !== 4 || specific.budget_unit !== 'gpu_minutes' ||
             !strings(specific.speeds).includes('relax') || specific.execution_state !== 'enabled' ||
-            !acceptsString(fields[0]?.speed))) reasons.push('原生候选或速度未确认')
+            !acceptsString(fields[0]?.budget_limit) || !acceptsString(fields[0]?.budget_unit) ||
+            !acceptsString(fields[0]?.speed))) reasons.push('原生候选或用量上限未确认')
         function options(key: string, field: string): string[] {
           const choices = strings(limits[key] ?? specific[key])
           const constraints = [specific[key], ...fields.map(f => row(f[field]).enum)]
@@ -202,7 +208,7 @@ export async function readCreationCatalog(
           const referencesAllowed = capabilities.includes('reference_to_image') || specific.accepts_reference_artifacts === true
           imageOptions.maxImages = referencesAllowed && fields[0]?.reference_artifact_ids &&
             !(path === 'apimart' && model === 'midjourney-v9') ? count : 0
-          if (canEdit && !nativeMJ && count > 0 &&
+          if (canEdit && !nativeMJ && count > 0 && imageInputs &&
               ['project_id','idempotency_key','engine','model','source_artifact_id','prompt'].every(k => acceptsString(editFields[k]))) {
             imageOptions.edit = {
               scene: sceneEdit, inheritAspect: path === 'grok',
@@ -228,10 +234,12 @@ export async function readCreationCatalog(
           resolutions: options('resolutions', 'resolution').length || !includeDirectory ? options('resolutions', 'resolution') : strings(specific.output_resolutions),
           qualityProfiles: options('quality_profiles', 'quality_profile'),
           seconds, referenceCount: references, personalBlockers: reasons,
-          ...(nativeMJ && specific.native_candidates === 4
-            ? { nativeCandidates: 4 } : {}),
-          acceptsUpload: image ? Number(imageOptions.maxImages) > 0 :
-            references === 1 && fields.length === 2 && fields.every(f => !!f.references)
+          ...(nativeMJ && specific.native_candidates === 4 && specific.budget_unit === 'gpu_minutes'
+            ? { nativeCandidates: 4, budgetUnit: 'gpu_minutes' as const } : {}),
+          acceptsUpload: (image ? (capabilities.includes('reference_to_image') || specific.accepts_reference_artifacts === true) &&
+            Number(maximum) >= 1 : references === 1) &&
+            ['prepare', 'chunk', 'status', 'commit'].every(op =>
+              acceptsString(row(tools.get(medium + '.import_' + op)?.properties).project_id))
         })
       }
     }

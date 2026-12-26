@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"mime"
-	"net/http"
 	"strings"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/dashboard"
@@ -19,14 +18,12 @@ const DashboardUploadLimit int64 = 64 << 20
 // Closed import-only branch. It does not accept an endpoint, actor, or an
 // existing artifact to overwrite. Artifact owns write idempotency and ACLs.
 type DashboardUploadRequest struct {
-	IntentID string         `json:"intent_id,omitempty"`
-	Consent  bool           `json:"consent,omitempty"`
-	Mode     string         `json:"mode"`
-	WriteID  string         `json:"write_id"`
-	Source   project.Source `json:"source"`
-	MIME     string         `json:"mime"`
-	Size     int64          `json:"size"`
-	SHA256   string         `json:"sha256"`
+	Mode    string         `json:"mode"`
+	WriteID string         `json:"write_id"`
+	Source  project.Source `json:"source"`
+	MIME    string         `json:"mime"`
+	Size    int64          `json:"size"`
+	SHA256  string         `json:"sha256"`
 }
 
 type dashboardUpload struct {
@@ -52,38 +49,7 @@ func uploadApp(source project.Source) string {
 
 func DecodeDashboardUpload(body io.Reader) (DashboardUploadRequest, error) {
 	var in DashboardUploadRequest
-	raw, err := strictjson.ReadValue(body, 4096)
-	if err != nil {
-		return in, dashboard.ErrDenied
-	}
-	var mode struct {
-		Mode string `json:"mode"`
-	}
-	if json.Unmarshal(raw, &mode) != nil {
-		return in, dashboard.ErrDenied
-	}
-	if mode.Mode == "revoke_photo" {
-		var cancel struct {
-			Mode     string         `json:"mode"`
-			Source   project.Source `json:"source"`
-			IntentID string         `json:"intent_id"`
-		}
-		if strictjson.Decode(bytes.NewReader(raw), 4096, &cancel) != nil {
-			return in, dashboard.ErrDenied
-		}
-		in = DashboardUploadRequest{Mode: cancel.Mode, Source: cancel.Source, IntentID: cancel.IntentID}
-		if !in.validPhoto() {
-			return in, dashboard.ErrDenied
-		}
-		return in, nil
-	}
-	if strictjson.Decode(bytes.NewReader(raw), 4096, &in) != nil {
-		return in, dashboard.ErrDenied
-	}
-	if in.validPhoto() {
-		return in, nil
-	}
-	if in.Consent || in.IntentID != "" || (in.Mode != "prepare" && in.Mode != "prepare_media") || !project.ValidID(in.WriteID) ||
+	if strictjson.Decode(body, 4096, &in) != nil || in.Mode != "prepare" || !project.ValidID(in.WriteID) ||
 		uploadApp(in.Source) == "" ||
 		in.Size < 0 || in.Size > DashboardUploadLimit || !contentHash.MatchString(in.SHA256) {
 		return in, dashboard.ErrDenied
@@ -92,25 +58,14 @@ func DecodeDashboardUpload(body io.Reader) (DashboardUploadRequest, error) {
 	if err != nil || len(in.MIME) > 256 || ((mt == "application/json" || strings.HasSuffix(mt, "+json")) && in.Size > 4<<20) {
 		return in, dashboard.ErrDenied
 	}
-	if in.Mode == "prepare_media" {
-		// Both scopes use the same media receipt with separate authorization.
-		kind, _, _ := strings.Cut(mt, "/")
-		if in.Size == 0 || (kind != "image" && kind != "audio" && kind != "video" && kind != "model") {
-			return in, dashboard.ErrDenied
-		}
-	}
 	return in, nil
 }
 
 func uploadCall(ctx context.Context, gateway DashboardContentGateway, p project.Principal, args map[string]any) (json.RawMessage, int) {
-	return verifiedUploadCall(ctx, gateway, p, "artifact.write", args)
-}
-
-func verifiedUploadCall(ctx context.Context, gateway DashboardContentGateway, p project.Principal, tool string, args map[string]any) (json.RawMessage, int) {
 	if gateway == nil {
 		return nil, 503
 	}
-	value, status, err := gateway.CallVerified(ctx, tool, args, p, "")
+	value, status, err := gateway.CallVerified(ctx, "artifact.write", args, p, "")
 	if err != nil || status != 200 {
 		if status == 200 {
 			status = 503
@@ -180,12 +135,6 @@ func (d *Dashboards) prepareUpload(ctx context.Context, token, sessionID string,
 }
 
 func (d *Dashboards) PrepareContentUpload(ctx context.Context, token, sessionID string, in DashboardUploadRequest, g DashboardContentGateway) Result {
-	if in.Mode == "prepare_photo" || in.Mode == "revoke_photo" {
-		return d.photoTransfer(ctx, token, sessionID, in, nil, g)
-	}
-	if in.Mode == "prepare_media" {
-		return d.mediaUpload(ctx, token, sessionID, in, nil, g)
-	}
 	u, _, out := d.prepareUpload(ctx, token, sessionID, in, g)
 	if out.Status != 200 {
 		return out
@@ -198,34 +147,16 @@ func (d *Dashboards) PrepareContentUpload(ctx context.Context, token, sessionID 
 }
 
 func (d *Dashboards) UploadContent(ctx context.Context, token, sessionID string, in DashboardUploadRequest, body io.Reader, length int64, g DashboardContentGateway) Result {
-	if body == nil || in.Mode == "revoke_photo" || length != in.Size || length < 0 || length > DashboardUploadLimit {
+	if length != in.Size || length < 0 || length > DashboardUploadLimit {
 		return Error(400, "INVALID_CONTENT_REQUEST")
-	}
-	if in.Mode == "prepare_photo" {
-		return d.photoTransfer(ctx, token, sessionID, in, body, g)
-	}
-	if in.Mode == "prepare_media" {
-		return d.mediaUpload(ctx, token, sessionID, in, body, g)
 	}
 	u, p, out := d.prepareUpload(ctx, token, sessionID, in, g)
 	if out.Status != 200 {
 		return out
 	}
-	legacy, scoped := g.(interface {
-		PutDraftMedia(context.Context, project.Principal, string, string, io.Reader, int64) (*http.Response, int, error)
-		CommitDraftUpload(context.Context, project.Principal, string, string) (project.ContentVersion, int, error)
-	})
-	scoped = scoped && in.Source.WorldDraftID != ""
 	if u.State != "committed" {
 		// The original upload id and expected digest are immutable in Artifact.
-		var response *http.Response
-		var status int
-		var err error
-		if scoped && length > 0 {
-			response, status, err = legacy.PutDraftMedia(ctx, p, in.Source.WorldDraftID, u.UploadID, io.LimitReader(body, length), length)
-		} else {
-			response, status, err = g.Transfer(ctx, p, "PUT", u.ContentPath, "", io.LimitReader(body, length), length)
-		}
+		response, status, err := g.Transfer(ctx, p, "PUT", u.ContentPath, "", io.LimitReader(body, length), length)
 		if response != nil && response.Body != nil {
 			response.Body.Close()
 		}
@@ -243,18 +174,7 @@ func (d *Dashboards) UploadContent(ctx context.Context, token, sessionID string,
 	if actor.OrganizationID != p.OrganizationID || actor.UserID != p.SubjectID || launch.AppID != uploadApp(in.Source) {
 		return contentFailure(403, out.RequestID)
 	}
-	var data json.RawMessage
-	var status int
-	if scoped {
-		v, code, err := legacy.CommitDraftUpload(ctx, p, in.Source.WorldDraftID, u.UploadID)
-		if err != nil || code != 200 {
-			return contentFailure(code, out.RequestID)
-		}
-		data, _ = json.Marshal(map[string]any{"version": v})
-		status = 200
-	} else {
-		data, status = uploadCall(ctx, g, p, map[string]any{"mode": "commit", "upload_id": u.UploadID})
-	}
+	data, status := uploadCall(ctx, g, p, map[string]any{"mode": "commit", "upload_id": u.UploadID})
 	if status != 200 {
 		return contentFailure(status, out.RequestID)
 	}

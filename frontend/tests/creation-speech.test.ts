@@ -1,5 +1,4 @@
 import test from 'node:test'
-import { digest } from '../src/platform/creation-reference.ts'
 import assert from 'node:assert/strict'
 import { runSpeechCreation } from '../src/platform/creation-speech.ts'
 
@@ -11,10 +10,7 @@ const engine = 'indextts2'
 const request = { action: 'submit', engine, voiceId: 'test', text: '早上好', language: 'zh-CN' }
 const profile = { store_id: intent, artifact_id: task, version_id: project }
 
-const profileID = 'vfa1_' + profile.version_id
-const voiceFile = { path: 'speech/voices/test/profile.json', content_ref: profile }
-
-function fixture(files: unknown[] = [voiceFile], voiceProfile: unknown = profileID) {
+function fixture() {
   const calls: [string, Record<string, unknown>][] = []
   const data = new Map<string, string>()
   const host = {
@@ -24,10 +20,10 @@ function fixture(files: unknown[] = [voiceFile], voiceProfile: unknown = profile
     space: { lookup: async () => ({ state: 'ready', projectID: project }) },
     async call(name, args) {
       calls.push([name, args])
-      if (name === 'speech.capabilities') return { engines: [{ engine, languages: ['zh-CN'], emotion_inputs: ['emotion_reference'], model_manifest_sha256 }] }
-      if (name === 'project.open') return { project_id: project, revision_id: task, can_write: true, manifest: { files } }
+      if (name === 'speech.capabilities') return { engines: [{ engine, languages: ['zh-CN'], model_manifest_sha256 }] }
+      if (name === 'project.open') return { project_id: project, revision_id: task, can_write: true, manifest: { files: [] } }
       if (name === 'speech.voices') return { ...args, voices: [{
-        voice_id: 'test', voice_profile: voiceProfile, engine, compatible: true, model_manifest_sha256,
+        voice_id: 'test', voice_profile: profile, engine, compatible: true, model_manifest_sha256,
         voice_source: 'project_candidate', path: 'speech/voices/test/profile.json'
       }] }
       if (name === 'speech.create') throw new Error('connection lost')
@@ -35,7 +31,7 @@ function fixture(files: unknown[] = [voiceFile], voiceProfile: unknown = profile
       throw new Error('unexpected tool')
     }
   } as Parameters<typeof runSpeechCreation>[1]
-  return { host, calls, data, run: (i: unknown) => runSpeechCreation(i, host) }
+  return { calls, data, run: (i: unknown) => runSpeechCreation(i, host) }
 }
 
 test('speech binds the current voice and revision and only reads after a lost response', async () => {
@@ -43,7 +39,7 @@ test('speech binds the current voice and revision and only reads after a lost re
   await assert.rejects(run(request), /connection lost/)
   assert.deepEqual(Array.from(data.values()), [intent])
   assert.deepEqual(calls.at(-1), ['speech.create', {
-    project_id: project, revision_id: task, voice_profile: profileID, engine, language: 'zh-CN',
+    project_id: project, revision_id: task, voice_profile: profile, engine, language: 'zh-CN',
     text: request.text, idempotency_key: 'speech:' + intent, utterance_id: 'studio-' + intent
   }])
   await assert.rejects(run(request), /CHECK_PREVIOUS_SUBMISSION/)
@@ -60,94 +56,4 @@ test('speech accepts neither caller-selected projects or artifacts nor external 
     await assert.rejects(run({ ...request, ...input }))
   }
   assert.ok(!calls.some(([name]) => name === 'speech.create'))
-})
-
-test('speech only submits fixed IDs for files bound to the open revision', async () => {
-  const emotion = { path: 'speech/emotions/' + task + '.wav', content_ref: { ...profile, version_id: intent } }
-  const input = { ...request, emotionId: task, alpha: 0.5 }
-  const { run, calls } = fixture([voiceFile, emotion])
-  await assert.rejects(run(input), /connection lost/)
-  const args = calls.at(-1)![1]
-  assert.equal(args.voice_profile, profileID)
-  assert.deepEqual(args.emotion_reference, { artifact_id: 'vfa1_' + intent, alpha: 0.5 })
-  assert.doesNotMatch(JSON.stringify(args), /content_ref|version_id|store_id/)
-  for (const f of [fixture([voiceFile]), fixture([emotion]), fixture([voiceFile, emotion, emotion]),
-    fixture([voiceFile, emotion], profile), fixture([voiceFile, emotion], 'vfa1_' + task),
-    fixture([voiceFile, { ...emotion, artifact_id: profileID }])]) {
-    await assert.rejects(f.run(input), /INVALID_SPEECH_(VOICE|FILE)/)
-    assert.equal(f.data.size, 0)
-    assert.ok(!f.calls.some(([name]) => name === 'speech.create'))
-  }
-})
-
-test('speech WAV retries the original Artifact write and registers only the verified fixed ID', async () => {
-  const { host, calls, run } = fixture([])
-  const bytes = new Uint8Array(44 + 3 * 32000)
-  const view = new DataView(bytes.buffer)
-  for (const [offset, value] of [[0, 'RIFF'], [8, 'WAVEfmt '], [36, 'data']] as const)
-    bytes.set(new TextEncoder().encode(value), offset)
-  for (const [offset, value] of [[4, bytes.length-8], [16,16], [20,65537], [24,16000], [28,32000],
-    [32,2+16*65536], [40,bytes.length-44]]) view.setUint32(offset,value,true)
-  host.pick = async () => new File([bytes], 'clip.wav')
-  host.space.beginWrite = async () => project
-  host.lock = async (_, op) => op()
-  const ids = [intent, task]
-  host.uuid = () => ids.shift()!
-  const writes: string[] = []
-  host.writeReference = async (request, body) => {
-    writes.push(request.write_id)
-    assert.equal(request.mode, 'prepare_media')
-    assert.deepEqual(request.source, { kind: 'user_import', project_id: project })
-    assert.equal(request.mime, 'audio/wav')
-    assert.deepEqual(new Uint8Array(body), bytes)
-    if (writes.length === 1) throw Error('receipt lost')
-    return { status:'hit', artifact_id:profileID, mime:request.mime, size:request.size, sha256:request.sha256 }
-  }
-  const original = host.call
-  host.call = async (name, args, pid) => {
-    if (name === 'project.creation_space') {
-      calls.push([name, args])
-      return { state: 'ready', project_id: project }
-    }
-    return original(name, args, pid)
-  }
-  const input = { action:'import', kind:'emotion', engine }
-  await assert.rejects(run(input), /receipt lost/)
-  assert.ok(!calls.some(([name]) => name === 'project.creation_space'))
-  assert.deepEqual(await run(input), { emotionId: task })
-  assert.deepEqual(writes, [intent, intent])
-  const audio = calls.at(-1)![1].audio as Record<string, unknown>
-  assert.equal(audio.artifact_id, profileID)
-  assert.deepEqual(Object.keys(audio).sort(), ['artifact_id','commit_id','expected_revision_id','kind','sha256'])
-  assert.ok(!calls.some(([name]) => name === 'artifact.write'))
-})
-
-test('speech preview binds revision or output name and rejects corrupted Artifact bytes', async () => {
-  const { host, run } = fixture()
-  const bytes = new Uint8Array(48)
-  const reference = { artifact_id: profileID, sha256: await digest(bytes.buffer) }
-  const voice = 'v-' + intent
-  const original = host.call
-  host.call = async (name, args, pid) => {
-    if (name === 'speech.voices') return { ...args, voices: [{
-      voice_source: 'project_candidate', compatible: true, voice_id: voice,
-      path: 'speech/voices/' + voice + '/profile.json', reference
-    }] }
-    if (name === 'speech.result') return { ...args, status:'succeeded',
-      outputs:[{ ...reference, name:'editing.wav', mime:'audio/wav', size:bytes.length }] }
-    return original(name, args, pid)
-  }
-  host.preview = async (pid, selected, fixed, sha, selector) => {
-    assert.deepEqual([pid, fixed, sha], [project, profileID, reference.sha256])
-    assert.deepEqual([selected, selector], selected ? [task, { name:'editing.wav' }] :
-      ['', { revision_id:task, voice_id:voice }])
-    return new Blob([bytes], {type:'audio/wav'})
-  }
-  const result = { action:'result', taskId:task, version:'editing' }
-  const expected = { url:'data:audio/wav;base64,' + 'A'.repeat(64) }
-  assert.deepEqual(await run({ action:'preview', voiceId:voice }), expected)
-  assert.deepEqual(await run(result), expected)
-  bytes[0]++
-  await assert.rejects(run(result), /INVALID_SPEECH_AUDIO/)
-  await assert.rejects(run({ ...result, version:'original' }), /INVALID_SPEECH_AUDIO/)
 })

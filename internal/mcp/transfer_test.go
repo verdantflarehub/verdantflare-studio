@@ -75,10 +75,7 @@ func TestTransferRouteAndCredentials(t *testing.T) {
 	defer downstream.Close()
 	g := NewGatewayWithClient(nil)
 	g.services["artifact"] = ServiceRegistration{Domain: "artifact", Endpoint: downstream.URL + "/mcp", Tools: []ToolDefinition{{Name: "artifact.read"}}}
-	if _, status, _ := g.Transfer(t.Context(), p, "GET", path, query, nil, 0); status != 403 || called != 0 {
-		t.Fatal("unscoped client read")
-	}
-	response, status, e := g.transfer(context.Background(), p, "GET", path, query, nil, 0, "", "")
+	response, status, e := g.Transfer(context.Background(), p, "GET", path, query, nil, 0)
 	if e != nil || status != 200 {
 		t.Fatal(status, e)
 	}
@@ -88,7 +85,7 @@ func TestTransferRouteAndCredentials(t *testing.T) {
 		t.Fatal("content changed")
 	}
 	t.Setenv("STUDIO_ARTIFACT_SERVICE_TOKEN", "")
-	if _, status, _ := g.transfer(context.Background(), p, "GET", path, query, nil, 0, "", ""); status != 503 || called != 1 {
+	if _, status, _ := g.Transfer(context.Background(), p, "GET", path, query, nil, 0); status != 503 || called != 1 {
 		t.Fatal("missing credential reached service")
 	}
 	t.Setenv("STUDIO_ARTIFACT_SERVICE_TOKEN", strings.Repeat("a", 32))
@@ -100,7 +97,7 @@ func TestTransferRouteAndCredentials(t *testing.T) {
 	r := g.services["artifact"]
 	r.Endpoint = redirect.URL + "/mcp"
 	g.services["artifact"] = r
-	if _, status, _ := g.transfer(context.Background(), p, "GET", path, query, nil, 0, "", ""); status != 502 || redirected {
+	if _, status, _ := g.Transfer(context.Background(), p, "GET", path, query, nil, 0); status != 502 || redirected {
 		t.Fatal("redirect exposed internal credentials")
 	}
 }

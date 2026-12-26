@@ -36,7 +36,7 @@ func TestVerifiedUserCanCallMediaWithoutSeparateApproval(t *testing.T) {
 		if json.NewDecoder(r.Body).Decode(&request) != nil || request.Params.Arguments["project_id"] != pid || request.Params.Arguments["idempotency_key"] != "existing-operation" {
 			t.Error("media request changed")
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": false, "structuredContent": map[string]any{"status": "queued", "task_id": "accepted"}}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": false}})
 	}))
 	defer provider.Close()
 	g := NewGatewayWithClient(nil)
@@ -44,7 +44,7 @@ func TestVerifiedUserCanCallMediaWithoutSeparateApproval(t *testing.T) {
 		t.Setenv("STUDIO_"+strings.ToUpper(domain)+"_TOKEN", "internal-media-token")
 		names := []string{domain + ".create"}
 		if domain == "video" {
-			names = append(names, "video.preflight")
+			names = append(names, "video.import", "video.import_prepare", "video.import_chunk", "video.import_status", "video.import_commit", "video.preflight")
 		}
 		reg := ServiceRegistration{Domain: domain, Endpoint: provider.URL}
 		for _, name := range names {

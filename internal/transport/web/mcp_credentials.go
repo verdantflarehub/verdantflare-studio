@@ -131,7 +131,7 @@ func (s *Server) mcpToolDirectory(gateway *mcp.Gateway) []mcp.ToolDefinition {
 		tools = gateway.ListTools()
 	}
 	if s.databaseAccess != nil {
-		tools = append(tools, resourcesBudgetDefinition(), mcp.ToolDefinition{Name: databaseRepairTool, Description: "给已安装应用补授或修复自身数据库读写权限，保留数据并验证连接。", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"appId": map[string]any{"type": "string", "minLength": 1}}, "required": []string{"appId"}, "additionalProperties": false}})
+		tools = append(tools, mcp.ToolDefinition{Name: databaseRepairTool, Description: "给已安装应用补授或修复自身数据库读写权限，保留数据并验证连接。", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"appId": map[string]any{"type": "string", "minLength": 1}}, "required": []string{"appId"}, "additionalProperties": false}})
 	}
 	return s.withBlenderBridgeTools(tools)
 }

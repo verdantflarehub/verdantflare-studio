@@ -15,12 +15,13 @@ var videoContentPath = regexp.MustCompile(`^/artifacts/art_[0-9a-f]{32}/content$
 
 func VideoContentPath(path string) bool { return videoContentPath.MatchString(path) }
 
-// Legacy native IDs cannot authorize client downloads. Use a fixed Artifact version.
+// VideoContent serves only the legacy Video result namespace. Authorization is
+// performed by the public transport with the same policy as media MCP calls.
 func (g *Gateway) VideoContent(ctx context.Context, path, byteRange string, identity map[string]string) (*http.Response, int, error) {
 	if !VideoContentPath(path) {
 		return nil, 400, errors.New("invalid video content path")
 	}
-	return nil, http.StatusGone, errors.New("use Artifact for video downloads")
+	return g.legacyMediaContent(ctx, "video", "video.result", path, byteRange, identity)
 }
 
 func (g *Gateway) legacyMediaContent(ctx context.Context, domain, requiredTool, path, byteRange string, identity map[string]string) (*http.Response, int, error) {

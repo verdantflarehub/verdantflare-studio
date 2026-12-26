@@ -13,12 +13,11 @@ import (
 // the first-release Station Token route. It grants no instance or project ACL.
 func BlenderBridgeTools() []ToolDefinition {
 	alias := map[string]any{"type": "string", "pattern": desktopBlenderAlias.String()}
-	base := []ToolDefinition{
+	return []ToolDefinition{
 		{Name: "blender.instances", Description: "List Blender instances currently authorized for you. Use the instance explicitly requested by the user; never switch instances on failure.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}},
 		{Name: "blender.tools", Description: "Discover the original tools for a specified authorized Blender instance before calling them.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"instance_alias": alias}, "required": []string{"instance_alias"}, "additionalProperties": false}},
 		{Name: "blender.call", Description: "Call an original tool on the specified Blender instance. Use tool_name and unchanged arguments from blender.tools, preserving session and idempotency keys. Recover unknown operations instead of repeating writes.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"instance_alias": alias, "tool_name": map[string]any{"type": "string", "enum": append([]string(nil), desktopBlenderNames...)}, "arguments": map[string]any{"type": "object"}}, "required": []string{"instance_alias", "tool_name", "arguments"}, "additionalProperties": false}},
 	}
-	return append(base, blenderBudgetDefinition(base))
 }
 
 func BlenderBridgeTool(name string) bool { return blenderToolAllowed(name) }
@@ -64,10 +63,10 @@ func BlenderBridgeDirectory(raw []byte, version string) ([]ToolDefinition, error
 	var directory struct {
 		Tools []ToolDefinition `json:"tools"`
 	}
-	if json.Unmarshal(b, &directory) != nil || blenderCatalogNames(len(directory.Tools)) == nil {
+	if json.Unmarshal(b, &directory) != nil || len(directory.Tools) != len(desktopBlenderNames) {
 		return nil, project.ErrDependency
 	}
-	tools, _, err := desktopNamedDefinitions(ServiceRegistration{Domain: "blender", Version: version, Tools: directory.Tools}, "blender", blenderCatalogNames(len(directory.Tools)))
+	tools, _, err := desktopNamedDefinitions(ServiceRegistration{Domain: "blender", Version: version, Tools: directory.Tools}, "blender", desktopBlenderNames)
 	if err != nil {
 		return nil, err
 	}

@@ -55,7 +55,6 @@ test('H3 shows route limits, not a synthetic resolution or a fallback to video.g
   assert.deepEqual(video.qualityProfiles, ['fasth3-nvfp4'])
   assert.equal(video.readiness, 'scaled_to_zero')
   assert.equal(video.referenceCount, 1)
-  assert.ok(!video.personalBlockers.some(message => message.includes('video.import')))
   assert.ok(video.personalBlockers.includes('缺少项目参数：video.create'))
   assert.ok(!video.personalBlockers.some(message => message.includes('video.generate')))
 })
@@ -95,16 +94,4 @@ test('a project-backed engine needs a compatible resolver and lookup by business
   assert.deepEqual(moss.personalBlockers, ['就绪状态未确认'])
   tools[1] = tool('image.status', { task_id: { type: 'string' } })
   assert.deepEqual((await read())[0].personalBlockers, ['无法按业务键恢复：image.status'])
-})
-
-test('fixed reference inputs are available without legacy import tools', async () => {
-  const references = {type:'object'}
-  const [video] = await readCreationCatalog('video', async () => [
-    tool('video.capabilities'), tool('video.create',{references}), tool('video.preflight',{references})
-  ], async () => ({routes:[{...h3,reference_limits:{images:1}}]}),true)
-  assert.equal(video.acceptsUpload,true)
-  const [image] = await readCreationCatalog('image', async () => [
-    tool('image.capabilities'), tool('image.create',{reference_artifact_ids:{type:'array'}})
-  ], async () => ({engines:[{...grok,accepts_reference_artifacts:true}]}),true)
-  assert.equal(image.acceptsUpload,true)
 })

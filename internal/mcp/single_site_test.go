@@ -24,11 +24,10 @@ func TestSiteOAuthMusicCatalogParity(t *testing.T) {
 		catalog = append(catalog, ToolDefinition{Name: name})
 	}
 	visible := SiteTools(catalog)
-	expected := desktopMusicNames[1:] // the legacy snapshot begins with asset.import
-	if desktopMusicNames[0] != "asset.import" || len(visible) != len(expected) {
-		t.Fatalf("expected %d music operations, got %d", len(expected), len(visible))
+	if len(visible) != len(desktopMusicNames) {
+		t.Fatalf("expected %d music operations, got %d", len(desktopMusicNames), len(visible))
 	}
-	for i, name := range expected {
+	for i, name := range desktopMusicNames {
 		if visible[i].Name != name {
 			t.Fatalf("expected %q, got %q", name, visible[i].Name)
 		}

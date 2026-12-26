@@ -1,13 +1,12 @@
+import { mossImportKey } from './creation-transfer.ts'
 import type { CreationCandidate } from './creation-catalog'
 import type { creationSpaceClient } from './creation-space'
-import { type ReferenceWriter, digest, readReference, uploadReference, referencePreview } from './creation-reference.ts'
+import { digest, readReference, uploadReference, referencePreview } from './creation-reference.ts'
 import { creationInput, fields, record, verifiedChannel, verifiedOutput, type Medium, type Row } from './creation-request.ts'
-import { fixedID, mossOutput, receipt, resultSummary, validTask } from './creation-receipt.ts'
+import { receipt, resultSummary, validTask } from './creation-receipt.ts'
 
 type Context = { stationId: string; organizationId: string; userId: string; installationId: string; appId: string }
 interface Dependencies {
-  project?: { id:string; object:string; referenceVersion?:string }
-  writeReference?: ReferenceWriter
   context: Context
   storage: Pick<Storage, 'getItem' | 'setItem'>
   lock: <T>(name: string, operation: () => Promise<T>) => Promise<T>
@@ -18,8 +17,8 @@ interface Dependencies {
   pickedImages?: Map<string, File>
   pickImages?: () => Promise<readonly File[]>
   verifyPicker?: () => Promise<void>
-  imageThumbnail?: (id: string, project: string, sha: string, task: string) => Promise<string>
-  videoFile?: (id: string, project: string, task: string, sha: string, index: number) => Promise<File>
+  imageThumbnail?: (id: string, project: string, sha: string) => Promise<string>
+  videoFile?: (id: string, project: string) => Promise<File>
   uuid: () => string
 }
 
@@ -72,23 +71,13 @@ async function readImage(call: Dependencies['call'], project: string, id: unknow
   return resultSummary('image', row, project, id)
 }
 
-// Files obtained from a task are preview-only. They must never go through user_import.
-const historyFiles = new WeakMap<File, { project: string; task: string; index: number; artifactId: string; sha256: string }>()
-
 async function videoImages(call: Dependencies['call'], project: string, id: unknown) {
   if (!validTask('video', id)) throw Error('INVALID_TASK')
   const task = record(await call('video.status', {task_id:id}, project))
-  if (task.task_id !== id || task.video_task_id !== id || task.project_id !== project || task.isError || task.error) {
-    throw Error('REFERENCE_MISMATCH')
-  }
-  if (task.reference_mapping === undefined) return []
-  if (!Array.isArray(task.reference_mapping) || task.reference_mapping.length > 9) throw Error('REFERENCE_MISMATCH')
-  return task.reference_mapping.map(entry => {
-    const r = record(entry)
-    if (r.role !== 'images' || typeof r.artifact_id !== 'string' || !fixedID.test(r.artifact_id) ||
-        typeof r.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(r.sha256)) throw Error('REFERENCE_MISMATCH')
-    return { artifactId:r.artifact_id, sha256:r.sha256 }
-  })
+  if (task.task_id !== id || task.project_id !== project || task.isError || task.error ||
+      !Array.isArray(task.reference_mapping)) throw Error('REFERENCE_MISMATCH')
+  return task.reference_mapping.map(record).filter(r => r.role === 'images' &&
+    typeof r.artifact_id === 'string' && /^art_[a-f0-9]{32}$/.test(r.artifact_id)).map(r => String(r.artifact_id))
 }
 
 function checkCapacity(store: Map<string, File>, files: readonly File[]) {
@@ -99,8 +88,7 @@ function checkCapacity(store: Map<string, File>, files: readonly File[]) {
 export async function runCreation(medium: Medium, value: unknown, deps: Dependencies) {
   const { context, space, call } = deps
   const parts = [context.stationId, context.organizationId, context.userId, context.appId, context.installationId]
-  if ((deps.project ? context.appId!=='project'||!uuid.test(deps.project.id) : context.appId !== medium + '-mcp') || parts.some(part => !part)) throw new Error('CAPABILITY_DENIED')
-  if(deps.project) parts.push(medium,deps.project.object)
+  if (context.appId !== medium + '-mcp' || parts.some(part => !part)) throw new Error('CAPABILITY_DENIED')
   const scope = 'vf.creation.v1:' + JSON.stringify(parts)
   const input = record(value)
   const action = input.action
@@ -146,25 +134,17 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       if (medium !== 'image') throw Error('INVALID_REFERENCE')
       fields(input,['action','taskId','index'])
       const state = await space.lookup()
-      if (state.state !== 'ready' || !deps.videoFile || !Number.isSafeInteger(input.index) ||
-          !validTask('video', input.taskId)) throw Error('INVALID_REFERENCE')
-      const project = state.projectID, task = input.taskId, index = Number(input.index)
-      const ref = (await videoImages(call, project, task))[index]
-      if (!ref) throw Error('REFERENCE_MISMATCH')
-      const file = await deps.videoFile(ref.artifactId, project, task, ref.sha256, index)
-      historyFiles.set(file, {project, task, index, ...ref})
-      files = [file]
+      if (state.state !== 'ready' || !deps.videoFile || !Number.isSafeInteger(input.index)) throw Error('INVALID_REFERENCE')
+      const ids = await videoImages(call, state.projectID, input.taskId)
+      const id = ids[Number(input.index)]
+      if (!id) throw Error('REFERENCE_MISMATCH')
+      files = [await deps.videoFile(id, state.projectID)]
     }
     if (!files.length) throw Error('REQUEST_CANCELLED')
     checkCapacity(store, files)
     // Decode sequentially, then publish the entire selection in one turn.
     const previews = []
-    for (const file of files) {
-      const preview = await referencePreview(file)
-      const prior = historyFiles.get(file)
-      if (prior && prior.sha256 !== preview.sha256) throw Error('REFERENCE_MISMATCH')
-      previews.push(preview)
-    }
+    for (const file of files) previews.push(await referencePreview(file))
     await deps.verifyPicker?.()
     checkCapacity(store, files)
     const results = previews.map(preview => ({ handle: deps.uuid(), ...preview }))
@@ -194,10 +174,12 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
           !validTask('image', task.task_id)) throw new Error('REFERENCE_MISMATCH')
       if (input.previewTaskId !== undefined && input.previewTaskId !== task.task_id) continue
       const source = record(await call('image.result', { task_id: task.task_id }, project))
-      const { artifactId, sha256 } = mossOutput(source, project, task.task_id)
+      const { outputs } = resultSummary('image', source, project, task.task_id)
+      if (outputs.length !== 1) continue
+      const { artifactId, sha256 } = outputs[0]
       const choice = { taskId: task.task_id, sha256 }
       if (task.task_id === input.previewTaskId && deps.imageThumbnail) {
-        choices.push({ ...choice, thumbnail: await deps.imageThumbnail(artifactId, project, sha256, task.task_id) })
+        choices.push({ ...choice, thumbnail: await deps.imageThumbnail(artifactId, project, sha256) })
       } else choices.push(choice)
     }
     return choices
@@ -240,7 +222,7 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       return receipt(medium, detail, project, taskId)
     }
     if (action !== 'submit') throw new Error('NO_CREATION_RECEIPT')
-    const request = creationInput(medium, input, await deps.catalog(medium), deps.project?.referenceVersion)
+    const request = creationInput(medium, input, await deps.catalog(medium))
     let picked
     if (request.picked) {
       const staged = deps.pickedImages?.get(request.picked)
@@ -252,14 +234,11 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     const ledger = journal(deps, medium, scope, project)
     if (ledger.read().some(r => r.intentId === intentId)) throw new Error('INTENT_ALREADY_SUBMITTED')
     let reference
-    if (deps.project?.referenceVersion) {
-      if(project!==deps.project.id || !fixedID.test('vfa1_'+deps.project.referenceVersion)) throw Error('REFERENCE_MISMATCH')
-      reference={artifactID:'vfa1_'+deps.project.referenceVersion,sha256:undefined}
-    } else if (picked || (request.upload && file)) {
-      reference = await uploadReference(deps, project, picked ?? file!)
+    if (picked || (request.upload && file)) {
+      reference = await uploadReference(medium, call, project, picked ?? file!)
     } else if (request.moss) {
       reference = await space.importMossReference({
-        ...request.moss, projectID: project
+        ...request.moss, projectID: project, importKey: mossImportKey(request.moss.taskID, request.moss.sha256)
       })
     }
     const args: Row = { ...request.args, project_id: project }
@@ -281,22 +260,13 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
         if (source.source === 'picked') {
           const chosen = deps.pickedImages?.get(source.handle)
           if (!chosen) throw Error('REFERENCE_EXPIRED')
-          const prior = historyFiles.get(chosen)
-          if (prior) {
-            if (prior.project !== project) throw Error('CREATION_SPACE_CHANGED')
-            original = (await videoImages(call, project, prior.task))[prior.index]
-            if (!original || original.artifactId !== prior.artifactId || original.sha256 !== prior.sha256) {
-              throw Error('REFERENCE_MISMATCH')
-            }
-          } else {
-            const uploaded = await uploadReference(deps, project, await readReference(chosen))
-            original = {artifactId:uploaded.artifactID, sha256:uploaded.sha256}
-          }
+          const uploaded = await uploadReference('image', call, project, await readReference(chosen))
+          original = {artifactId:uploaded.artifactID, sha256:uploaded.sha256}
         } else {
           const group = await readImage(call, project, source.taskId)
           original = group.outputs.find(o => 'index' in o && o.index === source.index && o.sha256 === source.sha256)
         }
-        if (!original || !fixedID.test(original.artifactId) || hashes.has(original.sha256)) throw Error('REFERENCE_MISMATCH')
+        if (!original || hashes.has(original.sha256)) throw Error('REFERENCE_MISMATCH')
         hashes.add(original.sha256)
         ids.push(original.artifactId)
       }

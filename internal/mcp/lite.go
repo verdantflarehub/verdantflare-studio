@@ -30,7 +30,7 @@ func LiteCatalog(tools []ToolDefinition, siteReview bool) []ToolDefinition {
 				case "project.list":
 					t.Description += " 新建先传 include_creation_groups=true，查看归属和 create_hint。"
 				case "project.create":
-					t.Description += " 新建用 project.list 的 create_hint.commit_id（小写 UUIDv7），同一请求重试复用。entry_path 限 .md 或 .txt，剧本用 script，影视用 ai_short_drama，创意视频用 creative_video，音乐用 music，图像用 image。按工具架构填写 production_format。"
+					t.Description += " 新建用 project.list 的 create_hint.commit_id（小写 UUIDv7），同一请求重试复用。entry_path 限 .md 或 .txt，创意视频用 category=creative_video。"
 				}
 				out = append(out, t)
 				break
@@ -109,7 +109,7 @@ func DiscoverCatalog(tools []ToolDefinition, args map[string]any, siteReview boo
 	for _, t := range tools {
 		domain, _, _ := strings.Cut(t.Name, ".")
 		canonical := registeredBusinessName(t.Name)
-		if !siteBusinessTool(canonical) || !fixedBusinessDefinition(t) || f.Domain != "" && domain != f.Domain || f.Name != "" && t.Name != f.Name {
+		if !siteBusinessTool(canonical) || f.Domain != "" && domain != f.Domain || f.Name != "" && t.Name != f.Name {
 			continue
 		}
 		if hint := media[canonical]; hint != "" {
@@ -194,9 +194,6 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 	if _, nested := inner[DirectorExpectation]; !ok || inner == nil || nested || !siteBusinessTool(name) || len(name) > 160 {
 		return "", nil, nil, errLite
 	}
-	if !validWorldMediaArguments(name, inner) || !validSpeechArguments(name, inner) || !validImageArguments(name, inner) || !validVideoArguments(name, inner) || !validMusicArguments(name, inner) || publicTelaTool(name) && !validTelaArguments(name, inner) {
-		return "", nil, nil, errLite
-	}
 	if preset, present := args["preset"]; present {
 		if len(args) != 3 || preset != natureFrame || name != "image.create" || !natureAvailable(tools) {
 			return "", nil, nil, ErrNatureFrame
@@ -214,7 +211,7 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 		return "", nil, nil, errLite
 	}
 	for _, t := range tools {
-		if t.Name == name && fixedBusinessDefinition(t) {
+		if t.Name == name {
 			raw, err := json.Marshal(inner)
 			if err != nil {
 				return "", nil, nil, errLite

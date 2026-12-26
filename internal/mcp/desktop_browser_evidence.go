@@ -7,7 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-
+	"net/url"
 	"time"
 
 	"github.com/google/uuid"
@@ -63,7 +63,8 @@ func (d *DesktopArtifact) ReadBrowserEvidence(ctx context.Context, ref project.C
 	if e != nil {
 		return nil, e
 	}
-	resp, status, e := d.gateway.readCompletedUpload(ctx, a.Principal(), ref)
+	q := url.Values{"store_id": {ref.StoreID}, "artifact_id": {ref.ArtifactID}}
+	resp, status, e := d.gateway.Transfer(ctx, a.Principal(), "GET", "/v2/artifacts/"+ref.VersionID+"/content", q.Encode(), nil, 0)
 	if e != nil {
 		return nil, project.ErrDependency
 	}

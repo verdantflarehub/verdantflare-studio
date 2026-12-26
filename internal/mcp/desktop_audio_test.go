@@ -78,7 +78,7 @@ func TestDesktopAudioBoundaryActualSchemasAndPinnedDomains(t *testing.T) {
 	p := desktopAudioFixturePolicy(t, registrations)
 	g := &Gateway{httpClient: &http.Client{}, services: registrations}
 	d, err := NewDesktopAudio(g, &desktopconnection.CredentialConsumer{}, p)
-	if err != nil || len(d.validators) != 31 || d.validators["asset.import"] != nil || d.validators["speech.create"] != nil || d.validators["speech.rate_content"] != nil {
+	if err != nil || len(d.validators) != 34 {
 		t.Fatal("central Speech and actual Music schemas did not compile", err)
 	}
 	if !sort.StringsAreSorted(desktopMusicNames) || !sort.StringsAreSorted(desktopSpeechNames) {
@@ -161,9 +161,6 @@ func TestDesktopAudioTLSProfilesCredentialsAndRevocation(t *testing.T) {
 				}
 				w.Header().Set("Content-Type", "application/json")
 				var result any = json.RawMessage(`{"content":[{"type":"text","text":"original-result"}],"structuredContent":{"task_id":"original-task","extension":9007199254740993},"isError":false}`)
-				if rpc.Params.Name == "speech.list" {
-					result = json.RawMessage(`{"structuredContent":{"tasks":[],"total":9007199254740993},"isError":false}`)
-				}
 				if rpc.Params.Name == "speech.capabilities" || rpc.Params.Name == "music.production_capabilities" || rpc.Params.Name == "workflow.preflight" {
 					result = map[string]any{"content": []map[string]string{{"type": "text", "text": "PRIVATE_BACKEND"}}, "structuredContent": desktopAudioCapabilityExample(t, rpc.Params.Name), "isError": false}
 				}
@@ -192,23 +189,13 @@ func TestDesktopAudioTLSProfilesCredentialsAndRevocation(t *testing.T) {
 			tools, err := d.Tools(t.Context(), f.resolve)
 			want := 27
 			if scope == desktopconnection.WorkBuddyVideoScope {
-				want = 27 + 39
+				want = 71
 			}
 			if scope == desktopconnection.WorkBuddyMediaScope {
-				want = 27 + 39 + 31
+				want = 105
 			}
 			if err != nil || len(tools) != want {
 				t.Fatal("exact scope directory", len(tools), err)
-			}
-			for _, tool := range tools {
-				if legacyVideoImport(tool.Name) || legacyMusicImport(tool.Name) {
-					t.Fatal("retired import advertised", tool.Name)
-				}
-			}
-			for _, name := range []string{"asset.import", "music.asset.import", "video.import", "video.import_prepare", "video.import_chunk", "video.import_commit", "video.import_status"} {
-				if _, _, err = d.Call(t.Context(), f.resolve, name, []byte(`{}`)); err == nil || calls.Load() != 0 {
-					t.Fatal("retired import dispatched", name)
-				}
 			}
 			if scope != desktopconnection.WorkBuddyMediaScope {
 				if _, _, err = d.Call(t.Context(), f.resolve, "workflow.preflight", []byte(`{"workflow":"generate"}`)); err == nil || calls.Load() != 0 {
@@ -217,11 +204,7 @@ func TestDesktopAudioTLSProfilesCredentialsAndRevocation(t *testing.T) {
 				return
 			}
 			for _, domain := range desktopMusicDomains {
-				// The old asset prefix contained only the retired import, checked above.
-				if domain == "asset" {
-					continue
-				}
-				// Every active prefix uses the dedicated Music credential.
+				// Every registered prefix uses the dedicated Music credential.
 				var name string
 				for _, tool := range g.services[domain].Tools {
 					if tool.Name != "workflow.preflight" && tool.Name != "music.production_capabilities" {

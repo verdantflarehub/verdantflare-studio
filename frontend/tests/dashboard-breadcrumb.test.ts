@@ -121,7 +121,9 @@ test('host subroute breadcrumbs provide return links for non-self-owned dashboar
     { label: 'Higgsfield 任务', location: { path: '/apps/video-mcp/higgsfield', query: {} } },
     { label: 'job-9' },
   ])
-  assert.deepEqual(dashboardSubrouteBreadcrumb('image-sr', '/new'), [])
+  assert.deepEqual(dashboardSubrouteBreadcrumb('image-sr', '/new'), [
+    { label: '新建任务' },
+  ])
   assert.deepEqual(dashboardSubrouteBreadcrumb('image-mcp', '/tasks/%E4%BB%BB%E5%8A%A1-1'), [
     { label: '任务', location: { path: '/apps/image-mcp/tasks', query: {} } },
     { label: '任务-1' },
@@ -131,11 +133,4 @@ test('host subroute breadcrumbs provide return links for non-self-owned dashboar
   assert.deepEqual(dashboardSubrouteBreadcrumb(undefined, '/tasks/1'), [])
   assert.deepEqual(dashboardSubrouteBreadcrumb('image-mcp', '//outside.invalid/tasks'), [])
   assert.deepEqual(dashboardSubrouteBreadcrumb('image-mcp', '/tasks/invalid%20space'), [])
-})
-
-test('ImageSR owns navigation throughout its workbench', () => {
-  for (const path of ['/', '/studio', '/engine', '/tasks/task1']) {
-    assert.equal(dashboardOwnsBreadcrumb('image-sr', path), true)
-    assert.deepEqual(dashboardSubrouteBreadcrumb('image-sr', path), [])
-  }
 })

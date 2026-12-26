@@ -36,10 +36,7 @@ type DesktopAudio struct {
 }
 
 func audioToolAllowed(name string) bool {
-	if legacyMusicImport(name) {
-		return false
-	}
-	if name == "music.audio.bind" || name == "music.budget" || name == "speech.budget" {
+	if name == "music.audio.bind" || name == "speech.budget" {
 		return true
 	}
 	name = musicOperation(name)
@@ -143,9 +140,6 @@ func (d *DesktopAudio) pinnedAudio(regs map[string]ServiceRegistration, music bo
 	if err == nil && digest != pin.ToolsSHA256 {
 		// Optional additions require a pin covering the expanded tool list.
 		tools, version, digest, err = audioDefinitionsFor(regs, music, true)
-		if music && err == nil && digest != pin.ToolsSHA256 {
-			tools, digest, err = withBudgetDefinition(regs["music"], tools)
-		}
 	}
 	if err != nil || version != pin.Version || digest != pin.ToolsSHA256 {
 		return nil, project.ErrDependency
@@ -167,10 +161,6 @@ func NewDesktopAudio(g *Gateway, c *desktopconnection.CredentialConsumer, p Desk
 			return nil, err
 		}
 		for _, tool := range tools {
-			// Verify the historical digest intact but never publish its retired import.
-			if legacyMusicImport(tool.Name) || !fixedSpeechDefinition(tool) {
-				continue
-			}
 			compiler := desktopSchemaCompiler()
 			id := "vf://desktop-audio/" + tool.Name
 			if compiler.AddResource(id, tool.InputSchema) != nil {
@@ -298,9 +288,5 @@ func (d *DesktopAudio) Call(ctx context.Context, resolve DesktopArtifactIdentity
 }
 
 func (d *DesktopAudio) arguments(name string, raw []byte) (map[string]any, error) {
-	args, err := desktopMediaArguments(d.definitions, d.validators, d.registeredName(name), raw)
-	if err == nil && (!validMusicArguments(name, args) || !validSpeechArguments(name, args)) {
-		return nil, project.ErrInvalid
-	}
-	return args, err
+	return desktopMediaArguments(d.definitions, d.validators, d.registeredName(name), raw)
 }

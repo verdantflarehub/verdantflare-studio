@@ -165,6 +165,58 @@ func (b *desktopLegacyMedia) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		fail(409, "HOST_UNSUPPORTED")
 		return
+		b.mu.Lock()
+		b.pruneLocked()
+		full := len(b.leases) >= 16
+		b.mu.Unlock()
+		if full {
+			fail(429, "LEGACY_WORKSPACE_LIMIT")
+			return
+		}
+		session, err := b.bind()
+		if err != nil {
+			failRemote(err)
+			return
+		}
+		body, _ := json.Marshal(request)
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		response, err := session.Send(ctx, "POST", "/studio/appcenter/v1/open", body)
+		if err != nil {
+			failRemote(err)
+			return
+		}
+		if response.Status != 200 {
+			fail(response.Status, "APPCENTER_OPEN_UNAVAILABLE")
+			return
+		}
+		opened, err := decodeLegacyOpened(response.Data, request)
+		if err != nil {
+			fail(502, "APPCENTER_INVALID_OPEN")
+			return
+		}
+		if ctx.Err() != nil {
+			fail(503, "REQUEST_CANCELLED")
+			return
+		}
+		leaseCtx, leaseCancel := context.WithCancel(context.Background())
+		lease := &legacyMediaLease{session: session, request: body, opened: opened, expires: b.now().Add(30 * time.Minute), ctx: leaseCtx, cancel: leaseCancel, active: make(chan struct{}, 32)}
+		b.mu.Lock()
+		b.pruneLocked()
+		if len(b.leases) >= 16 {
+			b.mu.Unlock()
+			leaseCancel()
+			fail(429, "LEGACY_WORKSPACE_LIMIT")
+			return
+		}
+		id := uuid.NewString()
+		b.leases[id] = lease
+		b.mu.Unlock()
+		w.Header().Set("X-Studio-Legacy-Workspace", id)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(200)
+		_, _ = w.Write(response.Data)
+		return
 	}
 	parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, legacyWorkspacePrefix+"/"), "/", 2)
 	id, err := uuid.Parse(parts[0])

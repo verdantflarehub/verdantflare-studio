@@ -42,7 +42,7 @@ func TestImageSRRoutesUploadAndMIMEContracts(t *testing.T) {
 		case r.URL.Path == "/artifacts/art-png/thumbnail":
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write([]byte("\x89PNG\r\n\x1a\n"))
-		case r.URL.Path == "/api/sr/upload":
+		case r.URL.Path == "/api/sr/upload" || r.URL.Path == "/api/artifacts/upload":
 			_, err := io.ReadAll(r.Body)
 			if err != nil {
 				w.WriteHeader(http.StatusRequestEntityTooLarge)
@@ -132,7 +132,7 @@ func TestImageSRRoutesUploadAndMIMEContracts(t *testing.T) {
 		t.Fatalf("svg content should be rejected with 502, got %d", wSvg.Code)
 	}
 
-	// 4. Single-route 20 MiB upload on /api/sr/upload only
+	// 4. Single-route 20 MiB upload on /api/sr/upload vs 1 MiB ceiling on /api/artifacts/upload
 	makeMultipart := func(size int) ([]byte, string) {
 		var buf bytes.Buffer
 		mw := multipart.NewWriter(&buf)
@@ -153,14 +153,14 @@ func TestImageSRRoutesUploadAndMIMEContracts(t *testing.T) {
 		t.Fatalf("/api/sr/upload 2MiB got %d, want 200", wSr2M.Code)
 	}
 
-	// Old /api/artifacts/upload is retired before processing the body
+	// Old /api/artifacts/upload must STILL enforce 1 MiB
 	reqOld2M := httptest.NewRequest("POST", "/apps/image/api/artifacts/upload", bytes.NewReader(body2M))
 	reqOld2M.AddCookie(cookie)
 	reqOld2M.Header.Set("Origin", "https://studio.example")
 	reqOld2M.Header.Set("Content-Type", ct2M)
 	wOld2M := httptest.NewRecorder()
 	router.ServeHTTP(wOld2M, reqOld2M)
-	if wOld2M.Code != http.StatusGone {
-		t.Fatalf("/api/artifacts/upload 2MiB want 410, got %d", wOld2M.Code)
+	if wOld2M.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("/api/artifacts/upload 2MiB want 413, got %d", wOld2M.Code)
 	}
 }

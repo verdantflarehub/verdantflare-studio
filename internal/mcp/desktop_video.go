@@ -41,16 +41,6 @@ type DesktopVideo struct {
 }
 
 func videoToolAllowed(name string) bool {
-	if legacyVideoImport(name) {
-		return false
-	}
-	return pinnedVideoName(name)
-}
-
-func pinnedVideoName(name string) bool {
-	if name == "video.budget" {
-		return true
-	}
 	i := sort.SearchStrings(desktopVideoNames, name)
 	return i < len(desktopVideoNames) && desktopVideoNames[i] == name
 }
@@ -66,7 +56,7 @@ func videoDefinitions(r ServiceRegistration) ([]ToolDefinition, string, error) {
 			return nil, "", project.ErrDependency
 		}
 		seen[tool.Name] = true
-		if tool.Name == "video.budget" || !pinnedVideoName(tool.Name) {
+		if !videoToolAllowed(tool.Name) {
 			continue
 		}
 		if tool.InputSchema == nil {
@@ -82,13 +72,8 @@ func videoDefinitions(r ServiceRegistration) ([]ToolDefinition, string, error) {
 		}
 		tools = append(tools, clone)
 	}
-	// Older pins include all five retired imports. Keep their definitions
-	// in the digest only, and reject mixed or incomplete catalogs.
-	for _, name := range desktopVideoNames {
-		required := !legacyVideoImport(name) || seen["video.import"]
-		if seen[name] != required {
-			return nil, "", project.ErrDependency
-		}
+	if len(tools) != len(desktopVideoNames) {
+		return nil, "", project.ErrDependency
 	}
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
 	raw, _ := json.Marshal(tools)
@@ -107,15 +92,12 @@ func NewDesktopVideo(g *Gateway, c *desktopconnection.CredentialConsumer, policy
 		return nil, project.ErrInvalid
 	}
 	r := g.videoSnapshot()
-	tools, digest, err := pinnedMediaDefinitions(r, policy.ToolsSHA256, videoDefinitions)
+	tools, digest, err := videoDefinitions(r)
 	if err != nil || r.Version != policy.Version || digest != policy.ToolsSHA256 {
 		return nil, project.ErrDependency
 	}
 	d := &DesktopVideo{g, c, policy, map[string]ToolDefinition{}, map[string]*jsonschema.Schema{}}
 	for _, tool := range tools {
-		if !videoToolAllowed(tool.Name) {
-			continue
-		}
 		compiler := desktopSchemaCompiler()
 		id := "vf://desktop-video/" + tool.Name
 		if compiler.AddResource(id, tool.InputSchema) != nil {
@@ -132,7 +114,7 @@ func NewDesktopVideo(g *Gateway, c *desktopconnection.CredentialConsumer, policy
 
 func (d *DesktopVideo) current() error {
 	r := d.gateway.videoSnapshot()
-	_, digest, err := pinnedMediaDefinitions(r, d.policy.ToolsSHA256, videoDefinitions)
+	_, digest, err := videoDefinitions(r)
 	if err != nil || r.Version != d.policy.Version || digest != d.policy.ToolsSHA256 {
 		return project.ErrDependency
 	}
@@ -140,11 +122,7 @@ func (d *DesktopVideo) current() error {
 }
 
 func (d *DesktopVideo) arguments(name string, raw []byte) (map[string]any, error) {
-	args, err := desktopMediaArguments(d.definitions, d.validators, name, raw)
-	if err == nil && !validVideoArguments(name, args) {
-		return nil, project.ErrInvalid
-	}
-	return args, err
+	return desktopMediaArguments(d.definitions, d.validators, name, raw)
 }
 
 func desktopMediaArguments(definitions map[string]ToolDefinition, validators map[string]*jsonschema.Schema, name string, raw []byte) (map[string]any, error) {
@@ -159,7 +137,7 @@ func desktopMediaArguments(definitions map[string]ToolDefinition, validators map
 	var args map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(b))
 	decoder.UseNumber()
-	if decoder.Decode(&args) != nil || args == nil || validator.Validate(args) != nil || !pinnedBudgetTarget(definitions, name, args) {
+	if decoder.Decode(&args) != nil || args == nil || validator.Validate(args) != nil {
 		return nil, project.ErrInvalid
 	}
 	properties, ok := definitions[name].InputSchema["properties"].(map[string]any)
@@ -194,7 +172,7 @@ func (d *DesktopVideo) Tools(ctx context.Context, resolve DesktopArtifactIdentit
 		return nil, err
 	}
 	tools := make([]ToolDefinition, 0, len(desktopVideoNames))
-	for _, name := range pinnedMediaNames(d.definitions) {
+	for _, name := range desktopVideoNames {
 		raw, _ := json.Marshal(d.definitions[name])
 		var clone ToolDefinition
 		_ = json.Unmarshal(raw, &clone)

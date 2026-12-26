@@ -33,6 +33,9 @@ function deferred<T>() { let resolve!: (value: T) => void; const promise = new P
 
 test('validates the current scope, routes and explicit migration mode', () => {
   assert.equal(decodeNavigation(envelope(), identity).projection.entries[0].availability, 'unknown')
+  const registration = envelope()
+  delete registration.projection.entries[0].availability
+  assert.equal(decodeNavigation(registration, identity).projection.entries[0].appId, 'project')
   const legacy = envelope(); legacy.mode = 'legacy'; legacy.projection.entries = []
   assert.equal(decodeNavigation(legacy, identity).mode, 'legacy')
   for (const mutate of [

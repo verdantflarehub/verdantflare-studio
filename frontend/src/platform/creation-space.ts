@@ -6,6 +6,7 @@ interface MossSelection {
   projectID: string
   taskID: string
   sha256: string
+  importKey: string
 }
 const projectIDPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
@@ -55,6 +56,9 @@ export function creationSpaceClient(call: Call, listTools: () => Promise<unknown
       const selection = { ...input }
       const tools = await listTools()
       requireHandoff(tools, 'image.archive_for_video', ['project_id', 'task_id', 'expected_sha256'])
+      requireHandoff(tools, 'video.import_prepare', [
+        'project_id', 'idempotency_key', 'filename', 'size', 'sha256', 'purpose', 'image_task_id', 'source_content_ref'
+      ])
       const space = await resolve(call, 'lookup')
       if (space.state !== 'ready' || space.projectID !== selection.projectID) throw new Error('图片不在当前创作项目')
       return importMoss(call, selection)
@@ -72,20 +76,39 @@ function requireHandoff(tools: unknown[], name: string, fields: string[]) {
       schema.required.some(key => !fields.includes(key))))) throw new Error('图片交接契约不兼容：' + name)
 }
 
-// Image authorizes the task and verifies the selected MOSS digest before returning its fixed version.
-async function importMoss(call: Call, { projectID, taskID, sha256 }: MossSelection) {
-  if (!/^imgtask-[0-9a-f]{16}$/.test(taskID) || !/^[0-9a-f]{64}$/.test(sha256)) throw new Error('图片来源无效')
+// The Director integration owns all byte transfer. Never fall back to a browser URL,
+// a local artifact ID, chunked upload or an unverified import.
+async function importMoss(call: Call, { projectID, taskID, sha256, importKey }: MossSelection) {
+  if (!/^imgtask-[0-9a-f]{16}$/.test(taskID) || !/^[0-9a-f]{64}$/.test(sha256) ||
+    !importKey.trim() || importKey.length > 128) throw new Error('图片来源或导入键无效')
   const archive = record(await call('image.archive_for_video', {
     project_id: projectID, task_id: taskID, expected_sha256: sha256
   }, projectID))
-  const fixed = archive.artifact_id
-  if (Object.keys(archive).some(key => !['status', 'artifact_id', 'sha256', 'size', 'media_type'].includes(key)) ||
-      archive.status !== 'archived' || archive.sha256 !== sha256 || typeof fixed !== 'string' ||
-      !fixed.startsWith('vfa1_') || !projectIDPattern.test(fixed.slice(5)) ||
-      typeof archive.size !== 'number' || !Number.isSafeInteger(archive.size) || archive.size < 1 ||
-      archive.size > 32 * 1024 * 1024 || typeof archive.media_type !== 'string' ||
-      !['image/png','image/jpeg','image/webp'].includes(archive.media_type)) {
+  const keys = ['store_id', 'artifact_id', 'version_id']
+  const source = record(archive.source_content_ref)
+  if (archive.isError || archive.error || archive.status !== 'archived' || archive.project_id !== projectID ||
+    archive.image_task_id !== taskID || archive.sha256 !== sha256 || typeof archive.filename !== 'string' ||
+    !archive.filename || typeof archive.size !== 'number' || !Number.isSafeInteger(archive.size) || archive.size < 1 ||
+    Object.keys(source).length !== keys.length ||
+    keys.some(key => typeof source[key] !== 'string' || !projectIDPattern.test(source[key]))) {
     throw new Error('图片归档回执不一致')
   }
-  return { projectID, artifactID: fixed, sha256 }
+  const receipt = record(await call('video.import_prepare', {
+    project_id: projectID, idempotency_key: importKey, purpose: 'reference', filename: archive.filename,
+    size: archive.size, sha256, source_content_ref: source, image_task_id: taskID
+  }, projectID))
+  const pinned = record(receipt.source_content_ref)
+  if (receipt.isError || receipt.error || receipt.status !== 'committed' ||
+    receipt.source_verification !== 'station_artifact' || receipt.project_id !== projectID ||
+    receipt.image_task_id !== taskID || receipt.purpose !== 'reference' || receipt.sha256 !== sha256 ||
+    receipt.size !== archive.size || keys.some(key => pinned[key] !== source[key]) ||
+    typeof receipt.import_id !== 'string' || !/^imp_[0-9a-f]{32}$/.test(receipt.import_id)) {
+    throw new Error('视频参考图未通过来源核验')
+  }
+  const artifact = record(receipt.artifact)
+  if (artifact.project_id !== projectID || artifact.operation !== 'video.import' ||
+    artifact.sha256 !== sha256 || artifact.size !== archive.size || artifact.filename !== archive.filename ||
+    typeof artifact.artifact_id !== 'string' || !/^art_[0-9a-f]{32}$/.test(artifact.artifact_id) ||
+    artifact.artifact_id === archive.image_artifact_id) throw new Error('视频参考文件不匹配')
+  return { projectID, importID: receipt.import_id, artifactID: artifact.artifact_id, sha256 }
 }

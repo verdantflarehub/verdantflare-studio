@@ -17,7 +17,7 @@ import (
 )
 
 func TestNavigationConsumesAppCenterAndKeepsPreferences(t *testing.T) {
-	for _, scenario := range []string{"ready", "stopped", "blocking", "unknown", "unverified", "removed", "artifact-race", "identity-race", "failed-facts", "unpin"} {
+	for _, scenario := range []string{"ready", "stopped", "blocking", "unknown", "unverified", "removed", "artifact-race", "identity-race", "failed-facts", "registry-only", "unpin"} {
 		t.Run(scenario, func(t *testing.T) {
 			raw, err := os.ReadFile("../appcenter/testdata/rules.generated.json")
 			if err != nil {
@@ -53,10 +53,20 @@ func TestNavigationConsumesAppCenterAndKeepsPreferences(t *testing.T) {
 				case "/appcenter/v1/facts":
 					factCalls++
 					facts.RequestID = r.Header.Get("X-Request-ID")
-					if scenario == "failed-facts" {
+					if scenario == "failed-facts" || scenario == "registry-only" {
 						status = 503
 					}
 					body, _ = json.Marshal(facts)
+				case "/app-installations":
+					if scenario == "failed-facts" {
+						status = 503
+						break
+					}
+					if scenario != "registry-only" {
+						t.Fatal("unexpected fallback")
+					}
+					item := dashboardInstallation{InstallationID: facts.Items[0].Installation.InstallationID, AppID: "sample", AppVersion: "1.0.0", StationID: identity.StationID, OrganizationID: identity.OrganizationID, State: "installed", DesiredState: "stopped", Revision: 1, LastOperationID: "00000000-0000-7000-8000-000000000006", CreatedAt: now, UpdatedAt: now}
+					body, _ = json.Marshal(map[string]any{"request_id": r.Header.Get("X-Request-ID"), "station_id": identity.StationID, "items": []dashboardInstallation{item}})
 				default:
 					t.Fatal("second installation source or unexpected upstream", r.URL.Path)
 				}
@@ -129,14 +139,6 @@ func TestNavigationConsumesAppCenterAndKeepsPreferences(t *testing.T) {
 			}
 			entry := v.Projection.Entries[0]
 			want := "unknown"
-			// Availability reports the observed service; a pending operation no
-			// longer hides a ready service or blocks entry.
-			if scenario == "ready" || scenario == "unpin" || scenario == "blocking" {
-				want = "ready"
-			}
-			if scenario == "stopped" {
-				want = "offline"
-			}
 			if entry.Availability != want || !entry.Pinned || entry.InstallationID != facts.Items[0].Installation.InstallationID {
 				t.Fatal("menu and card differ", entry)
 			}
@@ -147,7 +149,7 @@ func TestNavigationConsumesAppCenterAndKeepsPreferences(t *testing.T) {
 				}
 				facts.Items[0].Service.State = "stopped"
 				v = navigationView(t, n.Get(context.Background(), "test-session"))
-				if v.Projection.Entries[0].Pinned || v.Projection.Entries[0].Availability != "offline" {
+				if v.Projection.Entries[0].Pinned || v.Projection.Entries[0].Availability != "unknown" {
 					t.Fatal("offline reset preference")
 				}
 			}

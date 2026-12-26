@@ -24,11 +24,10 @@ func generatedMediaHint(name string) string {
 		return "For an archived shot verify production.file_id and return the top-level playback_url as a clickable Studio link."
 	case "image.result", "video.result":
 		return "Use fixed references and Studio previews by default. Allow authorized download or export on explicit user request only, never for handoff or recovery."
-	case "video.preflight":
-		return "Use fixed Artifact IDs. A first frame alone is valid. Check dual-frame support only for an explicit last frame."
-	case "artifact.lookup":
-		return "Verify the fixed version in the same project. Never relay media through Video."
-
+	case "video.import_prepare":
+		return "For MOSS pass image_task_id and source_content_ref together. Never fall back to a client upload."
+	case "video.import_status":
+		return "For MOSS require committed and station_artifact. Resume the same server import on failure."
 	}
 	return ""
 }
@@ -67,14 +66,15 @@ func mediaDiscoveryHints(query string) map[string]string {
 		}
 	case "图生视频", "图片转视频", "让图片动起来":
 		return map[string]string{
-			"image.create":    frame,
-			"image.result":    "按原任务号取得固定版本，禁止客户端补传。",
-			"artifact.lookup": "核对同项目固定版本和权限。",
-			"video.preflight": "允许只传首帧。明确指定尾帧时才核对双帧能力和尾帧版本，失败即停。",
-			"video.generate":  video,
-			"video.create":    video,
-			"video.status":    "按原任务号等完成，交付 playback_url。",
-			"video.result":    "查原任务结果及 Studio 播放链接，不下载。",
+			"image.create":            frame,
+			"image.archive_for_video": "在服务器按原项目、图片任务和摘要固定原图，不下载。",
+			"video.import_prepare":    "同项目传 image_task_id、source_content_ref 和 purpose=reference。不得转本地上传。",
+			"video.import_status":     "核对 committed、station_artifact、原图版本及摘要。失败查原交接，禁止客户端补传。",
+			"video.preflight":         "按已交接的首图预检，核对锁首帧和费用。",
+			"video.generate":          video,
+			"video.create":            video,
+			"video.status":            "按原任务号等完成，交付 playback_url。",
+			"video.result":            "查原任务结果及 Studio 播放链接，不下载。",
 		}
 	case "电影导演", "电影总导演", "自然单镜", "镜头排演", "导演派单", "完整短片", "短片前期":
 		hints := map[string]string{

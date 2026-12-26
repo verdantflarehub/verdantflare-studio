@@ -50,7 +50,7 @@ func reviewOperation(appID, method, path string) bool {
 // Origin projection is separate from contentBusinessRule: adding a human UI
 // route must never grant an installation-management permission exception.
 func reviewOriginOperation(appID, method, path string) bool {
-	if reviewOperation(appID, method, path) || (appID == "project" && method == "POST" && path == "/api/v1/project/edit") {
+	if reviewOperation(appID, method, path) {
 		return true
 	}
 	if appID == "music-mcp" && method == "POST" {

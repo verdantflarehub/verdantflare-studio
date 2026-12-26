@@ -12,16 +12,13 @@ import (
 func TestCreationUsesRegisteredGrants(t *testing.T) {
 	old := buildinfo.Version
 	t.Cleanup(func() { buildinfo.Version = old })
-	for _, medium := range []string{"image", "video", "music", "speech", "project"} {
+	for _, medium := range []string{"image", "video", "music", "speech"} {
 		for _, version := range []string{"0.5.311", "0.5.311-dev.1"} {
 			t.Run(medium+"/"+version, func(t *testing.T) {
 				buildinfo.Version = version
 				f := newRegisteredFixture(t)
 				reg := &f.registry.Releases[0]
 				reg.AppID = medium + "-mcp"
-				if medium == "project" {
-					reg.AppID = "project"
-				}
 				f.installed.AppID = reg.AppID
 				decl, err := DecodeDeclaration(strings.NewReader(string(f.responses[reg.Backend.DeclarationPath])))
 				if err != nil {

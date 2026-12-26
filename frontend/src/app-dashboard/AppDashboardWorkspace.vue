@@ -24,8 +24,7 @@ import { nativeTaskLocation, nativeTaskTarget } from '../navigation/native-task-
 import { createAppCenterTransport } from '../app-center/transport'
 import { decodeView } from '../app-center/controller'
 import { createFileAccess, pickCreationImages, pickCreationReference } from './files'
-import { callDashboardCreation, callTool, listWebMCPTools, uuidv7 } from '../platform/mcp'
-import { projectCreation } from '../platform/project-creation'
+import { callDashboardCreation } from '../platform/mcp'
 
 const props = defineProps<{
   returnLocation?: RouteLocationRaw;
@@ -197,15 +196,11 @@ function createDashboardBinding(opened: OpenedDashboard) {
     onFatalError: cause => failDashboardAfterSessionError(cause),
   })
   const now = () => Math.max(opened.policy.now?.() ?? -Infinity, Number.isFinite(client!.now()) ? client!.now() : -Infinity)
-  async function inspectCapability(capability: string, signal: AbortSignal) {
+  async function authorizeCapability(capability: string, signal: AbortSignal) {
     const current = await recovery.runOperation(sid => client!.inspect(sid, opened.launch.installationId, signal), signal)
     if (['userId', 'organizationId', 'stationId', 'appId', 'installationId', 'contextRevision'].some(key =>
       current.context[key as keyof typeof current.context] !== opened.context[key as keyof typeof opened.context])) throw new Error('CONTEXT_CHANGED')
     if (!current.launch.grantedCapabilities.includes(capability)) throw new Error('CAPABILITY_DENIED')
-    return current.launch.dashboardSessionId
-  }
-  async function authorizeCapability(capability: string, signal: AbortSignal) {
-    await inspectCapability(capability, signal)
   }
   const pickedImages = new Map<string, File>()
   const files = createFileAccess({ now, get expiresAt() { return recovery.expiresAt() }, authorize: authorizeCapability })
@@ -241,14 +236,6 @@ function createDashboardBinding(opened: OpenedDashboard) {
     requestApp: (input, signal) => recovery.runRequest(sid => client!.request(sid, input, signal), signal),
     async callCapability(name, input, signal) {
       if (name === 'files.read') return files.read(input, signal)
-      if(name==='project.creation'){
-        if(new URLSearchParams(location.search).get('host')==='desktop') throw Error('WEB_REQUIRED')
-        return projectCreation(input,opened.context,{
-          authorize:()=>authorizeCapability(name,signal), list:listWebMCPTools, uuid:uuidv7,
-          call:(tool,args,project)=>callTool(tool,args,project,signal),storage:localStorage,
-          async lock<T>(key:string,run:()=>Promise<T>):Promise<T>{return navigator.locks.request(key,async()=>run())}
-        })
-      }
       if (name === 'image.creation' || name === 'video.creation' || name === 'speech.creation' || name === 'music.creation') {
         if (input && typeof input === 'object' && !Array.isArray(input) && input.action === 'drop') {
           const ticket = String(input.ticket)
@@ -266,10 +253,7 @@ function createDashboardBinding(opened: OpenedDashboard) {
         }
         return callDashboardCreation(name, input, opened.context, signal,
           () => authorizeCapability(name, signal), () => pickCreationReference(signal, name === 'speech.creation'), pickedImages,
-          () => pickCreationImages(signal),
-          (intent, bytes) => client!.writeReference(() => inspectCapability(name, signal), intent, bytes, signal),
-          async (project, task, fixed, sha, index, speech) => client!.referencePreview(await inspectCapability(name, signal),
-            project, task, fixed, sha, signal, index, speech))
+          () => pickCreationImages(signal))
       }
       if (name === 'workspace.local' && new URLSearchParams(location.search).get('host') !== 'desktop') throw new Error('DESKTOP_REQUIRED')
       if (name !== 'navigation.openApp') return recovery.runOperation(sid => client!.capability(sid, name, input, signal), signal)

@@ -13,7 +13,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/verdantflarehub/verdantflare-studio/internal/application"
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
-	"github.com/verdantflarehub/verdantflare-studio/internal/strictjson"
 	"github.com/verdantflarehub/verdantflare-studio/internal/videotitle"
 )
 
@@ -24,10 +23,9 @@ var videoRead = regexp.MustCompile(`^/(api/(dashboard|capabilities|model-catalog
 var videoWrite = regexp.MustCompile(`^/api/(tasks|tasks/cleanup|tasks/[a-zA-Z0-9_-]+/(result|title|delete|content-rating)|artifacts/import)$`)
 var videoTask = regexp.MustCompile(`^/dashboard/tasks/[a-zA-Z0-9_-]+$`)
 var videoFrontendAsset = regexp.MustCompile(`^/dashboard/frontend/assets/[a-zA-Z0-9_-]+\.(js|css)$`)
-var videoMemberRead = regexp.MustCompile(`^/api/higgsfield/(projects|capabilities|assets|assets/vfa1_[a-f0-9-]{36}/thumbnail|tasks|tasks/[a-zA-Z0-9_-]+(/(thumbnail|content))?)$`)
-var videoMemberWrite = regexp.MustCompile(`^/api/higgsfield/(preflight|tasks|attempt|assets/bind|imports/(prepare|chunk|status|commit)|tasks/[a-zA-Z0-9_-]+/result)$`)
-var videoFilmPath = regexp.MustCompile(`^/api/(higgsfield/)?tasks/[a-zA-Z0-9_-]+/content$`)
-var videoImmutableMedia = regexp.MustCompile(`^/(api/tasks/[a-zA-Z0-9_-]+/thumbnail|artifacts/[a-zA-Z0-9_-]+/content)$`)
+var videoMemberRead = regexp.MustCompile(`^/api/higgsfield/(projects|capabilities|assets|assets/art_[a-zA-Z0-9_-]+/content|tasks|tasks/[a-zA-Z0-9_-]+(/(thumbnail|content))?)$`)
+var videoMemberWrite = regexp.MustCompile(`^/api/higgsfield/(preflight|tasks|attempt|imports/(prepare|chunk|status|commit)|tasks/[a-zA-Z0-9_-]+/result)$`)
+var videoImmutableMedia = regexp.MustCompile(`^/(api/tasks/[a-zA-Z0-9_-]+/(thumbnail|content)|artifacts/[a-zA-Z0-9_-]+/content|api/higgsfield/(assets/art_[a-zA-Z0-9_-]+/content|tasks/[a-zA-Z0-9_-]+/(thumbnail|content)))$`)
 
 func videoStatic(path string) bool {
 	if path == "/dashboard" || videoTask.MatchString(path) || videoFrontendAsset.MatchString(path) {
@@ -51,10 +49,9 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 	path := c.Param("path")
 	static := c.Request.Method == "GET" && videoStatic(path)
 	isReadMethod := c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead
-	film := isReadMethod && videoFilmPath.MatchString(path)
 	immutableMedia := isReadMethod && videoImmutableMedia.MatchString(path)
 	member := (isReadMethod && videoMemberRead.MatchString(path)) || (c.Request.Method == "POST" && videoMemberWrite.MatchString(path))
-	if !static && !member && !film && !immutableMedia && !(c.Request.Method == "GET" && videoRead.MatchString(path)) && !(c.Request.Method == "POST" && videoWrite.MatchString(path)) {
+	if !static && !member && !immutableMedia && !(c.Request.Method == "GET" && videoRead.MatchString(path)) && !(c.Request.Method == "POST" && videoWrite.MatchString(path)) {
 		c.Status(404)
 		return
 	}
@@ -68,15 +65,6 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 			c.Status(403)
 			return
 		}
-		// Never fall back to a browser session for a credentialed API client.
-		if len(c.Request.Header.Values("Authorization")) != 0 {
-			if immutableMedia || film {
-				c.Status(http.StatusGone)
-			} else {
-				c.Status(http.StatusBadRequest)
-			}
-			return
-		}
 		sid, _ := c.Cookie(cookieName)
 		token, valid := s.getSession(c.Request.Context(), sid)
 		if !valid {
@@ -84,7 +72,7 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 			return
 		}
 		cachedAuth, hasCached := mcpAuthEntry{}, false
-		if immutableMedia && !strings.HasSuffix(path, "/thumbnail") {
+		if immutableMedia {
 			cachedAuth, hasCached = s.getCachedMCPAuth(token)
 		}
 		if hasCached && cachedAuth.hasPrincipal {
@@ -126,10 +114,6 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 			s.setCachedMCPAuth(token, admin, &principal)
 		}
 	}
-	if path == "/api/artifacts/import" || strings.HasPrefix(path, "/api/higgsfield/imports/") {
-		c.JSON(http.StatusGone, gin.H{"error": "artifact_id_required", "code": "ARTIFACT_ID_REQUIRED"})
-		return
-	}
 	upstream, err := url.Parse(cfg.URL)
 	if err != nil || upstream.Host == "" || (upstream.Scheme != "http" && upstream.Scheme != "https") || upstream.User != nil || cfg.Token == "" {
 		c.Status(503)
@@ -151,24 +135,7 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 			req.Header.Set("X-VF-Include-NSFW", "1")
 		}
 	}
-	if film {
-		if s.mcpGateway == nil {
-			c.Status(503)
-			return
-		}
-		s.memberFilm(c, req, principal, s.mcpGateway)
-		return
-	}
 	if c.Request.Method == "POST" {
-		if path == "/api/tasks" || path == "/api/higgsfield/tasks" || path == "/api/higgsfield/preflight" || path == "/api/higgsfield/assets/bind" || path == "/api/higgsfield/attempt" {
-			body, readErr := strictjson.ReadValue(req.Body, 65536)
-			if readErr != nil || c.Request.URL.RawQuery != "" || c.Request.URL.ForceQuery || !validVideoRequest(path, body) {
-				c.Status(400)
-				return
-			}
-			req.Body = io.NopCloser(bytes.NewReader(body))
-			req.ContentLength = int64(len(body))
-		}
 		if strings.HasSuffix(path, "/title") {
 			body, readErr := io.ReadAll(req.Body)
 			if readErr != nil || c.Request.URL.RawQuery != "" || !videotitle.ValidBody(body) {
@@ -220,9 +187,7 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 		}
 	}
 	if immutableMedia && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent || resp.StatusCode == http.StatusNotModified) {
-		if cc := resp.Header.Get("Cache-Control"); strings.Contains(strings.ToLower(cc), "no-store") {
-			c.Header("Cache-Control", "private, no-store")
-		} else if cc != "" {
+		if cc := resp.Header.Get("Cache-Control"); cc != "" && !strings.Contains(cc, "no-store") {
 			c.Header("Cache-Control", cc)
 		} else {
 			c.Header("Cache-Control", "private, max-age=2592000, immutable")
@@ -238,96 +203,4 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 		return
 	}
 	_, _ = io.Copy(c.Writer, resp.Body)
-}
-
-// Validate the management form before forwarding its JSON to Video.
-// The workflow adapter owns the model-specific parameter schema.
-func validVideoRequest(path string, body []byte) bool {
-	var args map[string]json.RawMessage
-	if json.Unmarshal(body, &args) != nil || args == nil {
-		return false
-	}
-	if path == "/api/higgsfield/assets/bind" || path == "/api/higgsfield/attempt" {
-		var fields map[string]string
-		if json.Unmarshal(body, &fields) != nil || !project.ValidID(fields["project_id"]) {
-			return false
-		}
-		if path == "/api/higgsfield/attempt" {
-			return len(fields) == 2 && len(fields["idempotency_key"]) > 0 && len(fields["idempotency_key"]) <= 128
-		}
-		id, ok := strings.CutPrefix(fields["artifact_id"], "vfa1_")
-		return len(fields) == 3 && ok && project.ValidID(id) && (fields["kind"] == "image" || fields["kind"] == "video")
-	}
-	for key, value := range args {
-		switch key {
-		case "project_id", "idempotency_key", "title", "model", "route", "prompt", "duration_seconds", "aspect_ratio", "quality_profile", "mode", "resolution", "channel_account_id":
-			if value[0] == '{' || value[0] == '[' {
-				return false
-			}
-		case "postprocess":
-			var stages map[string]map[string]string
-			if json.Unmarshal(value, &stages) != nil {
-				return false
-			}
-			for stage, params := range stages {
-				switch stage {
-				case "interpolate":
-					if len(params) != 1 || params["profile"] != "rife_2x" {
-						return false
-					}
-				case "regenerate_2k":
-					for k, v := range params {
-						if !(k == "profile" && v == "open_h3_2k_ic" || k == "grid_mode" && (v == "budget_1440p" || v == "exact_2x")) {
-							return false
-						}
-					}
-				default:
-					return false
-				}
-			}
-		case "workflow_params":
-			if string(value) == "null" {
-				continue
-			}
-			var model string
-			var slots map[string]any
-			if json.Unmarshal(args["model"], &model) != nil || !strings.HasPrefix(model, "comfyui:") || json.Unmarshal(value, &slots) != nil {
-				return false
-			}
-			for k, v := range slots {
-				switch x := v.(type) {
-				case bool, float64:
-				case string:
-					if strings.Contains(x, "://") || strings.HasPrefix(x, "data:") || strings.HasPrefix(x, "art_") {
-						return false
-					}
-				default:
-					return false
-				}
-				switch strings.ToLower(k) {
-				case "content_ref", "source_url", "url", "content_base64", "base64", "bytes", "file_path", "download_path":
-					return false
-				}
-			}
-		case "references":
-			var refs map[string][]map[string]string
-			if json.Unmarshal(value, &refs) != nil || refs == nil {
-				return false
-			}
-			for kind, items := range refs {
-				if items == nil || kind != "images" && kind != "videos" && kind != "audios" {
-					return false
-				}
-				for _, item := range items {
-					id, ok := strings.CutPrefix(item["artifact_id"], "vfa1_")
-					if len(item) != 2 || !ok || !project.ValidID(id) || strings.TrimSpace(item["purpose"]) == "" {
-						return false
-					}
-				}
-			}
-		default:
-			return false
-		}
-	}
-	return true
 }

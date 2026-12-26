@@ -22,7 +22,7 @@ func TestMediaModesDiscovery(t *testing.T) {
 		}
 		return r.(map[string]any)["structuredContent"].(map[string]any)
 	}
-	for q, want := range map[string]string{"出图": "image.create", "生成视频": "video.create", "图生视频": "image.result", "舞蹈": "video.create", "音乐": "music.generate", "配音": "speech.create"} {
+	for q, want := range map[string]string{"出图": "image.create", "生成视频": "video.create", "图生视频": "video.import_prepare", "舞蹈": "video.create", "音乐": "music.generate", "配音": "speech.create"} {
 		r := search(tools, map[string]any{"query": q})
 		if r["workflow"] != nil || r["direction"] != nil {
 			t.Fatalf("unexpected direction for %s", q)

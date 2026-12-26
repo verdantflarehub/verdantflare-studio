@@ -182,20 +182,6 @@ func (s *Server) mcpHandler(c *gin.Context) {
 			mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Reserved shot key: use video.production_shoot for the original attempt. Do not change the key or use reference fallback.")
 			return
 		}
-		if name == resourcesBudgetTool || name == databaseRepairTool {
-			if s.databaseAccess == nil {
-				mcprpc.Reject(c.Writer, c.Request, request, 403, -32602, "Tool unavailable")
-				return
-			}
-			if field := removedResourceControl(args); field != "" {
-				mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "unsupported_parameter: "+field)
-				return
-			}
-			if name == resourcesBudgetTool {
-				s.resourcesBudget(c, request, args)
-				return
-			}
-		}
 		if name == databaseRepairTool && s.databaseAccess != nil {
 			app, ok := args["appId"].(string)
 			if !ok || app == "" || len(args) != 1 {

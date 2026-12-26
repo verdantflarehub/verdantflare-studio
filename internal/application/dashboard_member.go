@@ -60,9 +60,6 @@ func memberReleasesFromFacts(facts appcenter.Facts, now time.Time) ([]dashboard.
 			return nil, dashboard.ErrInvalid
 		}
 		apps[f.AppID] = true
-		if i.DesiredState == "stopped" || f.Service.State != "ready" || f.Service.ObservedAt == nil || !fresh(*f.Service.ObservedAt) {
-			continue
-		}
 		out = append(out, dashboard.InstalledRelease{InstallationID: i.InstallationID, AppID: f.AppID, AppVersion: i.AppVersion, StationID: facts.Scope.StationID, OrganizationID: facts.Scope.OrganizationID, State: i.State, Revision: i.Revision})
 	}
 	return out, nil

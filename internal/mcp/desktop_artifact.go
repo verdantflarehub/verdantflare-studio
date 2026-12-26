@@ -71,21 +71,14 @@ func (d *DesktopArtifact) json(ctx context.Context, p project.Principal, method,
 	return d.projectJSON(ctx, p, method, path, "", input, out)
 }
 func (d *DesktopArtifact) projectJSON(ctx context.Context, p project.Principal, method, path, projectID string, input, out any) error {
-	return d.gateway.scopedJSON(ctx, p, "artifact", method, path, projectID, "", input, out)
-}
-
-func (g *Gateway) scopedJSON(ctx context.Context, p project.Principal, domain, method, path, projectID, draft string, input, out any) error {
-	if g == nil || g.httpClient == nil {
-		return project.ErrDependency
-	}
 	if !p.Valid() {
 		return project.ErrForbidden
 	}
-	origin, ok := g.BusinessEndpoint(domain)
+	origin, ok := d.gateway.BusinessEndpoint("artifact")
 	if !ok {
 		return project.ErrDependency
 	}
-	token := g.resolveToken(domain)
+	token := d.gateway.resolveToken("artifact")
 	if len(token) < 32 || strings.ContainsAny(token, " \t\r\n") {
 		return project.ErrDependency
 	}
@@ -113,25 +106,15 @@ func (g *Gateway) scopedJSON(ctx context.Context, p project.Principal, domain, m
 		}
 		req.Header.Set("X-Project-Id", projectID)
 	}
-	if draft != "" {
-		if projectID != "" || !project.ValidID(draft) {
-			return project.ErrInvalid
-		}
-		req.Header.Set("X-World-Draft-Id", draft)
-	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept-Encoding", "identity")
-	client := &http.Client{Transport: g.httpClient.Transport, Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Transport: d.gateway.httpClient.Transport, Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, e := client.Do(req)
 	if e != nil {
 		return project.ErrDependency
 	}
 	defer response.Body.Close()
 	if response.ContentLength > 16<<10 || response.Uncompressed || len(response.Header.Values("Content-Encoding")) != 0 || len(response.Header.Values("Content-Type")) != 1 || response.Header.Get("Content-Type") != "application/json" {
-		return project.ErrDependency
-	}
-	budgetAccess := domain == "project" && path == projectBudgetAccessPath
-	if (domain == "world" || budgetAccess || domain == "artifact" && path == mediaBudgetRefPath) && (len(response.Header.Values("X-Request-Id")) != 1 || response.Header.Get("X-Request-Id") != p.RequestID) {
 		return project.ErrDependency
 	}
 	if response.StatusCode != 200 {
@@ -157,15 +140,6 @@ func (g *Gateway) scopedJSON(ctx context.Context, p project.Principal, domain, m
 		default:
 			return project.ErrDependency
 		}
-	}
-	// Budget replies contain explicit null reason and points fields. Keep
-	// the closed non-null decoder for every other business protocol.
-	if budgetAccess {
-		raw, err := strictjson.ReadValue(response.Body, 4096)
-		if err != nil || json.Unmarshal(raw, out) != nil {
-			return project.ErrDependency
-		}
-		return nil
 	}
 	if strictjson.Decode(response.Body, 16<<10, out) != nil {
 		return project.ErrDependency
@@ -371,7 +345,8 @@ func (d *DesktopArtifact) ReadCompleted(ctx context.Context, a *desktopconnectio
 	if _, e = d.registry.ResolveCompleted(ctx, a, ref); e != nil {
 		return nil, e
 	}
-	resp, status, e := d.gateway.readCompletedUpload(ctx, a.Principal(), ref)
+	q := url.Values{"store_id": {ref.StoreID}, "artifact_id": {ref.ArtifactID}}
+	resp, status, e := d.gateway.Transfer(ctx, a.Principal(), "GET", "/v2/artifacts/"+ref.VersionID+"/content", q.Encode(), nil, 0)
 	if e != nil {
 		return nil, project.ErrDependency
 	}

@@ -24,11 +24,9 @@ export function receipt(medium: Medium, row: Row, project: string, expected?: st
   }
 }
 
-export const fixedID = /^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-
 function artifact(medium: Medium, id: unknown, sha: unknown) {
-  if (typeof id !== 'string' || (!fixedID.test(id) && !(medium === 'image' && /^art-[0-9a-f]{16}$/.test(id))) ||
-      typeof sha !== 'string' || !/^[a-f0-9]{64}$/.test(sha)) {
+  const pattern = medium === 'image' ? /^art-[0-9a-f]{16}$/ : /^art_[0-9a-f]{32}$/
+  if (typeof id !== 'string' || !pattern.test(id) || typeof sha !== 'string' || !/^[a-f0-9]{64}$/.test(sha)) {
     throw new Error('UNVERIFIED_ARTIFACT')
   }
   return { artifactId: id, sha256: sha }
@@ -44,9 +42,6 @@ export function resultSummary(medium: Medium, row: Row, project: string, taskId:
       const item = record(entry)
       if (!Number.isSafeInteger(item.index) || Number(item.index) < 0 ||
           !Number.isSafeInteger(item.size_bytes) || Number(item.size_bytes) < 1) throw new Error('INVALID_OUTPUT')
-      if (item.station_receipt !== undefined && record(item.station_receipt).artifact_id !== item.artifact_id) {
-        throw new Error('RESULT_MISMATCH')
-      }
       return { ...artifact(medium, item.artifact_id, item.sha256), index: item.index, bytes: item.size_bytes }
     })
     if (outputs[0].artifactId !== row.artifact_id || outputs[0].sha256 !== row.sha256 ||
@@ -54,23 +49,11 @@ export function resultSummary(medium: Medium, row: Row, project: string, taskId:
         new Set(outputs.map(o => o.artifactId)).size !== outputs.length) throw new Error('AMBIGUOUS_OUTPUT')
     return { taskId, outputs }
   }
-  if (row.status !== 'succeeded') throw new Error('VIDEO_NOT_READY')
-  if ((row.video_task_id !== undefined && row.video_task_id !== taskId) ||
-      (row.output_artifact_id !== undefined && row.output_artifact_id !== row.artifact_id)) throw Error('RESULT_MISMATCH')
+  if (row.status !== 'succeeded' || row.video_task_id !== taskId) throw new Error('VIDEO_NOT_READY')
   const media = record(row.media)
-  if ((row.output_sha256 !== undefined && row.output_sha256 !== media.sha256) ||
-      !Number.isSafeInteger(media.size) || Number(media.size) < 1 ||
-      (media.mime !== 'video/mp4' && media.mime !== 'video/webm')) throw Error('RESULT_MISMATCH')
-  const output = artifact(medium, row.artifact_id, media.sha256)
-  if (media.duration_ms === undefined) return { taskId, outputs: [output] }
-  if (!Number.isSafeInteger(media.duration_ms) || Number(media.duration_ms) < 1) throw Error('INVALID_DURATION')
-  return { taskId, outputs: [{ ...output, duration: Number(media.duration_ms) / 1000 }] }
-}
-
-export function mossOutput(row: Row, project: string, task: string) {
-  const { outputs } = resultSummary('image', row, project, task)
-  const first = outputs[0]
-  if (row.status !== 'completed' || row.engine !== 'moss-image' || outputs.length !== 1 ||
-      !('index' in first) || first.index !== 0 || !fixedID.test(first.artifactId)) throw Error('REFERENCE_MISMATCH')
-  return first
+  if (media.sha256 && row.output_sha256 && row.output_sha256 !== media.sha256) throw new Error('RESULT_MISMATCH')
+  const output = artifact(medium, row.artifact_id, row.output_sha256 ?? media.sha256)
+  const duration = media.duration_seconds ?? media.video_duration_seconds
+  if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) throw new Error('INVALID_DURATION')
+  return { taskId, outputs: [{ ...output, duration }] }
 }

@@ -4,7 +4,7 @@ export interface NavigationEntry {
   children?: NavigationChild[]
   installationId: string; appId: string; appVersion: string; entryId: string; title: string; iconRef: string
   route: string; group: string; order: number; pinned: boolean; pinSource: 'none' | 'default' | 'user'
-  availability: 'ready' | 'offline' | 'unknown'
+  availability?: 'ready' | 'offline' | 'unknown'
 }
 export interface NavigationEnvelope {
   mode: 'legacy' | 'preinstalled'
@@ -87,7 +87,7 @@ export function decodeNavigation(value: unknown, expected: NavigationIdentity): 
     if (!record(e) || !matches(e.installationId, installation) || !matches(e.appId, id) || !matches(e.appVersion, version) || !matches(e.entryId, id)
       || typeof e.title !== 'string' || e.title.trim() !== e.title || Array.from(e.title).length < 1 || Array.from(e.title).length > 48 || /[<>\u0000-\u001f\u007f]/.test(e.title)
       || !matches(e.iconRef, id) || !(validRoute(e.route) || e.route === '' && Array.isArray(e.children) && e.children.length > 0) || !matches(e.group, id) || !validOrder(e.order) || typeof e.pinned !== 'boolean'
-      || !['none', 'default', 'user'].includes(String(e.pinSource)) || !['ready', 'offline', 'unknown'].includes(String(e.availability))) return invalid()
+      || !['none', 'default', 'user'].includes(String(e.pinSource)) || (e.availability !== undefined && !['ready', 'offline', 'unknown'].includes(String(e.availability)))) return invalid()
     if (seen.has(e.appId) || installs.has(e.installationId)) return invalid()
     seen.add(e.appId); installs.add(e.installationId)
     if (e.children !== undefined) {

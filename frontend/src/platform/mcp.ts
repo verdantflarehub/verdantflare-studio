@@ -1,4 +1,3 @@
-import type { ReferenceWriter } from './creation-reference'
 import { handleMockRequest } from '../mocks'
 import { isMockEnabled } from '../mocks/config'
 import { readCreationCatalog } from './creation-catalog'
@@ -8,7 +7,7 @@ import { digest, referenceThumbnail } from './creation-reference'
 import { imageTransfer } from './creation-transfer'
 import { record } from './creation-request'
 import { runMusicCreation } from './creation-music'
-import { runSpeechCreation, type SpeechPreview } from './creation-speech'
+import { runSpeechCreation } from './creation-speech'
 import type { AppContext, Json } from '../app-dashboard/types'
 
 interface MCPError {
@@ -67,7 +66,7 @@ export function uuidv7(): string {
 }
 
 /** Full discovery is a Web operation. Do not leak mock or desktop calls to Web. */
-export async function listWebMCPTools(): Promise<unknown[]> {
+async function listWebMCPTools(): Promise<unknown[]> {
   if (isMockEnabled() || new URLSearchParams(location.search).get('host') === 'desktop') {
     throw new MCPRequestError('Full Studio tool catalog is unavailable on this host', 503)
   }
@@ -92,8 +91,7 @@ const transfer = imageTransfer()
 
 export async function callDashboardCreation(name: 'image.creation' | 'video.creation' | 'speech.creation' | 'music.creation', input: Json,
   context: AppContext, signal: AbortSignal, authorize: () => Promise<void>, pick: () => Promise<File>,
-  pickedImages?: Map<string, File>, pickImages?: () => Promise<readonly File[]>, writeReference?: ReferenceWriter,
-  previewReference?: (project: string, task: string, fixed: string, sha: string, index?: number, speech?: SpeechPreview) => Promise<Blob>): Promise<Json> {
+  pickedImages?: Map<string, File>, pickImages?: () => Promise<readonly File[]>): Promise<Json> {
   const medium = name === 'image.creation' ? 'image' : name === 'video.creation' ? 'video' : name === 'music.creation' ? 'music' : 'speech'
   function active() {
     if (signal.aborted || isMockEnabled() || context.appId !== medium + '-mcp' ||
@@ -122,13 +120,16 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
     active()
     return listWebMCPTools()
   }
-  async function imageThumbnail(id: string, project: string, sha: string, task: string) {
-    active()
-    if (!previewReference || medium !== 'video') throw Error('CAPABILITY_DENIED')
-    const blob = await previewReference(project, task, id, sha)
-    if (await digest(await blob.arrayBuffer()) !== sha) throw Error('REFERENCE_MISMATCH')
+  async function imageThumbnail(id: string, project: string, sha: string) {
     await authorize()
     active()
+    const res = await fetch('/apps/image/artifacts/' + id + '/content', {
+      headers: {'X-Project-Id':project}, credentials:'same-origin', cache:'no-store', redirect:'error', signal
+    })
+    const max = 20 * 1024 * 1024
+    if (!res.ok || Number(res.headers.get('Content-Length')) > max) throw Error('INVALID_REFERENCE')
+    const blob = await res.blob()
+    if (blob.size > max || await digest(await blob.arrayBuffer()) !== sha) throw Error('REFERENCE_MISMATCH')
     return referenceThumbnail(new File([blob], 'still.png', {type:blob.type}))
   }
   const space = creationSpaceClient(call, list)
@@ -159,14 +160,15 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
   if (medium === 'speech') {
     const result = await runSpeechCreation(input, {
       space, call, pick, pickedAudio: pickedImages, context, uuid: uuidv7, storage: localStorage,
-      writeReference,
-      async lock<T>(name: string, op: () => Promise<T>): Promise<T> {
-        return navigator.locks.request(name, async () => op())
-      },
-      async preview(project, task, fixed, sha, speech) {
+      async transfer(path, body) {
+        await authorize()
         active()
-        if (!previewReference) throw Error('CAPABILITY_DENIED')
-        return previewReference(project, task, fixed, sha, undefined, speech)
+        const response = await fetch(path, {
+          credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal,
+          ...(body ? { method: 'PUT', body, headers: { 'Content-Type': 'audio/wav' } } : {})
+        })
+        if (!response.ok) throw new Error('SPEECH_TRANSFER_FAILED')
+        return body ? new ArrayBuffer(0) : response.arrayBuffer()
       }
     })
     await authorize()
@@ -174,17 +176,24 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
     return forApp(result)
   }
   const response = await runCreation(medium, input, {
-    writeReference, context, storage: localStorage, uuid: uuidv7, pick, call, pickedImages, pickImages, imageThumbnail,
+    context, storage: localStorage, uuid: uuidv7, pick, call, pickedImages, pickImages, imageThumbnail,
     async verifyPicker() {
       await authorize()
       active()
     },
-    async videoFile(id, project, task, sha, index) {
+    async videoFile(id, project) {
+      await authorize()
       active()
-      if (!previewReference || medium !== 'image') throw Error('CAPABILITY_DENIED')
-      const blob = await previewReference(project, task, id, sha, index)
+      if (!/^art_[a-f0-9]{32}$/.test(id)) throw Error('INVALID_REFERENCE')
+      const response = await fetch('/apps/video/artifacts/' + id + '/content', {
+        headers: {'X-Project-Id':project}, credentials:'same-origin', cache:'no-store', redirect:'error', signal
+      })
+      const size = Number(response.headers.get('Content-Length'))
+      const sha = response.headers.get('ETag')?.replace(/^"([a-f0-9]{64})"$/, '$1')
+      if (!response.ok || !Number.isSafeInteger(size) || size < 1 || size > 20*1024*1024 || !sha || !/^[a-f0-9]{64}$/.test(sha)) throw Error('INVALID_REFERENCE')
+      const blob = await response.blob()
       const ext = new Map([['image/jpeg','jpg'],['image/png','png'],['image/webp','webp']]).get(blob.type)
-      if (!ext) throw Error('REFERENCE_MISMATCH')
+      if (!ext || blob.size !== size || await digest(await blob.arrayBuffer()) !== sha) throw Error('REFERENCE_MISMATCH')
       return new File([blob], 'reference.' + ext, {type:blob.type})
     },
     space,

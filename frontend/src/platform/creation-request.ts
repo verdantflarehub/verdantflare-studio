@@ -35,7 +35,7 @@ function imageReference(input: unknown): ImageReference {
   throw Error('INVALID_REFERENCE')
 }
 
-export function creationInput(medium: Medium, input: Row, catalog: CreationCandidate[], projectReference?:string) {
+export function creationInput(medium: Medium, input: Row, catalog: CreationCandidate[]) {
   const image = medium === 'image'
   const candidates = catalog.filter(c => c.path === input.path && c.model === input.model)
   const options = candidates.filter(c => c.revision === input.revision)
@@ -45,9 +45,9 @@ export function creationInput(medium: Medium, input: Row, catalog: CreationCandi
   const editing = image && input.edit === true
   if (image && input.edit !== undefined && (!editing || !option.edit)) throw Error('EDIT_UNAVAILABLE')
   const inherit = editing && option.edit?.inheritAspect
-  const mj = image && option.path === 'midjourney'
+  const mj = image && option.budgetUnit === 'gpu_minutes'
   fields(input, ['action', 'intentId', 'revision', 'prompt', 'model', 'path', 'aspectRatio', 'reference', ...(image ? ['edit','references'] : []),
-    ...(!mj && option.resolutions.length ? ['resolution'] : []),
+    ...(mj ? ['budgetLimit'] : option.resolutions.length ? ['resolution'] : []),
     ...(!image ? ['durationSeconds', ...(option.qualityProfiles.length ? ['qualityProfile'] : [])] : [])])
   if (typeof input.prompt !== 'string' || !input.prompt.trim()) throw new Error('PROMPT_REQUIRED')
   if (Array.from(input.prompt).length > Math.min(5000, option.promptLimit || 2000)) throw new Error('PROMPT_TOO_LONG')
@@ -60,7 +60,10 @@ export function creationInput(medium: Medium, input: Row, catalog: CreationCandi
     if (editing && option.edit?.scene) args.moss_mode = 'edit'
     args.engine = option.path
     if (mj) {
-      if (option.nativeCandidates !== 4) throw new Error('NATIVE_CANDIDATES_REQUIRED')
+      if (typeof input.budgetLimit !== 'string' || !/^(0|[1-9][0-9]{0,4})(\.[0-9]{1,4})?$/.test(input.budgetLimit) ||
+          Number(input.budgetLimit) <= 0) throw new Error('GPU_MINUTE_LIMIT_REQUIRED')
+      args.budget_limit = input.budgetLimit
+      args.budget_unit = 'gpu_minutes'
       args.speed = 'relax'
     } else if (option.resolutions.length) {
       args.resolution = selected(input.resolution, option.resolutions)
@@ -80,11 +83,6 @@ export function creationInput(medium: Medium, input: Row, catalog: CreationCandi
     }
     args.mode = option.mode
   }
-  if(projectReference){
-    if(input.reference!==undefined||input.references!==undefined||editing||
-      (image ? !(option.maxImages || option.acceptsUpload) : option.mode==='text_to_video'||option.referenceCount!==1)) throw Error('INVALID_REFERENCE')
-    return {args,channel:option.channel}
-  }
   if (!image && option.mode === 'text_to_video') {
     if (input.reference !== undefined) throw new Error('INVALID_REFERENCE')
     return { args, channel: option.channel }
@@ -98,8 +96,8 @@ export function creationInput(medium: Medium, input: Row, catalog: CreationCandi
     return { args, images, editing }
   }
   if (input.reference === undefined && image) return { args }
+  if (!option.acceptsUpload) throw new Error('INVALID_REFERENCE')
   const ref = record(input.reference)
-  if (!option.acceptsUpload && (image || ref.source !== 'moss' || option.referenceCount !== 1)) throw new Error('INVALID_REFERENCE')
   if (ref.source === 'upload' && option.acceptsUpload) {
     fields(ref, ['source'])
     return { args, upload: true, channel: option.channel }

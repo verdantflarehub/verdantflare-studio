@@ -45,11 +45,11 @@ func TestMusicResultLinks(t *testing.T) {
 	text := `{"download_path":"` + path + `","size":9007199254740993}`
 	raw, _ := json.Marshal(map[string]any{"structuredContent": json.RawMessage(text), "content": []any{map[string]any{"type": "text", "text": text}, map[string]any{"type": "resource_link", "uri": "https://studio.example" + path}}})
 	out := musicResult(raw)
-	if strings.Contains(string(out), path) || strings.Contains(string(out), "resource_link") || !strings.Contains(string(out), "9007199254740993") {
+	if strings.Count(string(out), musicContentPrefix) != 3 || !strings.Contains(string(out), "9007199254740993") {
 		t.Fatalf("links/integrity metadata: %s", out)
 	}
 	if string(musicResult(out)) != string(out) {
-		t.Fatal("projection is not idempotent")
+		t.Fatal("rewrite is not idempotent")
 	}
 }
 
@@ -62,12 +62,7 @@ func TestMusicContentTransfer(t *testing.T) {
 		if r.URL.Path != path || r.Header.Get("Authorization") != "Bearer internal-music" || r.Header.Get("Cookie") != "" {
 			t.Error("incorrect route/credential")
 		}
-		if r.Header.Get("Range") == "bytes=1-4" {
-			w.Header().Set("Content-Type", "audio/wav")
-		} else {
-			w.Header().Set("Content-Type", "text/plain")
-		}
-		http.ServeContent(w, r, "lyrics.lrc", time.Time{}, strings.NewReader("music-bytes"))
+		http.ServeContent(w, r, "song.wav", time.Time{}, strings.NewReader("music-bytes"))
 	}))
 	defer upstream.Close()
 	g := NewGatewayWithClient(nil)
@@ -87,9 +82,6 @@ func TestMusicContentTransfer(t *testing.T) {
 			t.Fatal("incorrect bytes")
 		}
 	}
-	if r, status, err := g.MusicContent(t.Context(), musicContentPrefix+path, "bytes=1-4", nil); status != 404 || err == nil || r != nil {
-		t.Fatal("legacy audio returned")
-	}
 	for _, bad := range []string{path, musicContentPrefix + path + "?url=http://other", musicContentPrefix + "/../" + path} {
 		if _, status, _ := g.MusicContent(t.Context(), bad, "", nil); status != 400 {
 			t.Fatal("invalid path accepted")
@@ -107,55 +99,5 @@ func TestMusicContentTransfer(t *testing.T) {
 	g.services["music"] = svc
 	if _, status, _ := g.MusicContent(t.Context(), musicContentPrefix+path, "", nil); status != 502 {
 		t.Fatal("redirect accepted")
-	}
-}
-
-func TestMusicMediaBoundaries(t *testing.T) {
-	fixed := "vfa1_019b1234-4321-7123-8123-123456789abc"
-	hits := 0
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits++
-		io.WriteString(w, `{"jsonrpc":"2.0","id":"test","result":{"structuredContent":{"artifact_id":"vfa1_019b1234-4321-7123-8123-123456789abc","items":[{"audio_wav_base64":"private","media_type":"text/plain"}]}}}`)
-	}))
-	defer upstream.Close()
-	g := NewGatewayWithClient(nil)
-	for _, name := range []string{"asset.import", "music.asset.import", "music.list", "music3.generate", "music.mix.master", "music.voice.prepare", "music.audio.bind"} {
-		domain, _, _ := strings.Cut(name, ".")
-		reg := g.services[domain]
-		reg.Domain, reg.Endpoint = domain, upstream.URL
-		reg.Tools = append(reg.Tools, ToolDefinition{Name: name})
-		g.services[domain] = reg
-	}
-	tools := g.ListTools()
-	for _, tool := range tools {
-		if legacyMusicImport(tool.Name) {
-			t.Fatal("retired import visible")
-		}
-	}
-	for name, args := range map[string]map[string]any{
-		"asset.import": {}, "music.asset.import": {},
-		"music3.generate":     {"return_wav_base64": true},
-		"music.mix.master":    {"instrumental_asset_id": "art_old"},
-		"music.voice.prepare": {"audio_asset_ids": []any{fixed, "art_old"}},
-		"music.audio.bind":    {"artifact_id": "art_old"},
-		"music.list":          {"params": []any{map[string]any{"source_url": "private"}}},
-	} {
-		if _, _, err := g.call(t.Context(), name, args, nil); err == nil {
-			t.Fatal(name)
-		}
-		if _, _, _, err := UnwrapInvocation(tools, map[string]any{"name": name, "arguments": args}); err == nil {
-			t.Fatal("dynamic", name)
-		}
-	}
-	if hits != 0 {
-		t.Fatal("rejected calls reached upstream")
-	}
-	if !validMusicArguments("music.mix.master", map[string]any{"instrumental_asset_id": fixed}) {
-		t.Fatal("fixed ID rejected")
-	}
-	result, status, err := g.call(t.Context(), "music.list", nil, nil)
-	raw, _ := json.Marshal(result)
-	if err != nil || status != 200 || hits != 1 || strings.Contains(string(raw), "private") || !strings.Contains(string(raw), fixed) {
-		t.Fatalf("list projection %d %v %s", status, err, raw)
 	}
 }

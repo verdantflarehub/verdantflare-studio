@@ -28,12 +28,6 @@ type DashboardContentGateway interface {
 }
 
 type DashboardContentInput struct {
-	VideoRole      string             `json:"-"`
-	VideoTask      string             `json:"-"`
-	MusicTask      string             `json:"-"`
-	TelaTask       string             `json:"-"`
-	TelaRole       string             `json:"-"`
-	MediaID        string             `json:"-"`
 	Representation string             `json:"representation,omitempty"`
 	Mode           string             `json:"mode"`
 	Ref            project.ContentRef `json:"content_ref"`
@@ -42,83 +36,7 @@ type DashboardContentInput struct {
 
 func DecodeDashboardContent(body io.Reader) (DashboardContentInput, error) {
 	var in DashboardContentInput
-	raw, err := io.ReadAll(io.LimitReader(body, 4097))
-	if err != nil || len(raw) > 4096 {
-		return in, dashboard.ErrDenied
-	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil {
-		return in, dashboard.ErrDenied
-	}
-	if _, ok := fields["video_task_id"]; ok {
-		var req struct {
-			Mode    string `json:"mode"`
-			ID      string `json:"artifact_id"`
-			Project string `json:"project_id"`
-			Task    string `json:"video_task_id"`
-			Role    string `json:"video_role,omitempty"`
-		}
-		if strictjson.Decode(bytes.NewReader(raw), 4096, &req) != nil {
-			return in, dashboard.ErrDenied
-		}
-		in = DashboardContentInput{Mode: req.Mode, MediaID: req.ID, VideoTask: req.Task, VideoRole: req.Role, Access: project.Access{ProjectID: req.Project}}
-		if !in.validVideoMedia() {
-			return in, dashboard.ErrDenied
-		}
-		return in, nil
-	}
-	if _, ok := fields["music_task_id"]; ok {
-		var req struct {
-			Mode    string `json:"mode"`
-			ID      string `json:"artifact_id"`
-			Project string `json:"project_id"`
-			Task    string `json:"music_task_id"`
-		}
-		if len(fields) != 4 || strictjson.Decode(bytes.NewReader(raw), 4096, &req) != nil {
-			return in, dashboard.ErrDenied
-		}
-		in = DashboardContentInput{Mode: req.Mode, MediaID: req.ID, MusicTask: req.Task, Access: project.Access{ProjectID: req.Project}}
-		if !in.validMusicMedia() {
-			return in, dashboard.ErrDenied
-		}
-		return in, nil
-	}
-	if _, ok := fields["tela_task_id"]; ok {
-		var req struct {
-			Mode    string `json:"mode"`
-			ID      string `json:"artifact_id"`
-			Project string `json:"project_id"`
-			Task    string `json:"tela_task_id"`
-			Role    string `json:"role"`
-		}
-		if len(fields) != 5 || strictjson.Decode(bytes.NewReader(raw), 4096, &req) != nil {
-			return in, dashboard.ErrDenied
-		}
-		in = DashboardContentInput{Mode: req.Mode, MediaID: req.ID, Access: project.Access{ProjectID: req.Project}, TelaTask: req.Task, TelaRole: req.Role}
-		if !in.validTelaMedia() {
-			return in, dashboard.ErrDenied
-		}
-		return in, nil
-	}
-	if _, ok := fields["artifact_id"]; ok {
-		var fixed struct {
-			Mode            string `json:"mode"`
-			ArtifactID      string `json:"artifact_id"`
-			ProjectID       string `json:"project_id,omitempty"`
-			RevisionID      string `json:"revision_id,omitempty"`
-			DraftID         string `json:"world_draft_id,omitempty"`
-			DraftRevisionID string `json:"world_draft_revision_id,omitempty"`
-		}
-		if len(fields) != 4 || strictjson.Decode(bytes.NewReader(raw), 4096, &fixed) != nil {
-			return in, dashboard.ErrDenied
-		}
-		in = DashboardContentInput{Mode: fixed.Mode, MediaID: fixed.ArtifactID, Access: project.Access{ProjectID: fixed.ProjectID, RevisionID: fixed.RevisionID, WorldDraftID: fixed.DraftID, WorldDraftRevisionID: fixed.DraftRevisionID}}
-		if !in.validFixedMedia() {
-			return in, dashboard.ErrDenied
-		}
-		return in, nil
-	}
-	if strictjson.Decode(bytes.NewReader(raw), 4096, &in) != nil || !in.Ref.Valid() || !slices.Contains([]string{"metadata", "text", "download"}, in.Mode) {
+	if strictjson.Decode(body, 4096, &in) != nil || !in.Ref.Valid() || !slices.Contains([]string{"metadata", "text", "download"}, in.Mode) {
 		return in, dashboard.ErrDenied
 	}
 	if in.Representation != "" && (in.Mode != "download" || !validRepresentation(in.Representation)) {
@@ -140,10 +58,6 @@ func (d *Dashboards) contentBegin(ctx context.Context, token, sessionID string) 
 }
 
 func (d *Dashboards) contentBeginCapability(ctx context.Context, token, sessionID, capability string) (context.Context, dashboard.Actor, dashboard.Launch, Result) {
-	return d.contentBeginForApp(ctx, token, sessionID, func(string) string { return capability })
-}
-
-func (d *Dashboards) contentBeginForApp(ctx context.Context, token, sessionID string, required func(string) string) (context.Context, dashboard.Actor, dashboard.Launch, Result) {
 	ctx, actor, result := d.begin(ctx, token)
 	if result.Status != 200 {
 		return ctx, actor, dashboard.Launch{}, result
@@ -153,7 +67,7 @@ func (d *Dashboards) contentBeginForApp(ctx context.Context, token, sessionID st
 	if err != nil {
 		return ctx, actor, launch, dashboardError(err, result.RequestID)
 	}
-	if !slices.Contains(launch.GrantedCapabilities, required(launch.AppID)) {
+	if !slices.Contains(launch.GrantedCapabilities, capability) {
 		return ctx, actor, launch, dashboardError(dashboard.ErrDenied, result.RequestID)
 	}
 	return ctx, actor, launch, result
@@ -189,18 +103,6 @@ func contentFailure(status int, requestID string) Result {
 var contentHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func (d *Dashboards) ReadContent(ctx context.Context, token, sessionID string, in DashboardContentInput, gateway DashboardContentGateway) Result {
-	if in.VideoTask != "" || in.VideoRole != "" {
-		return d.readVideoMedia(ctx, token, sessionID, in, gateway)
-	}
-	if in.MusicTask != "" {
-		return d.readMusicMedia(ctx, token, sessionID, in, gateway)
-	}
-	if in.TelaTask != "" || in.TelaRole != "" {
-		return d.readTelaMedia(ctx, token, sessionID, in, gateway)
-	}
-	if in.MediaID != "" {
-		return d.readFixedMedia(ctx, token, sessionID, in, gateway)
-	}
 	encoded, err := json.Marshal(in)
 	if err != nil {
 		return Error(400, "INVALID_CONTENT_REQUEST")
@@ -214,9 +116,6 @@ func (d *Dashboards) ReadContent(ctx context.Context, token, sessionID string, i
 	ctx, actor, launch, result := d.contentBegin(ctx, token, sessionID)
 	if result.Status != 200 {
 		return result
-	}
-	if launch.AppID == "tela" || launch.AppID == "photocraft" || launch.AppID == "music-mcp" || launch.AppID == "video-mcp" {
-		return contentFailure(403, result.RequestID)
 	}
 	if gateway == nil {
 		return contentFailure(503, result.RequestID)
@@ -292,7 +191,7 @@ func (d *Dashboards) ReadContent(ctx context.Context, token, sessionID string, i
 }
 
 func (d *Dashboards) DownloadContent(ctx context.Context, token, sessionID, handle string, gateway DashboardContentGateway) (*http.Response, Result) {
-	ctx, actor, launch, result := d.contentBegin(ctx, token, sessionID)
+	ctx, actor, _, result := d.contentBegin(ctx, token, sessionID)
 	if result.Status != 200 {
 		return nil, result
 	}
@@ -318,36 +217,7 @@ func (d *Dashboards) DownloadContent(ctx context.Context, token, sessionID, hand
 		q.Set("world_draft_revision_id", a.WorldDraftRevisionID)
 	}
 	p := project.Principal{OrganizationID: actor.OrganizationID, SubjectID: actor.UserID, RequestID: result.RequestID}
-	if launch.AppID == "tela" || item.TelaTask != "" {
-		reader, ok := gateway.(telaMediaReader)
-		if !ok || launch.AppID != "tela" || item.TelaTask == "" {
-			return nil, contentFailure(403, result.RequestID)
-		}
-		current, rev, status, err := reader.TelaMedia(ctx, p, a, item.TelaTask, item.TelaRole, "vfa1_"+v.VersionID)
-		if err != nil || status != 200 {
-			return nil, contentFailure(status, result.RequestID)
-		}
-		if rev != a.RevisionID || current.ContentRef != v.ContentRef || current.SHA256 != v.SHA256 || current.MIME != v.MIME || current.Size != v.Size {
-			return nil, contentFailure(403, result.RequestID)
-		}
-	}
-	var resp *http.Response
-	var status int
-	if launch.AppID == "video-mcp" || item.VideoTask != "" || item.VideoRole != "" {
-		reader, ok := gateway.(videoMediaReader)
-		if !ok || launch.AppID != "video-mcp" || item.VideoTask == "" {
-			return nil, contentFailure(403, result.RequestID)
-		}
-		resp, status, err = reader.DownloadVideoMedia(ctx, p, a.ProjectID, item.VideoTask, item.VideoRole, v)
-	} else if launch.AppID == "music-mcp" || item.MusicTask != "" {
-		reader, ok := gateway.(musicMediaReader)
-		if !ok || launch.AppID != "music-mcp" || item.MusicTask == "" {
-			return nil, contentFailure(403, result.RequestID)
-		}
-		resp, status, err = reader.DownloadMusicMedia(ctx, p, a.ProjectID, item.MusicTask, v)
-	} else {
-		resp, status, err = gateway.Transfer(ctx, p, "GET", "/v2/artifacts/"+v.VersionID+"/content", q.Encode(), nil, 0)
-	}
+	resp, status, err := gateway.Transfer(ctx, p, "GET", "/v2/artifacts/"+v.VersionID+"/content", q.Encode(), nil, 0)
 	if err != nil {
 		return nil, contentFailure(status, result.RequestID)
 	}
@@ -366,61 +236,4 @@ func (d *Dashboards) DownloadContent(ctx context.Context, token, sessionID, hand
 		return nil, dashboardError(err, result.RequestID)
 	}
 	return resp, result
-}
-
-func (in DashboardContentInput) validFixedMedia() bool {
-	id, ok := strings.CutPrefix(in.MediaID, "vfa1_")
-	a := in.Access
-	return ok && project.ValidID(id) && in.Representation == "" && in.Ref == (project.ContentRef{}) && (in.Mode == "metadata" || in.Mode == "download") && (project.ValidID(a.ProjectID) && project.ValidID(a.RevisionID) && a == (project.Access{ProjectID: a.ProjectID, RevisionID: a.RevisionID}) || project.ValidID(a.WorldDraftID) && project.ValidID(a.WorldDraftRevisionID) && a == (project.Access{WorldDraftID: a.WorldDraftID, WorldDraftRevisionID: a.WorldDraftRevisionID}))
-}
-
-type publishedMediaReader interface {
-	PublishedMedia(context.Context, project.Principal, project.Access, string) (project.ContentVersion, int, error)
-}
-
-func (d *Dashboards) readFixedMedia(ctx context.Context, token, session string, in DashboardContentInput, g DashboardContentGateway) Result {
-	if !in.validFixedMedia() {
-		return Error(400, "INVALID_CONTENT_REQUEST")
-	}
-	ctx, actor, launch, out := d.contentBegin(ctx, token, session)
-	if out.Status != 200 {
-		return out
-	}
-	expectedApp := "project"
-	if in.Access.WorldDraftID != "" {
-		expectedApp = "world"
-	}
-	if launch.AppID != expectedApp && !(launch.AppID == "photocraft" && in.Access.ProjectID != "") {
-		return contentFailure(403, out.RequestID)
-	}
-	reader, ok := g.(publishedMediaReader)
-	if !ok {
-		return contentFailure(503, out.RequestID)
-	}
-	p := project.Principal{OrganizationID: actor.OrganizationID, SubjectID: actor.UserID, RequestID: out.RequestID}
-	v, status, err := reader.PublishedMedia(ctx, p, in.Access, in.MediaID)
-	if err != nil || status != 200 {
-		return contentFailure(status, out.RequestID)
-	}
-	mt, _, err := mime.ParseMediaType(v.MIME)
-	kind, _, _ := strings.Cut(mt, "/")
-	if launch.AppID == "photocraft" && !slices.Contains([]string{"image/png", "image/jpeg", "image/webp"}, mt) {
-		return contentFailure(403, out.RequestID)
-	}
-	if err != nil || !slices.Contains([]string{"image", "audio", "video", "model"}, kind) || !v.ContentRef.Valid() || v.SchemaVersion != 2 || v.OrganizationID != p.OrganizationID || v.Source.ProjectID != in.Access.ProjectID || v.Source.WorldDraftID != in.Access.WorldDraftID || in.Access.WorldDraftID != "" && v.CreatedBy != p.SubjectID || "vfa1_"+v.VersionID != in.MediaID || !contentHash.MatchString(v.SHA256) || v.Size <= 0 || v.Size > DashboardContentLimit {
-		return contentFailure(503, out.RequestID)
-	}
-	if _, err = d.resolver.Inspect(ctx, actor, session); err != nil {
-		return dashboardError(err, out.RequestID)
-	}
-	receipt := dashboardMediaReceipt{Status: "hit", ArtifactID: in.MediaID, MIME: v.MIME, SHA256: v.SHA256, Size: v.Size}
-	if in.Mode == "download" {
-		handle, err := d.content.Add(dashboard.ContentHandle{Actor: actor, SessionID: session, Version: v, Access: in.Access, ExpiresAt: launch.ExpiresAt})
-		if err != nil {
-			return dashboardError(err, out.RequestID)
-		}
-		receipt.ContentPath = "/studio/dashboards/" + session + "/content/" + handle
-	}
-	out.Data, _ = json.Marshal(receipt)
-	return out
 }

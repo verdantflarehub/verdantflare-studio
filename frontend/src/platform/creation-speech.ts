@@ -1,10 +1,8 @@
-import { fixedID } from './creation-receipt.ts'
-import { digest, uploadReference, type ReferenceWriter } from './creation-reference.ts'
+import { digest } from './creation-reference.ts'
 import { fields, record, selected, type Row } from './creation-request.ts'
 import type { creationSpaceClient } from './creation-space'
 import type { AppContext } from '../app-dashboard/types'
 
-export type SpeechPreview = { revision_id: string; voice_id: string } | { name: string }
 type Host = {
   space: ReturnType<typeof creationSpaceClient>
   context: AppContext
@@ -13,9 +11,7 @@ type Host = {
   call: (name: string, args: Row, project?: string) => Promise<unknown>
   pick: () => Promise<File>
   pickedAudio?: Map<string, File>
-  writeReference?: ReferenceWriter
-  lock: <T>(name: string, operation: () => Promise<T>) => Promise<T>
-  preview: (project: string, task: string, fixed: string, sha: string, speech: SpeechPreview) => Promise<Blob>
+  transfer: (path: string, bytes?: ArrayBuffer) => Promise<ArrayBuffer>
 }
 function engineId(value: unknown) {
   if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(value)) throw Error('INVALID_SPEECH_MODEL')
@@ -31,31 +27,22 @@ function ref(v: unknown) {
   const r = record(v)
   return { store_id: id(r.store_id), artifact_id: id(r.artifact_id), version_id: id(r.version_id) }
 }
-function revisionArtifact(files: Row[], path: unknown) {
-  const matches = files.filter(file => file.path === path)
-  if (matches.length !== 1) throw Error('INVALID_SPEECH_FILE')
-  const file = matches[0]
-  const version = file.content_ref === undefined ? undefined : 'vfa1_' + ref(file.content_ref).version_id
-  const fixed = file.artifact_id === undefined ? version : file.artifact_id
-  if (typeof fixed !== 'string' || !fixedID.test(fixed) || (version && version !== fixed))
-    throw Error('INVALID_SPEECH_FILE')
-  return fixed
-}
 function rows(v: unknown): Row[] {
   if (!Array.isArray(v)) throw new Error('INVALID_SPEECH_RESPONSE')
   return v.map(record)
 }
 
-async function audio(host: Host, project: string, task: string, entry: Row, speech: SpeechPreview) {
-  const fixed = entry.artifact_id
-  if (typeof fixed !== 'string' || !fixedID.test(fixed) || typeof entry.sha256 !== 'string' ||
-      !sha.test(entry.sha256) || ('name' in speech && (entry.mime !== 'audio/wav' || !Number.isSafeInteger(entry.size))))
-    throw new Error('INVALID_SPEECH_AUDIO')
-  const blob = await host.preview(project, task, fixed, entry.sha256, speech)
-  if (blob.type !== 'audio/wav' || blob.size < 44 || blob.size > (task ? 32 : 2) * 1024 * 1024 ||
-      (entry.size !== undefined && blob.size !== entry.size)) throw new Error('INVALID_SPEECH_AUDIO')
-  const data = await blob.arrayBuffer()
-  if (await digest(data) !== entry.sha256) throw new Error('INVALID_SPEECH_AUDIO')
+async function audio(host: Host, entry: Row) {
+  const content_ref = ref(entry.content_ref)
+  const response = record(await host.call('artifact.read', { mode: 'download', content_ref }))
+  const v = record(response.version)
+  const { store_id, artifact_id, version_id } = content_ref
+  const path = '/v2/artifacts/' + version_id + '/content?store_id=' + store_id + '&artifact_id=' + artifact_id
+  if (response.content_path !== path || JSON.stringify(ref(v)) !== JSON.stringify(content_ref) ||
+      v.mime !== 'audio/wav' || typeof v.size !== 'number' || v.size <= 0 || v.size > 32 * 1024 * 1024 ||
+      v.sha256 !== entry.sha256 || (entry.size !== undefined && v.size !== entry.size)) throw new Error('INVALID_SPEECH_AUDIO')
+  const data = await host.transfer(path)
+  if (data.byteLength !== v.size || await digest(data) !== entry.sha256) throw new Error('INVALID_SPEECH_AUDIO')
   let raw = ''
   const bytes = new Uint8Array(data)
   for (let i = 0; i < bytes.length; i += 8192) raw += String.fromCharCode(...bytes.subarray(i, i + 8192))
@@ -119,22 +106,28 @@ async function importAudio(input: Row, host: Host) {
   const model = (await models(host)).find(m => m.engine === engine)
   if (!model || (kind === 'emotion' && !model.emotion)) throw new Error('INVALID_SPEECH_MODEL')
   const project_id = await host.space.beginWrite()
-  const { scope, voices, files } = await openSpace(host, project_id, true)
+  const { scope, voices } = await openSpace(host, project_id, true)
   if (kind === 'voice') {
     const existing = voices.find(v => v.engine === engine && record(v.reference).sha256 === sha256)
     if (existing) return { voiceId: existing.voice_id }
     if (voices.length >= 64) throw new Error('SPEECH_VOICE_LIMIT')
   }
-  const { artifactID } = await uploadReference(host, project_id, { bytes: data, mime: 'audio/wav', sha256 })
-  if (kind === 'emotion') {
-    const existing = files.find(f => typeof f.path === 'string' &&
-      /^speech\/emotions\/[a-f0-9-]+\.wav$/.test(f.path) && revisionArtifact(files, f.path) === artifactID)
-    if (existing) return { emotionId: id(String(existing.path).slice('speech/emotions/'.length, -4)) }
-  }
+  const prepared = record(await host.call('artifact.write', {
+    mode: 'prepare', write_id: host.uuid(), source: { kind: 'user_import', project_id },
+    mime: 'audio/wav', size: data.byteLength, sha256
+  }))
+  const upload = record(prepared.upload)
+  const upload_id = id(upload.upload_id)
+  const path = '/v2/artifacts/uploads/' + upload_id + '/content'
+  if (upload.content_path !== path) throw new Error('INVALID_UPLOAD_PATH')
+  await host.transfer(path, data)
+  const version = record(record(await host.call('artifact.write', { mode: 'commit', upload_id })).version)
+  if (version.mime !== 'audio/wav' || version.sha256 !== sha256 || version.size !== data.byteLength)
+    throw new Error('INVALID_SPEECH_AUDIO')
   const commit_id = host.uuid()
   const registered = record(await host.call('project.creation_space', {
     action: 'register_audio',
-    audio: { kind, artifact_id: artifactID, expected_revision_id: scope.revision_id, commit_id, sha256,
+    audio: { kind, content_ref: ref(version), expected_revision_id: scope.revision_id, commit_id, sha256,
       ...(kind === 'voice' ? { label, engine, model_manifest_sha256: model.model } : {}) }
   }))
   if (registered.state !== 'ready' || registered.project_id !== project_id) throw new Error('INVALID_SPEECH_SPACE')
@@ -187,10 +180,9 @@ export async function runSpeechCreation(value: unknown, host: Host) {
   }
   if (action === 'preview') {
     fields(input, ['action', 'voiceId'])
-    const { scope, voices } = await openSpace(host, project_id, false)
-    const voice = voices.find(v => v.voice_id === input.voiceId)
-    if (!voice || typeof voice.voice_id !== 'string') throw new Error('SPEECH_VOICE_REQUIRED')
-    return audio(host, project_id, '', record(voice.reference), { revision_id: scope.revision_id, voice_id: voice.voice_id })
+    const voice = (await openSpace(host, project_id, false)).voices.find(v => v.voice_id === input.voiceId)
+    if (!voice) throw new Error('SPEECH_VOICE_REQUIRED')
+    return audio(host, record(voice.reference))
   }
   if (action === 'result') {
     fields(input, ['action', 'taskId', 'version'])
@@ -200,7 +192,7 @@ export async function runSpeechCreation(value: unknown, host: Host) {
     const entry = rows(output.outputs).find(o => o.name === name)
     if (summary(output, project_id).taskId !== task_id || output.status !== 'succeeded' || !entry)
       throw new Error('INVALID_SPEECH_AUDIO')
-    return audio(host, project_id, task_id, entry, { name })
+    return audio(host, entry)
   }
 
 if (action === 'status' && input.taskId) {
@@ -240,16 +232,15 @@ if (action === 'status' && input.taskId) {
   const { scope, voices, files } = await openSpace(host, project_id, true)
   const voice = voices.find(v => v.voice_id === input.voiceId && v.engine === engine && v.model_manifest_sha256 === model.model)
   if (!voice) throw new Error('SPEECH_VOICE_REQUIRED')
-  const voice_profile = revisionArtifact(files, voice.path)
-  if (voice.voice_profile !== voice_profile) throw Error('INVALID_SPEECH_VOICE')
-  const args: Row = { revision_id: scope.revision_id, voice_profile, engine, text, language }
+  const args: Row = { revision_id: scope.revision_id, voice_profile: ref(voice.voice_profile), engine, text, language }
   if (note) args.emotion_text = note
   if (input.emotionId) {
     const path = 'speech/emotions/' + id(input.emotionId) + '.wav'
+    const file = files.find(f => f.path === path)
     const alpha = input.alpha
-    if (!model.emotion || typeof alpha !== 'number' || !(alpha > 0 && alpha <= 1))
+    if (!file || !model.emotion || typeof alpha !== 'number' || !(alpha > 0 && alpha <= 1))
       throw new Error('INVALID_SPEECH_EMOTION')
-    args.emotion_reference = { artifact_id: revisionArtifact(files, path), alpha }
+    args.emotion_reference = { content_ref: ref(file.content_ref), alpha }
   }
   if (host.storage.getItem(key)) throw new Error('CHECK_PREVIOUS_SUBMISSION')
   const intent = host.uuid()

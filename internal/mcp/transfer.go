@@ -43,86 +43,20 @@ func TransferScope(method, path, query string) (string, error) {
 }
 
 func (g *Gateway) Transfer(ctx context.Context, p project.Principal, method, path, query string, body io.Reader, length int64) (*http.Response, int, error) {
-	if method == "GET" {
-		if !p.Valid() {
-			return nil, 403, project.ErrForbidden
-		}
-		pid, err := TransferScope(method, path, query)
-		if err != nil {
-			return nil, 400, err
-		}
-		q, _ := url.ParseQuery(query)
-		a := project.Access{ProjectID: pid, RevisionID: q.Get("project_revision_id"), AssetID: q.Get("asset_id"), AssetVersionID: q.Get("asset_version_id"), WorldDraftID: q.Get("world_draft_id"), WorldDraftRevisionID: q.Get("world_draft_revision_id")}
-		ref := project.ContentRef{StoreID: q.Get("store_id"), ArtifactID: q.Get("artifact_id"), VersionID: strings.Split(path, "/")[3]}
-		if status, err := g.checkReadAccess(ctx, p, a, ref); err != nil {
-			return nil, status, err
-		}
-	}
-	return g.transfer(ctx, p, method, path, query, body, length, "", "")
-}
-
-func (g *Gateway) checkReadAccess(ctx context.Context, p project.Principal, a project.Access, ref project.ContentRef) (int, error) {
-	switch {
-	case a.ProjectID != "":
-		return g.checkPublishedContent(ctx, p, a, ref)
-	case a.WorldDraftID != "":
-		return g.checkDraftMedia(ctx, p, a, &ref)
-	case a.AssetID != "":
-		input, err := worldTransferAccess(a, ref)
-		if err == nil {
-			_, err = g.AuthorizeWorldTransfer(ctx, p, input)
-		}
-		if err != nil {
-			status, _ := desktopArtifactHTTPError(err)
-			return status, err
-		}
-		return 200, nil
-	default:
-		return 403, project.ErrForbidden
-	}
-}
-
-// Only the desktop upload owner may read a completed, unpublished file.
-// Callers have already verified its local receipt and live credential.
-func (g *Gateway) readCompletedUpload(ctx context.Context, p project.Principal, ref project.ContentRef) (*http.Response, int, error) {
-	q := url.Values{"store_id": {ref.StoreID}, "artifact_id": {ref.ArtifactID}}
-	return g.transfer(ctx, p, "GET", "/v2/artifacts/"+ref.VersionID+"/content", q.Encode(), nil, 0, "", "")
-}
-
-// Verify the delegated upload scope before handing the body to the HTTP
-// transport. A rejected PUT can otherwise race the outbound body writer.
-func (g *Gateway) checkMediaUpload(ctx context.Context, p project.Principal, pid, draft, uploadID string) (int, error) {
-	var u DesktopUpload
-	if err := g.scopedJSON(ctx, p, "artifact", "GET", "/v2/artifacts/uploads/"+uploadID, pid, draft, nil, &u); err != nil {
-		status, _ := desktopArtifactHTTPError(err)
-		return status, err
-	}
-	if !u.valid() || u.UploadID != uploadID || u.State != "prepared" {
-		return 409, project.ErrNotReady
-	}
-	return 200, nil
-}
-
-// Station repeats the project binding check on the actual PUT.
-func (g *Gateway) PutProjectMedia(ctx context.Context, p project.Principal, pid, uploadID string, body io.Reader, length int64) (*http.Response, int, error) {
-	if !p.Valid() || !project.ValidID(pid) || !project.ValidID(uploadID) || body == nil || length <= 0 {
-		return nil, 400, project.ErrInvalid
-	}
-	if _, status, err := g.writableProject(ctx, p, pid); err != nil {
-		return nil, status, err
-	}
-	if status, err := g.checkMediaUpload(ctx, p, pid, "", uploadID); err != nil {
-		return nil, status, err
-	}
-	return g.transfer(ctx, p, "PUT", "/v2/artifacts/uploads/"+uploadID+"/content", "", body, length, pid, "")
-}
-
-func (g *Gateway) transfer(ctx context.Context, p project.Principal, method, path, query string, body io.Reader, length int64, uploadProject, uploadDraft string) (*http.Response, int, error) {
 	if !p.Valid() {
 		return nil, 403, errors.New("verified identity required")
 	}
-	if _, err := TransferScope(method, path, query); err != nil {
+	projectID, err := TransferScope(method, path, query)
+	if err != nil {
 		return nil, 400, err
+	}
+	if projectID != "" {
+		q, _ := url.ParseQuery(query) // TransferScope validated the complete query and path.
+		access := project.Access{ProjectID: projectID, RevisionID: q.Get("project_revision_id")}
+		ref := project.ContentRef{StoreID: q.Get("store_id"), ArtifactID: q.Get("artifact_id"), VersionID: strings.Split(path, "/")[3]}
+		if status, err := g.checkPublishedContent(ctx, p, access, ref); err != nil {
+			return nil, status, err
+		}
 	}
 	g.mu.RLock()
 	svc, ok := g.services["artifact"]
@@ -170,13 +104,6 @@ func (g *Gateway) transfer(ctx context.Context, p project.Principal, method, pat
 	req.Header.Set("X-User-Id", p.SubjectID)
 	req.Header.Set("X-Organization-Id", p.OrganizationID)
 	req.Header.Set("X-Request-Id", p.RequestID)
-	req.Header.Set("X-Studio-Client", "1")
-	if uploadDraft != "" {
-		req.Header.Set("X-World-Draft-Id", uploadDraft)
-	}
-	if uploadProject != "" {
-		req.Header.Set("X-Project-Id", uploadProject)
-	}
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("Accept-Encoding", "identity")
 	client := &http.Client{Transport: g.httpClient.Transport, Timeout: 30 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

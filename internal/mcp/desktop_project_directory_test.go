@@ -115,7 +115,7 @@ func TestDesktopCompleteProjectTLSProfileIsolationAndDispatch(t *testing.T) {
 				t.Fatal(err)
 			}
 			tools, err := d.Tools(t.Context(), f.resolve)
-			want := map[string]int{desktopconnection.WorkBuddyImageScope: 27, desktopconnection.WorkBuddyVideoScope: 27 + 39, desktopconnection.WorkBuddyMediaScope: 27 + 39 + 33 + 8}[scope]
+			want := map[string]int{desktopconnection.WorkBuddyImageScope: 27, desktopconnection.WorkBuddyVideoScope: 71, desktopconnection.WorkBuddyMediaScope: 113}[scope]
 			if err != nil || len(tools) != want {
 				t.Fatal("profile directory", len(tools), err)
 			}
@@ -270,21 +270,8 @@ func TestProductionProjectSourceSchemas(t *testing.T) {
 		"project.character_import": map[string]any{"project_id": projectID, "expected_revision_id": revision, "commit_id": commit,
 			"source_project_id": desktopArtifactID(), "source_revision_id": desktopArtifactID(), "source_character_key": "lead", "source_file_ids": []string{desktopArtifactID()}},
 	}
-	// A source catalog can also contain the web and film operations. Check
-	// every extra name and ensure none expands this desktop profile.
-	for _, tool := range r.Tools {
-		if _, pinned := cases[tool.Name]; pinned {
-			continue
-		}
-		switch tool.Name {
-		case "project.creation_space", "project.director_trace_list", "project.budget",
-			"project.skill_guide", "project.production_read", "project.production_apply":
-		default:
-			t.Fatal("unreviewed project tool", tool.Name)
-		}
-		if _, ok := d.definitions[tool.Name]; ok {
-			t.Fatal("unapproved desktop operation", tool.Name)
-		}
+	if len(r.Tools) != len(desktopFullProductionNames) {
+		t.Fatal("project tool inventory changed, review the pinned directory before adding any tool")
 	}
 	character, _ := json.Marshal(cases["project.character_import"])
 	if _, e := d.arguments("project.character_import", character); e == nil {

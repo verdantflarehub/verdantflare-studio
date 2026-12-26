@@ -21,10 +21,10 @@ const legacyJSONLimit = 4 << 20
 const legacyMediaLimit = 1 << 30
 
 var legacyImageRead = regexp.MustCompile(`^/(api/(tasks|tasks/[a-zA-Z0-9_-]+|tasks/stats|mcp/status|sr/(status|tasks|tasks/[a-zA-Z0-9_-]+))|artifacts/[a-zA-Z0-9_-]+/(content|thumbnail))$`)
-var legacyImageWrite = regexp.MustCompile(`^/api/(tasks|tasks/cleanup|tasks/[a-zA-Z0-9_-]+/(title|delete|content-rating)|sr/tasks)$`)
+var legacyImageWrite = regexp.MustCompile(`^/api/(tasks|tasks/cleanup|tasks/[a-zA-Z0-9_-]+/(title|delete|content-rating)|artifacts/upload|sr/(tasks|upload))$`)
 var legacySrTask = regexp.MustCompile(`^/sr/tasks/[a-zA-Z0-9_-]+$`)
 var legacyVideoRead = regexp.MustCompile(`^/api/(dashboard|capabilities|model-catalog|mcp/status|models|models/[a-z0-9-]+/instances(/[a-zA-Z0-9._-]+(/gpus/[a-zA-Z0-9._:-]+)?)?|tasks/[a-zA-Z0-9_-]+)$`)
-var legacyVideoWrite = regexp.MustCompile(`^/api/(tasks|tasks/cleanup|tasks/[a-zA-Z0-9_-]+/(result|title|delete|content-rating))$`)
+var legacyVideoWrite = regexp.MustCompile(`^/api/(tasks|tasks/cleanup|tasks/[a-zA-Z0-9_-]+/(result|title|delete|content-rating)|artifacts/import)$`)
 var legacyVideoTask = regexp.MustCompile(`^/dashboard/tasks/[a-zA-Z0-9_-]+$`)
 var legacyVideoAssetJS = regexp.MustCompile(`^/dashboard/frontend/assets/[a-zA-Z0-9_-]+\.js$`)
 var legacyVideoAssetCSS = regexp.MustCompile(`^/dashboard/frontend/assets/[a-zA-Z0-9_-]+\.css$`)
@@ -163,7 +163,11 @@ func legacyRoute(adapter, method, target string) (legacyMediaRoute, error) {
 // acquire a new login for a stale page. No browser credentials are accepted.
 func (s *Session) LegacyMedia(ctx context.Context, adapter, method, target string, body []byte, contentType, byteRange string) (*http.Response, error) {
 	route, err := legacyRoute(adapter, method, target)
-	if err != nil || len(body) > 1<<20 || (method == "GET" && (len(body) != 0 || contentType != "")) {
+	maxBody := 1 << 20
+	if adapter == "image-iframe-v1" && method == "POST" && route.path == "/studio/apps/image/api/sr/upload" {
+		maxBody = 20 << 20
+	}
+	if err != nil || len(body) > maxBody || (method == "GET" && (len(body) != 0 || contentType != "")) {
 		return nil, ErrInvalid
 	}
 	if byteRange != "" && (route.kind != "binary" || !validLegacyRange(byteRange)) {
@@ -174,13 +178,19 @@ func (s *Session) LegacyMedia(ctx context.Context, adapter, method, target strin
 			return nil, ErrInvalid
 		}
 		kind, params, err := mime.ParseMediaType(contentType)
-		if err != nil || kind != "application/json" || len(params) > 1 || len(params) == 1 && !strings.EqualFold(params["charset"], "utf-8") {
-			return nil, ErrInvalid
-		}
-		// The original result endpoint accepts an empty POST.
-		if len(body) != 0 {
-			if _, err = strictjson.ReadValue(bytes.NewReader(body), 1<<20); err != nil {
+		if adapter == "image-iframe-v1" && (route.path == "/studio/apps/image/api/artifacts/upload" || route.path == "/studio/apps/image/api/sr/upload") {
+			if err != nil || kind != "multipart/form-data" || len(params) != 1 || params["boundary"] == "" || len(params["boundary"]) > 70 || len(body) == 0 {
 				return nil, ErrInvalid
+			}
+		} else {
+			if err != nil || kind != "application/json" || len(params) > 1 || len(params) == 1 && !strings.EqualFold(params["charset"], "utf-8") {
+				return nil, ErrInvalid
+			}
+			// The original result endpoint accepts an empty POST.
+			if len(body) != 0 {
+				if _, err = strictjson.ReadValue(bytes.NewReader(body), 1<<20); err != nil {
+					return nil, ErrInvalid
+				}
 			}
 		}
 	}

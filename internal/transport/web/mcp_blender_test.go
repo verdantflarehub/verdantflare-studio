@@ -106,8 +106,6 @@ func newBlenderBridgeFixture(t *testing.T) *blenderBridgeFixture {
 		case "tools/list":
 			result = map[string]any{"tools": definitions}
 			switch f.mode.Load().(string) {
-			case "quote":
-				result = map[string]any{"tools": append(append([]mcp.ToolDefinition{}, definitions...), mcp.ToolDefinition{Name: "blender.budget", Description: "Quote", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"tool": map[string]any{"type": "string"}, "arguments": map[string]any{"type": "object"}}}})}
 			case "revoke-after-directory":
 				f.revoked.Store(true)
 			case "epoch-after-directory":
@@ -116,17 +114,6 @@ func newBlenderBridgeFixture(t *testing.T) *blenderBridgeFixture {
 				f.drift.Store(true)
 			}
 		case "tools/call":
-			if f.mode.Load() == "quote" {
-				var q struct {
-					Name      string
-					Arguments map[string]any
-				}
-				if json.Unmarshal(rpc.Params, &q) != nil || q.Name != "blender.budget" || q.Arguments["tool"] != "scene.get" {
-					t.Error("unexpected Blender operation")
-				}
-				result = map[string]any{"content": []map[string]string{{"type": "text", "text": "quote"}}, "isError": false, "structuredContent": map[string]any{"tool": "scene.get", "estimated_at": "2026-12-26T00:00:00Z", "status": "unknown", "basis": map[string]any{"operation": "scene.get", "instance_alias": "blenderA"}, "items": []any{map[string]any{"source": "blender", "unit": nil, "amount": nil}}, "reason": "No rate", "points": nil}}
-				break
-			}
 			f.writes.Add(1)
 			f.last = string(rpc.Params)
 			result = map[string]any{"content": []map[string]string{{"type": "text", "text": `{"operation_id":"original","state":"completed"}`}}, "isError": false}
@@ -193,24 +180,10 @@ func (f *blenderBridgeFixture) call(t *testing.T, method, name, arguments, token
 
 const bridgeCreateArguments = `{"instance_alias":"blenderA","tool_name":"object.create","arguments":{"object_id":"test-object","primitive":"cube","scene_version":9007199254740993,"editing_session_id":"original-session","idempotency_key":"original-stable-key"}}`
 
-func TestStationBlenderBudget(t *testing.T) {
-	f := newBlenderBridgeFixture(t)
-	const args = `{"tool":"blender.call","arguments":{"instance_alias":"blenderA","tool_name":"scene.get","arguments":{}}}`
-	w := f.call(t, "tools/call", "blender.budget", args, "actual-member-token")
-	if w.Code == 200 || f.writes.Load() != 0 {
-		t.Fatal("legacy directory accepted quote")
-	}
-	f.mode.Store("quote")
-	w = f.call(t, "tools/call", "blender.budget", args, "actual-member-token")
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"tool":"blender.call"`) || f.writes.Load() != 0 {
-		t.Fatal(w.Code, w.Body.String())
-	}
-}
-
 func TestStationBlenderBridgeDiscoveryProjectionAndOriginalCall(t *testing.T) {
 	f := newBlenderBridgeFixture(t)
-	if w := f.call(t, "tools/call", "studio.discover_tools", `{"domain":"blender"}`, "actual-member-token"); w.Code != 200 || strings.Count(w.Body.String(), `"name":"blender.`) != 4 {
-		t.Fatal("four wrapper directory missing", w.Code, w.Body.String())
+	if w := f.call(t, "tools/call", "studio.discover_tools", `{"domain":"blender"}`, "actual-member-token"); w.Code != 200 || strings.Count(w.Body.String(), `"name":"blender.`) != 3 {
+		t.Fatal("three wrapper directory missing", w.Code, w.Body.String())
 	}
 	w := f.call(t, "tools/call", "blender.instances", `{}`, "actual-member-token")
 	if w.Code != 200 || strings.Contains(w.Body.String(), "PRIVATE_BACKEND") || strings.Contains(w.Body.String(), "capabilities") || w.Header().Get("Set-Cookie") != "" {

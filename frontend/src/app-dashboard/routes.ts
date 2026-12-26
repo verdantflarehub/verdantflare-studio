@@ -2,7 +2,7 @@ import { assertAppPath } from './sdk.ts'
 
 export const installationPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 export const appIdPattern = /^(?![0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$)[a-z0-9][a-z0-9-]{0,63}$/
-const projectCategories = new Set(['script', 'image', 'character', 'music', 'video', 'creative_video', 'ai_short_drama'])
+const projectCategories = new Set(['image', 'character', 'music', 'video', 'ai_short_drama'])
 
 /** A cached Dashboard from another app must never supply the current root link. */
 export function dashboardAppId(target: string, resolved?: { appId: string; installationId: string }): string | undefined {
@@ -26,7 +26,7 @@ export function canonicalAppPath(appId: string | undefined, path = '/'): string 
         u.pathname = '/' + cat
         u.searchParams.delete('category')
       } else if (u.pathname === '/projects' && !cat && !u.search) {
-        u.pathname = '/ai_short_drama'
+        u.pathname = '/character'
       }
     } else if (projectCategories.has(u.pathname.slice(1)) && u.searchParams.get('category') === u.pathname.slice(1)) {
       u.searchParams.delete('category')
@@ -53,7 +53,7 @@ export function dashboardSdkRoute(appId: string | undefined, path = '/'): string
   if (appId === 'project') {
     if (u.pathname === '/') {
       u.pathname = '/projects'
-      if (!u.searchParams.has('category')) u.searchParams.set('category', 'ai_short_drama')
+      if (!u.searchParams.has('category')) u.searchParams.set('category', 'character')
     } else if (projectCategories.has(u.pathname.slice(1))) {
       const cat = u.pathname.slice(1)
       const next = new URLSearchParams({ category: cat })
@@ -121,7 +121,7 @@ function matchesSegmentPrefix(pathname: string, prefixes: ReadonlySet<string>): 
 
 const mediaDashboards = new Set(['image-mcp', 'video-mcp', 'speech-mcp', 'music-mcp'])
 
-const selfOwnedBreadcrumbApps = new Set(['jimeng', 'midjourney', 'apimart', 'image-sr'])
+const selfOwnedBreadcrumbApps = new Set(['jimeng', 'midjourney', 'apimart'])
 
 /** Only suppress the host on routes where the visible dashboard takes over navigation. */
 export function dashboardOwnsBreadcrumb(appId: string | undefined, value: unknown): boolean {

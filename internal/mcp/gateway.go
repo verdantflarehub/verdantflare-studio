@@ -54,21 +54,21 @@ type ServiceRegistration struct {
 var ErrAppStopped = errors.New("APP_STOPPED")
 
 type Gateway struct {
-	client               *clientv3.Client
-	httpClient           *http.Client
-	mu                   sync.RWMutex
-	services             map[string]ServiceRegistration
-	installedFacts       map[string]InstalledAppFact
+	client              *clientv3.Client
+	httpClient          *http.Client
+	mu                  sync.RWMutex
+	services            map[string]ServiceRegistration
+	installedFacts      map[string]InstalledAppFact
 	knownReleaseApps     map[string]bool
 	knownReleaseServices map[string]string
 	knownDeclaredOwners  map[string]string
 	knownExplicitApps    map[string]bool
-	stoppedApps          map[string]bool
-	toolTombstones       map[string]string
-	watchLostAt          time.Time
-	staleTTL             time.Duration
-	now                  func() time.Time
-	diagnosticLogger     *slog.Logger
+	stoppedApps         map[string]bool
+	toolTombstones      map[string]string
+	watchLostAt         time.Time
+	staleTTL            time.Duration
+	now                 func() time.Time
+	diagnosticLogger    *slog.Logger
 }
 
 // SetAppDesiredState updates the gateway's stop gate for appID.
@@ -225,7 +225,7 @@ func (g *Gateway) watch(ctx context.Context, revision int64) {
 }
 func Managed(name string) bool {
 	domain := strings.SplitN(name, ".", 2)[0]
-	return mediaBudgetTool(name) || domain == "project" || domain == "world" || domain == "artifact" || domain == "speech"
+	return domain == "project" || domain == "world" || domain == "artifact" || domain == "speech"
 }
 func (g *Gateway) ListTools() []ToolDefinition {
 	g.mu.Lock()
@@ -233,9 +233,6 @@ func (g *Gateway) ListTools() []ToolDefinition {
 	out := make([]ToolDefinition, 0, len(routes))
 	for _, route := range routes {
 		tool := route.tool
-		if publicTelaTool(tool.Name) {
-			tool = telaDefinition(tool)
-		}
 		tool.InputSchema = explicitComposedObjectDefault(tool.InputSchema)
 		if hint := generatedMediaHint(tool.Name); hint != "" {
 			tool.Description = hint + " " + tool.Description
@@ -325,7 +322,7 @@ type projectAdminKey struct{}
 
 func needsProjectAuthority(name string) bool {
 	switch name {
-	case "project.budget", "project.list", "project.open", "project.create", "project.delete", "project.restore", "project.lifecycle_status":
+	case "project.list", "project.open", "project.create", "project.delete", "project.restore", "project.lifecycle_status":
 		return true
 	}
 	return false
@@ -344,43 +341,15 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	if !p.Valid() {
 		return nil, 403, errors.New("verified identity required")
 	}
-	if privateTelaTool(name) {
-		return nil, 404, errors.New("tool not registered")
-	}
-	if !validWorldMediaArguments(name, args) {
-		return nil, 400, errors.New("invalid World media arguments")
-	}
-	if !validSpeechArguments(name, args) {
-		return nil, 400, errors.New("invalid Speech media arguments")
-	}
-	if legacyMusicImport(name) || legacyVideoImport(name) || legacyImageImport(name) {
-		return nil, 404, errors.New("tool not registered")
-	}
-	if !validImageArguments(name, args) {
-		return nil, 400, errors.New("invalid Image media arguments")
-	}
-	if !validVideoArguments(name, args) {
-		return nil, 400, errors.New("invalid Video media arguments")
-	}
-	if !validMusicArguments(name, args) {
-		return nil, 400, errors.New("invalid Music media arguments")
-	}
-	if publicTelaTool(name) && !validTelaArguments(name, args) {
-		return nil, 400, errors.New("invalid Tela arguments")
-	}
-	draftID := ""
 	projectID := projectHeader
-	if name == "artifact.budget" {
-		return g.callArtifactBudget(ctx, p, args, projectHeader)
-	}
 	if isMediaArtifactCall(name, args) {
-		return g.callMediaArtifact(ctx, p, name, args, projectHeader, nil)
+		return g.callMediaArtifact(ctx, p, name, args, projectHeader)
 	}
 	if name == "project.creation_space" {
 		action, _ := args["action"].(string)
-		audio, _ := args["audio"].(map[string]any)
+		_, audio := args["audio"].(map[string]any)
 		readOrEnsure := len(args) == 1 && (action == "lookup" || action == "ensure")
-		register := len(args) == 2 && action == "register_audio" && validCreationAudio(audio)
+		register := len(args) == 2 && action == "register_audio" && audio
 		if projectHeader != "" || (!readOrEnsure && !register) {
 			return nil, http.StatusBadRequest, errors.New("invalid creation space request")
 		}
@@ -396,15 +365,12 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 			return nil, 400, project.ErrInvalid
 		}
 		projectID = value
-	} else if videoOperatorTool(name) && !operatorBudgetTool(name) {
+	} else if videoOperatorTool(name) {
 		id, status, err := g.videoOperatorProject(ctx, name, args, p, projectHeader)
 		if err != nil {
 			return nil, status, err
 		}
 		projectID = id
-	} else if mediaBudgetTool(name) || name == "world.budget" {
-		// Keep the supplied scope until both routes are resolved from one snapshot.
-		projectID = projectHeader
 	} else if name == "speech.budget" {
 		// Scope follows the quoted operation, but only the read-only budget
 		// endpoint is dispatched. Never flatten or execute the nested arguments.
@@ -424,6 +390,15 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 				if projectHeader != "" {
 					return nil, 400, errors.New("unexpected project scope")
 				}
+			} else if name == "speech.rate_content" && (!ok || value == "") {
+				if projectHeader != "" {
+					if !project.ValidID(projectHeader) {
+						return nil, 400, errors.New("project scope mismatch")
+					}
+					projectID = projectHeader
+				} else if ctx.Value(siteOAuthKey{}) == nil {
+					projectID = "prj_studio_default"
+				}
 			} else if !ok || !project.ValidID(value) || (projectHeader != "" && projectHeader != value) {
 				return nil, 400, errors.New("project scope mismatch")
 			} else {
@@ -438,30 +413,25 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 			if name == "artifact.write" {
 				if source, ok := args["source"].(map[string]any); ok {
 					projectID, _ = source["project_id"].(string)
-					if draft, ok := source["world_draft_id"].(string); ok && args["mode"] == "prepare" {
-						if projectHeader != "" || projectID != "" {
-							return nil, 400, project.ErrInvalid
-						}
-						if status, err := g.checkDraftMedia(ctx, p, project.Access{WorldDraftID: draft}, nil); err != nil {
-							return nil, status, err
-						}
-						draftID = draft
-					}
 				}
 			}
 			if name == "artifact.read" {
-				var access project.Access
-				var ref project.ContentRef
-				if _, ok := args["access"]; !ok {
-					return nil, 403, project.ErrForbidden
+				if raw, ok := args["access"]; ok {
+					var access project.Access
+					if decodeReadScope(raw, &access) != nil {
+						return nil, 400, project.ErrInvalid
+					}
+					projectID = access.ProjectID
+					if projectID != "" || access.RevisionID != "" {
+						var ref project.ContentRef
+						if projectHeader != "" && projectHeader != projectID || decodeReadScope(args["content_ref"], &ref) != nil {
+							return nil, 400, project.ErrInvalid
+						}
+						if status, err := g.checkPublishedContent(ctx, p, access, ref); err != nil {
+							return nil, status, err
+						}
+					}
 				}
-				if decodeReadScope(args["access"], &access) != nil || decodeReadScope(args["content_ref"], &ref) != nil || (projectHeader != "" && projectHeader != access.ProjectID) {
-					return nil, 400, project.ErrInvalid
-				}
-				if status, err := g.checkReadAccess(ctx, p, access, ref); err != nil {
-					return nil, status, err
-				}
-				projectID = access.ProjectID
 			}
 			if name != "artifact.import" && projectHeader != "" && (projectID == "" || projectID != projectHeader) {
 				return nil, 400, errors.New("project scope mismatch")
@@ -517,7 +487,7 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 			}
 			projectID = value
 			if name == "artifact.import" {
-				if status, err := g.checkImport(ctx, p, value, args, false); err != nil {
+				if status, err := g.checkImport(ctx, p, value, args); err != nil {
 					return nil, status, err
 				}
 			}
@@ -527,7 +497,7 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	} else if projectID == "" && ctx.Value(siteOAuthKey{}) == nil {
 		projectID = "prj_studio_default"
 	}
-	headers := map[string]string{"X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID, "X-Project-Id": projectID, "X-World-Draft-Id": draftID}
+	headers := map[string]string{"X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID, "X-Project-Id": projectID}
 	if needsProjectAuthority(name) && ctx.Value(projectAdminKey{}) == p {
 		headers["X-VF-Group-Admin"] = "1"
 	}
@@ -546,27 +516,6 @@ func (g *Gateway) callPinned(ctx context.Context, name string, args map[string]a
 // credential is supplied only by the verified multi-domain Music consumer.
 // It is never taken from tool parameters or caller headers.
 func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args map[string]any, headers map[string]string, expectedVersion, expectedDefinition, credential string) (any, int, error) {
-	if !validWorldMediaArguments(name, args) {
-		return nil, 400, errors.New("invalid World media arguments")
-	}
-	if !validSpeechArguments(name, args) {
-		return nil, 400, errors.New("invalid Speech media arguments")
-	}
-	if legacyMusicImport(name) || legacyVideoImport(name) || legacyImageImport(name) {
-		return nil, 404, errors.New("tool not registered")
-	}
-	if !validImageArguments(name, args) {
-		return nil, 400, errors.New("invalid Image media arguments")
-	}
-	if !validVideoArguments(name, args) {
-		return nil, 400, errors.New("invalid Video media arguments")
-	}
-	if !validMusicArguments(name, args) {
-		return nil, 400, errors.New("invalid Music media arguments")
-	}
-	if publicTelaTool(name) && !validTelaArguments(name, args) {
-		return nil, 400, errors.New("invalid Tela arguments")
-	}
 	if !toolPattern.MatchString(name) {
 		return nil, 400, errors.New("invalid tool name")
 	}
@@ -598,43 +547,6 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		return nil, 404, errors.New("tool not registered")
 	}
 	svc := route.service
-	if name == "artifact.budget" {
-		target, _ := args["tool"].(string)
-		op, exists := routes[target]
-		if !exists || target == name || !strings.HasPrefix(target, "artifact.") || op.ownerKey != route.ownerKey || op.service.Endpoint != svc.Endpoint {
-			return nil, 404, project.ErrNotFound
-		}
-	}
-	if name == "world.budget" {
-		pid, status, err := worldBudgetProject(routes, route, args, headers["X-Project-Id"])
-		if err != nil {
-			return nil, status, err
-		}
-		headers["X-Project-Id"] = pid
-	} else if mediaBudgetTool(name) {
-		if name == "project.budget" && len(args) == 2 {
-			if target, ok := args["tool"].(string); ok && args["arguments"] != nil {
-				args = map[string]any{"tool": registeredBusinessName(target), "arguments": args["arguments"]}
-			}
-		}
-		pid, status, err := mediaBudgetProject(routes, route, name, args, headers["X-Project-Id"])
-		if err != nil {
-			return nil, status, err
-		}
-		if operatorBudgetTool(name) && pid != "" {
-			target, _ := args["tool"].(string)
-			if !videoOperatorTool(target) || videoOperatorSubmitTools[target] {
-				caller := project.Principal{SubjectID: headers["X-User-Id"], OrganizationID: headers["X-Organization-Id"], RequestID: headers["X-Request-Id"]}
-				if !caller.Valid() {
-					return nil, 403, project.ErrForbidden
-				}
-				if code, err := g.budgetWriteAccess(ctx, caller, pid); err != nil {
-					return nil, code, err
-				}
-			}
-		}
-		headers["X-Project-Id"] = pid
-	}
 	personal := HasMediaScope(name, args)
 	if personal && expectedDefinition != "" {
 		return nil, http.StatusForbidden, errors.New("personal media unavailable on pinned clients")
@@ -676,15 +588,12 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	if strings.HasPrefix(name, "artifact.") {
-		req.Header.Set("X-Studio-Client", "1")
-	}
 	// MCP calls must never expose or forward X-VF-Include-NSFW.
 	req.Header.Del("X-VF-Include-NSFW")
 	if needsProjectAuthority(name) && headers["X-VF-Group-Admin"] == "1" {
 		req.Header.Set("X-VF-Group-Admin", "1")
 	}
-	for _, key := range []string{"X-User-Id", "X-Organization-Id", "X-Project-Id", "X-World-Draft-Id", "X-Request-Id"} {
+	for _, key := range []string{"X-User-Id", "X-Organization-Id", "X-Project-Id", "X-Request-Id"} {
 		if headers[key] != "" {
 			req.Header.Set(key, headers[key])
 		}
@@ -743,22 +652,14 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	if len(b) > responseLimit {
 		return fail("invalid downstream response", "read", "response_too_large", resp.StatusCode)
 	}
-	if publicTelaTool(name) {
-		out, ok := telaResult(b, args, headers["X-Project-Id"], headers["X-Request-Id"], resp.StatusCode)
-		if !ok {
-			return fail("invalid Tela response", "protocol", "invalid_receipt", resp.StatusCode)
-		}
-		return out, resp.StatusCode, nil
-	}
-	mediaTool := businessMediaTool(name)
-	if expectedDefinition != "" || domain == "speech" || mediaTool {
+	if expectedDefinition != "" {
 		if _, err := strictjson.ReadValue(bytes.NewReader(b), int64(responseLimit)); err != nil {
 			return fail("invalid downstream response", "protocol", "invalid_json", resp.StatusCode)
 		}
 	}
 	var envelope map[string]json.RawMessage
 	if json.Unmarshal(b, &envelope) != nil {
-		if Managed(name) || expectedVersion != "" || mediaTool {
+		if Managed(name) || expectedVersion != "" {
 			return fail("invalid downstream response", "protocol", "invalid_json", resp.StatusCode)
 		}
 		return map[string]any{"content": []map[string]string{{"type": "text", "text": string(b)}}}, resp.StatusCode, nil
@@ -770,48 +671,14 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			result = g.projectOperatorCapabilities(name, result)
 		}
+		if musicTool(name) {
+			return musicResult(result), resp.StatusCode, nil
+		}
 		if Managed(name) || expectedVersion != "" {
 			var version, id string
 			if json.Unmarshal(envelope["jsonrpc"], &version) != nil || version != "2.0" || json.Unmarshal(envelope["id"], &id) != nil || id != headers["X-Request-Id"] {
 				return fail("downstream response identity mismatch", "protocol", "identity_mismatch", resp.StatusCode)
 			}
-		}
-		if imageReceiptTool(name) {
-			projected, ok := imageReadResult(name, args, headers["X-Project-Id"], result)
-			if !ok {
-				return fail("invalid Image response", "protocol", "invalid_receipt", resp.StatusCode)
-			}
-			return projected, resp.StatusCode, nil
-		}
-		if videoReadTool(name) {
-			projected, ok := videoReadResult(name, args, headers["X-Project-Id"], result)
-			if !ok {
-				return fail("invalid Video response", "protocol", "invalid_receipt", resp.StatusCode)
-			}
-			return projected, resp.StatusCode, nil
-		}
-		if domain == "speech" {
-			projected, ok := speechResult(name, result)
-			if !ok {
-				return fail("invalid Speech response", "protocol", "invalid_receipt", resp.StatusCode)
-			}
-			return projected, resp.StatusCode, nil
-		}
-		if mediaTool {
-			projected, ok := businessMediaResult(result, name)
-			if !ok {
-				return fail("invalid media response", "protocol", "invalid_receipt", resp.StatusCode)
-			}
-			if Managed(name) || expectedVersion != "" || musicTool(name) {
-				raw, err := json.Marshal(projected)
-				if err != nil {
-					return fail("invalid media response", "protocol", "invalid_receipt", resp.StatusCode)
-				}
-				return json.RawMessage(raw), resp.StatusCode, nil
-			}
-			return projected, resp.StatusCode, nil
-		}
-		if Managed(name) || expectedVersion != "" {
 			// Preserve opaque extension numbers and nulls exactly through the
 			// relay instead of rounding them through float64.
 			return result, resp.StatusCode, nil
@@ -820,7 +687,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		_ = json.Unmarshal(result, &out)
 		return out, resp.StatusCode, nil
 	}
-	if Managed(name) || expectedVersion != "" || mediaTool {
+	if Managed(name) || expectedVersion != "" {
 		return fail("invalid downstream response", "protocol", "invalid_envelope", resp.StatusCode)
 	}
 	var out any

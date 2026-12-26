@@ -10,7 +10,7 @@ func TestMediaDiscovery(t *testing.T) {
 	var tools []ToolDefinition
 	for _, name := range []string{
 		"image.create", "image.status", "image.result", "image.archive_for_video", "image.capabilities",
-		"video.create", "video.capabilities", "artifact.lookup",
+		"video.create", "video.capabilities", "video.import_prepare", "video.import_status",
 		"video.preflight", "video.production_shoot", "video.status", "project.production_read",
 		"project.list", "project.skill_guide", "project.production_apply", "project.open",
 		"admin.hidden", "image.custom",
@@ -28,7 +28,7 @@ func TestMediaDiscovery(t *testing.T) {
 		return r.(map[string]any)["structuredContent"].(map[string]any)
 	}
 	for query, want := range map[string]string{
-		"出图": "image.create", "生成图片": "image.create", "图生视频": "image.result",
+		"出图": "image.create", "生成图片": "image.create", "图生视频": "video.import_prepare",
 		"出视频": "video.create", "生成视频": "video.create", "制作视频": "video.create",
 		"自然单镜": "project.production_apply", "找回作品": "project.production_read", "播放链接": "project.production_read", "拍摄页": "project.production_read",
 	} {
@@ -88,8 +88,8 @@ func TestGeneratedMediaHandoffGuidance(t *testing.T) {
 	cases := []struct{ domain, name, query, original, exact, short string }{
 		{"image", "image.result", "出图", "Returns a download path.", "on explicit user request only", "用户明确要求下载或导出"},
 		{"video", "video.result", "", "Returns download URLs.", "on explicit user request only", "never for handoff or recovery"},
-		{"video", "video.preflight", "图生视频", "Check inputs.", "first frame alone", "只传首帧"},
-		{"artifact", "artifact.lookup", "图生视频", "Check version.", "fixed version", "同项目固定版本"},
+		{"video", "video.import_prepare", "图生视频", "Prepare a resumable upload.", "Never fall back", "不得转本地上传"},
+		{"video", "video.import_status", "图生视频", "Read upload status.", "Resume the same server import", "禁止客户端补传"},
 	}
 	for _, c := range cases {
 		s := g.services[c.domain]

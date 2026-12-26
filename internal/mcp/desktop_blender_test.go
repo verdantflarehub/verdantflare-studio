@@ -41,7 +41,7 @@ func TestDesktopBlenderBoundaryOriginalSchemasAndClosedWrappers(t *testing.T) {
 	}
 	p := DesktopBlenderPolicy{"https://blender.test", "0.1.20", digest}
 	d, err := NewDesktopBlender(&Gateway{httpClient: &http.Client{}}, &desktopconnection.CredentialConsumer{}, p)
-	if err != nil || len(d.Tools()) != 4 {
+	if err != nil || len(d.Tools()) != 3 {
 		t.Fatal(err)
 	}
 	for _, origin := range []string{"https://blender.test/", "https://blender.test?", "https://blender.test#", "https://user:password@blender.test", "https://blender.test/path", "file:///blender", "https://blender.test/#x"} {
@@ -69,12 +69,7 @@ func TestDesktopBlenderTLSOneConnectionScopesAndPinnedCalls(t *testing.T) {
 	for _, scope := range []string{desktopconnection.WorkBuddyImageScope, desktopconnection.WorkBuddyVideoScope, desktopconnection.WorkBuddyMediaScope} {
 		t.Run(scope, func(t *testing.T) {
 			f := newDesktopImageFixtureScope(t, scope)
-			original, _ := desktopBlenderFixtureTools(t)
-			original = append(original, ToolDefinition{Name: blenderBudget, Description: "Quote", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"tool": map[string]any{"type": "string"}, "arguments": map[string]any{"type": "object"}}}})
-			original, digest, dirErr := desktopNamedDefinitions(ServiceRegistration{Domain: "blender", Version: "0.1.20", Tools: original}, "blender", blenderCatalogNames(len(original)))
-			if dirErr != nil {
-				t.Fatal(dirErr)
-			}
+			original, digest := desktopBlenderFixtureTools(t)
 			var writes, requests atomic.Int32
 			var drift, revoke, protocolError atomic.Bool
 			base, g := desktopPeer(t, f, func(w http.ResponseWriter, r *http.Request) {
@@ -116,13 +111,6 @@ func TestDesktopBlenderTLSOneConnectionScopesAndPinnedCalls(t *testing.T) {
 					}
 					result = map[string]any{"tools": copy}
 				case "tools/call":
-					if rpc.Params.Name == blenderBudget {
-						if rpc.Params.Arguments["tool"] != "scene.get" {
-							t.Error("wrong target")
-						}
-						result = map[string]any{"content": []map[string]string{{"type": "text", "text": "quote"}}, "isError": false, "structuredContent": map[string]any{"tool": "scene.get", "estimated_at": "2026-12-26T00:00:00Z", "status": "unknown", "basis": map[string]any{"operation": "scene.get", "instance_alias": "blenderA"}, "items": []any{map[string]any{"source": "blender", "unit": nil, "amount": nil}}, "reason": "No rate", "points": nil}}
-						break
-					}
 					writes.Add(1)
 					if rpc.Params.Name == "object.create" && (rpc.Params.Arguments["idempotency_key"] != "original-key" || rpc.Params.Arguments["editing_session_id"] != "original-session" || rpc.Params.Arguments["scene_version"] != json.Number("9007199254740993")) {
 						t.Error("original instance request changed")
@@ -159,7 +147,7 @@ func TestDesktopBlenderTLSOneConnectionScopesAndPinnedCalls(t *testing.T) {
 			}
 			t.Setenv("STUDIO_BLENDER_SERVICE_TOKEN", strings.Repeat("b", 32))
 			tools, err := d.Tools(t.Context(), f.resolve)
-			want := map[string]int{desktopconnection.WorkBuddyImageScope: 27, desktopconnection.WorkBuddyVideoScope: 27 + 39, desktopconnection.WorkBuddyMediaScope: 27 + 39 + 33 + 12}[scope]
+			want := map[string]int{desktopconnection.WorkBuddyImageScope: 27, desktopconnection.WorkBuddyVideoScope: 71, desktopconnection.WorkBuddyMediaScope: 116}[scope]
 			if err != nil || len(tools) != want {
 				t.Fatal("scope directory", len(tools), err)
 			}
@@ -169,11 +157,6 @@ func TestDesktopBlenderTLSOneConnectionScopesAndPinnedCalls(t *testing.T) {
 					t.Fatal("earlier profile gained instances")
 				}
 				return
-			}
-			quoted, status, err := call("blender.budget", `{"tool":"blender.call","arguments":{"instance_alias":"blenderA","tool_name":"scene.get","arguments":{}}}`)
-			reply, _ := json.Marshal(quoted)
-			if err != nil || status != 200 || writes.Load() != 0 || !strings.Contains(string(reply), `"tool":"blender.call"`) {
-				t.Fatal("budget dispatch", status, err)
 			}
 			value, status, err := call("blender.instances", `{}`)
 			encoded, _ := json.Marshal(value)

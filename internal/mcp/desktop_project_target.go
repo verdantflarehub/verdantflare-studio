@@ -36,13 +36,10 @@ type desktopProjectSnapshot struct {
 }
 
 func validDesktopProjectSnapshot(s desktopProjectSnapshot, id string) bool {
-	return s.CanWrite && validProjectSnapshot(s, id)
-}
-func validProjectSnapshot(s desktopProjectSnapshot, id string) bool {
 	return s.ProjectID == id && project.ValidID(s.RevisionID) && s.RevisionID == s.HeadRevisionID &&
 		(s.ParentRevisionID == "" || project.ValidID(s.ParentRevisionID)) && s.ManifestRef.Valid() &&
 		s.Manifest.ProjectID == id && s.Manifest.Validate() == nil && s.Invalidated != nil &&
-		s.LifecycleVersion >= 0 && !s.CreatedAt.IsZero()
+		s.CanWrite && s.LifecycleVersion >= 0 && !s.CreatedAt.IsZero()
 }
 
 func (d *DesktopArtifact) projectWriteSnapshot(ctx context.Context, a *desktopconnection.CredentialAuthorization, id string) (desktopProjectSnapshot, error) {
@@ -73,9 +70,6 @@ func snapshotDependency(p project.Principal, stage string, status int, detail st
 }
 
 func (g *Gateway) projectWriteSnapshot(ctx context.Context, p project.Principal, id string) (desktopProjectSnapshot, error) {
-	return g.projectSnapshot(ctx, p, id, true)
-}
-func (g *Gateway) projectSnapshot(ctx context.Context, p project.Principal, id string, requireWrite bool) (desktopProjectSnapshot, error) {
 	origin, ok := g.BusinessEndpoint("project")
 	if !ok {
 		return snapshotDependency(p, "endpoint", 0, "")
@@ -87,7 +81,7 @@ func (g *Gateway) projectSnapshot(ctx context.Context, p project.Principal, id s
 	input := struct {
 		ProjectID    string `json:"project_id"`
 		RequireWrite bool   `json:"require_write"`
-	}{id, requireWrite}
+	}{id, true}
 	body, _ := json.Marshal(input)
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
@@ -145,7 +139,7 @@ func (g *Gateway) projectSnapshot(ctx context.Context, p project.Principal, id s
 	if e = strictjson.Decode(bytes.NewReader(raw), limit, &snapshot); e != nil {
 		return snapshotDependency(p, "decode", resp.StatusCode, e.Error())
 	}
-	if !validProjectSnapshot(snapshot, id) || requireWrite && !snapshot.CanWrite {
+	if !validDesktopProjectSnapshot(snapshot, id) {
 		return snapshotDependency(p, "validate", resp.StatusCode, "")
 	}
 	return snapshot, nil

@@ -33,8 +33,7 @@ func TestMusicMigrationPinnedDesktop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The legacy Speech snapshot also contains two retired triple-based inputs.
-	if len(d.definitions) != 31 || d.definitions["speech.create"].Name != "" || d.definitions["speech.rate_content"].Name != "" {
+	if len(d.definitions) != 33 {
 		t.Fatal(len(d.definitions))
 	}
 	for old, public := range musicRenames {
@@ -80,31 +79,6 @@ func TestMusicMigrationPinnedDesktop(t *testing.T) {
 	next, err := NewDesktopAudio(g, c, policy)
 	if err != nil || next.definitions[bind.Name].Name == "" {
 		t.Fatal("binding pin not honored", err)
-	}
-	r.Tools = append(r.Tools, budgetFixture("music"))
-	regs["music"] = r
-	if next.current() != nil {
-		t.Fatal("binding catalog changed")
-	}
-	base, _, _, err := audioDefinitionsFor(regs, true, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, policy.Music.ToolsSHA256, err = withBudgetDefinition(r, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	expanded, err := NewDesktopAudio(g, c, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = expanded.arguments("music.budget", []byte(`{"tool":"voice.train","arguments":{}}`)); err != nil {
-		t.Fatal(err)
-	}
-	r.Tools = r.Tools[:len(r.Tools)-1]
-	regs["music"] = r
-	if expanded.current() == nil {
-		t.Fatal("missing budget accepted")
 	}
 	r.Tools = r.Tools[:len(r.Tools)-1]
 	regs["music"] = r

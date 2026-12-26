@@ -38,58 +38,6 @@ func (s *Server) enableDashboardContent(r *gin.Engine, dashboards DashboardServi
 		}
 		return s.mcpGateway
 	}
-	videoReference := func(c *gin.Context) {
-		token, ok := gate(c)
-		if !ok {
-			return
-		}
-		writer, ok := dashboards.(interface {
-			VideoReference(context.Context, string, string, io.Reader, io.Reader, int64, application.DashboardContentGateway) application.Result
-		})
-		req := c.Request
-		put := req.Method == "PUT"
-		metaCount := 0
-		if put {
-			metaCount = 1
-		}
-		if !ok || len(req.Header.Values("X-VF-Actor")) != 1 || len(req.Header.Values("Range")) != 0 || len(req.Header.Values("X-Artifact-Metadata")) != metaCount {
-			result(c, application.Error(400, "INVALID_CONTENT_REQUEST"))
-			return
-		}
-		var meta io.Reader = req.Body
-		var body io.Reader
-		if put {
-			meta = strings.NewReader(req.Header.Get("X-Artifact-Metadata"))
-			body = req.Body
-		}
-		result(c, writer.VideoReference(req.Context(), token, req.Header.Get("X-VF-Actor"), meta, body, req.ContentLength, gateway()))
-	}
-	r.POST(application.VideoReferencePath, videoReference)
-	r.PUT(application.VideoReferencePath, videoReference)
-	r.POST("/studio/dashboards/:session_id/artifacts/reference-preview", func(c *gin.Context) {
-		token, ok := gate(c)
-		if !ok {
-			return
-		}
-		reader, ok := dashboards.(interface {
-			PreviewReference(context.Context, string, string, io.Reader, application.DashboardContentGateway) ([]byte, string, application.Result)
-		})
-		if !ok || c.Request.Header.Get("Range") != "" {
-			result(c, application.Error(400, "INVALID_CONTENT_REQUEST"))
-			return
-		}
-		data, mime, out := reader.PreviewReference(c.Request.Context(), token, c.Param("session_id"), c.Request.Body, gateway())
-		if out.Status != 200 {
-			result(c, out)
-			return
-		}
-		c.Header("Cache-Control", "private, no-store")
-		c.Header("X-Content-Type-Options", "nosniff")
-		c.Header("Content-Security-Policy", "sandbox; default-src 'none'")
-		c.Header("X-Request-ID", out.RequestID)
-		c.Header("Content-Length", strconv.Itoa(len(data)))
-		c.Data(200, mime, data)
-	})
 	r.POST("/studio/dashboards/:session_id/capabilities/artifact.write", func(c *gin.Context) {
 		token, ok := gate(c)
 		if !ok {
@@ -108,7 +56,7 @@ func (s *Server) enableDashboardContent(r *gin.Engine, dashboards DashboardServi
 			result(c, application.Error(400, "INVALID_CONTENT_REQUEST"))
 			return
 		}
-		if mode.Mode == "prepare_photo" || mode.Mode == "revoke_photo" || mode.Mode == "prepare" || mode.Mode == "prepare_media" {
+		if mode.Mode == "prepare" {
 			in, err := application.DecodeDashboardUpload(bytes.NewReader(raw))
 			if err != nil {
 				result(c, application.Error(400, "INVALID_CONTENT_REQUEST"))

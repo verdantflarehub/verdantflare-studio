@@ -83,12 +83,6 @@ test('generic dashboard route uses pure path segments and canonicalizes legacy q
   assert.deepEqual(dashboardLocation('project', '/projects?category=character'), { path: '/apps/project/character', query: {} })
   assert.deepEqual(dashboardLocation('resources', '/?view=tasks'), { path: '/apps/resources/tasks', query: {} })
   assert.equal(canonicalAppPath('project', '/projects?category=video&q=summer'), '/video?q=summer')
-  assert.equal(dashboardSdkRoute('project', '/'), '/projects?category=ai_short_drama')
-  assert.equal(canonicalAppPath('project', '/projects'), '/ai_short_drama')
-  for(const category of ['script','ai_short_drama','video','music','image','creative_video']){
-    const path='/projects?category='+category+'&tab=desk'
-    assert.equal(dashboardSdkRoute('project',canonicalAppPath('project',path)),path)
-  }
   assert.equal(dashboardSdkRoute('project', '/character?q=hero'), '/projects?category=character&q=hero')
   assert.equal(dashboardSdkRoute('resources', '/tasks'), '/?view=tasks')
   assert.equal(dashboardRoutePath(undefined), '/')

@@ -39,10 +39,10 @@ func (v *videoRegistry) Range(context.Context, *pb.RangeRequest) (*pb.RangeRespo
 	return &pb.RangeResponse{Header: &pb.ResponseHeader{Revision: 1}, Kvs: []*mvccpb.KeyValue{{Key: []byte(mcp.ServicesPrefix + domain), Value: v.registration}}}, nil
 }
 
-func TestVideoResultRejectsLegacyDownloadThroughStudio(t *testing.T) {
+func TestVideoResultDownloadThroughStudio(t *testing.T) {
 	testLegacyResultDownloadThroughStudio(t, "video", "video.result", "")
 }
-func TestMusicReportDownloadThroughStudio(t *testing.T) {
+func TestMusicResultDownloadThroughStudio(t *testing.T) {
 	testLegacyResultDownloadThroughStudio(t, "music", "music.generate", "/mcp-content/music")
 }
 func testLegacyResultDownloadThroughStudio(t *testing.T, domain, tool, prefix string) {
@@ -51,10 +51,6 @@ func testLegacyResultDownloadThroughStudio(t *testing.T, domain, tool, prefix st
 	internalPath := "/artifacts/art_" + strings.Repeat("a", 32) + "/content"
 	path := prefix + internalPath
 	upstreamCalls := 0
-	mediaType := "video/mp4"
-	if domain == "music" {
-		mediaType = "text/plain"
-	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamCalls++
 		if r.Header.Get("Authorization") != "Bearer video-secret" || r.Header.Get("Cookie") != "" {
@@ -67,13 +63,13 @@ func testLegacyResultDownloadThroughStudio(t *testing.T, domain, tool, prefix st
 			}
 			var req map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&req)
-			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": map[string]any{"structuredContent": map[string]string{"download_path": internalPath, "media_type": mediaType}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": map[string]any{"structuredContent": map[string]string{"download_path": internalPath}}})
 			return
 		}
 		if r.URL.Path != internalPath {
 			t.Error("unexpected downstream path", r.URL.Path)
 		}
-		w.Header().Set("Content-Type", mediaType)
+		w.Header().Set("Content-Type", "video/mp4")
 		http.ServeContent(w, r, "clip.mp4", time.Time{}, strings.NewReader("video-bytes"))
 	}))
 	defer upstream.Close()
@@ -143,39 +139,19 @@ func testLegacyResultDownloadThroughStudio(t *testing.T, domain, tool, prefix st
 			} `json:"structuredContent"`
 		} `json:"result"`
 	}
-	if domain == "video" {
-		var failure struct {
-			Error struct {
-				Code int `json:"code"`
-			} `json:"error"`
-			Result json.RawMessage `json:"result"`
+	if resp.StatusCode != 200 || json.Unmarshal(body, &result) != nil || result.Result.StructuredContent.DownloadPath != path {
+		t.Fatal("result lookup failed", string(body))
+	}
+	for _, tc := range []struct {
+		rangeHeader, want string
+		code              int
+	}{{"", "video-bytes", 200}, {"bytes=0-4", "video", 206}, {"bytes=500-", "", 416}} {
+		resp, body = call("GET", result.Result.StructuredContent.DownloadPath, "Bearer studio-secret", "", "", "", tc.rangeHeader)
+		if resp.StatusCode != tc.code || string(body) != tc.want {
+			t.Fatalf("download: %d %q", resp.StatusCode, body)
 		}
-		if resp.StatusCode != http.StatusBadGateway || json.Unmarshal(body, &failure) != nil ||
-			failure.Error.Code != -32603 || failure.Result != nil || strings.Contains(string(body), internalPath) {
-			t.Fatal("legacy result not rejected safely", resp.StatusCode, string(body))
-		}
-		before := upstreamCalls
-		for _, header := range []string{"", "bytes=0-4", "bytes=500-"} {
-			resp, body = call("GET", path, "Bearer studio-secret", "", "", "", header)
-			if resp.StatusCode != 410 || len(body) != 0 || upstreamCalls != before {
-				t.Fatal("legacy download", resp.StatusCode)
-			}
-		}
-	} else {
-		if resp.StatusCode != 200 || json.Unmarshal(body, &result) != nil || result.Result.StructuredContent.DownloadPath != path {
-			t.Fatal("result lookup failed", string(body))
-		}
-		for _, tc := range []struct {
-			rangeHeader, want string
-			code              int
-		}{{"", "video-bytes", 200}, {"bytes=0-4", "video", 206}, {"bytes=500-", "", 416}} {
-			resp, body = call("GET", result.Result.StructuredContent.DownloadPath, "Bearer studio-secret", "", "", "", tc.rangeHeader)
-			if resp.StatusCode != tc.code || string(body) != tc.want {
-				t.Fatalf("download: %d %q", resp.StatusCode, body)
-			}
-			if tc.code != 416 && (resp.Header.Get("Content-Type") != mediaType || resp.Header.Get("Content-Disposition") != "attachment" || resp.Header.Get("Cache-Control") != "no-store") {
-				t.Fatal("download headers lost")
-			}
+		if tc.code != 416 && (resp.Header.Get("Content-Type") != "video/mp4" || resp.Header.Get("Content-Disposition") != "attachment" || resp.Header.Get("Cache-Control") != "no-store") {
+			t.Fatal("download headers lost")
 		}
 	}
 	before := upstreamCalls

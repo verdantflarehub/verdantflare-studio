@@ -4,7 +4,6 @@ import { createNavigationController } from '../navigation/controller'
 import { createNavigationTransport, prefetchNavigation } from '../navigation/transport'
 import { useAppCenterStore } from '../app-center/store'
 import { isConfirmedInstalledCard } from '../app-center/controller'
-import { appCenterNavigationEntries } from '../app-center/navigation'
 
 export const useNavigationStore = defineStore('navigation', () => {
   const controller = createNavigationController(prefetchNavigation(createNavigationTransport()))
@@ -33,7 +32,7 @@ export const useNavigationStore = defineStore('navigation', () => {
   const stopNavHint = appcenter?.onNavigationHint(() => {
     if (state.value.value?.mode === 'preinstalled') void controller.refresh()
   })
-  let lastInstallSignature = ''
+  let lastInstallSignature: string | null = null
   let lastEpochMismatch = ''
   watch(() => {
     const navScope = state.value.value?.mode === 'preinstalled' ? state.value.value.projection.scope : null
@@ -50,17 +49,18 @@ export const useNavigationStore = defineStore('navigation', () => {
   })
   watch(() => {
     const items = appcenter?.state.value?.items
-    if (!items) return ''
+    if (!items) return null
     return items
       .filter(isConfirmedInstalledCard)
       .map(card => `${card.appId}@${card.installedVersion}:${card.openBinding?.installationId ?? card.cardKey}`)
       .sort()
       .join('|')
   }, sig => {
-    if (lastInstallSignature && sig && sig !== lastInstallSignature && state.value.value?.mode === 'preinstalled') {
+    if (sig === null) return
+    if (lastInstallSignature !== null && sig !== lastInstallSignature && state.value.value?.mode === 'preinstalled') {
       void controller.refresh()
     }
-    if (sig) lastInstallSignature = sig
+    lastInstallSignature = sig
   })
   onScopeDispose(() => {
     stopNavHint?.()
@@ -69,8 +69,7 @@ export const useNavigationStore = defineStore('navigation', () => {
   const entries = computed(() => {
     const value = state.value.value
     if (!value) return []
-    const projected = appcenter && value.mode === 'preinstalled' ? appCenterNavigationEntries(value, appcenter.state, appcenter.currentTime()) : value.projection.entries
-    return projected
+    return value.projection.entries
   })
   const pinned = computed(() => entries.value.filter(entry => entry.pinned))
   const legacy = computed(() => state.value.status === 'ready' && state.value.value?.mode === 'legacy')

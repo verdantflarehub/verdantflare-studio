@@ -19,7 +19,6 @@ func TestVideoIsolation(t *testing.T) {
 	user, org := id(), id()
 	revoked := false
 	calls := 0
-	upstreamCache := ""
 	upstreamStatus, upstreamType, upstreamBody := 200, "application/json", `{"ok":true}`
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -54,9 +53,6 @@ func TestVideoIsolation(t *testing.T) {
 			t.Error("host cookie leaked")
 		}
 		w.Header().Set("Content-Type", upstreamType)
-		if upstreamCache != "" {
-			w.Header().Set("Cache-Control", upstreamCache)
-		}
 		w.Header().Set("ETag", `"video-fixture"`)
 		w.WriteHeader(upstreamStatus)
 		w.Write([]byte(upstreamBody))
@@ -66,11 +62,7 @@ func TestVideoIsolation(t *testing.T) {
 	var assets fs.FS = fstest.MapFS{}
 	router := New(station, "https://studio.example", assets, VideoConfig{upstream.URL, "video-secret"})
 	call := func(method, path, origin string, cookie *http.Cookie) *httptest.ResponseRecorder {
-		body := `{}`
-		if strings.HasSuffix(path, "/attempt") {
-			body = `{"project_id":"` + id() + `","idempotency_key":"key"}`
-		}
-		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r := httptest.NewRequest(method, path, strings.NewReader(`{}`))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Origin", origin)
 		r.Header.Set("X-User-Id", "spoofed")
@@ -84,55 +76,6 @@ func TestVideoIsolation(t *testing.T) {
 	}
 	w := call("POST", "/api/login", "https://studio.example", nil)
 	cookie := w.Result().Cookies()[0]
-	for _, prefix := range []string{"/apps/video", "/studio/apps/video"} {
-		for _, tc := range []struct {
-			method, path string
-			want         int
-		}{
-			{"GET", "/api/tasks/task_1/content", 410}, {"POST", "/api/higgsfield/imports/chunk", 400},
-		} {
-			req := httptest.NewRequest(tc.method, prefix+tc.path, nil)
-			req.AddCookie(cookie)
-			req.Header.Set("Origin", "https://studio.example")
-			req.Header.Set("Range", "bytes=0-4")
-			req.Header.Add("Authorization", "")
-			req.Header.Add("Authorization", "Bearer test")
-			out := httptest.NewRecorder()
-			router.ServeHTTP(out, req)
-			if out.Code != tc.want {
-				t.Fatalf("mixed credentials %s: %d", tc.path, out.Code)
-			}
-		}
-	}
-
-	for _, prefix := range []string{"/apps/video", "/studio/apps/video"} {
-		fixed := "vfa1_" + id()
-		for _, tc := range []struct {
-			path, body string
-			status     int
-		}{
-			{"/api/artifacts/import", `{"source_url":"https://example.invalid"}`, 410},
-			{"/api/tasks", `{"source_url":"https://example.invalid"}`, 400},
-			{"/api/tasks", `{"references":{"images":[{"artifact_id":"art_private","purpose":"identity"}]}}`, 400},
-			{"/api/tasks", `{"references":{"images":[{"artifact_id":"` + fixed + `","purpose":"first_frame","content_base64":"bad"}]}}`, 400},
-			{"/api/tasks", `{"postprocess":{"interpolate":{"profile":"rife_2x","url":"bad"}}}`, 400},
-			{"/api/tasks", `{"model":"comfyui:test","workflow_params":{"image":{"content_ref":"bad"}}}`, 400},
-			{"/api/tasks", `{"model":"comfyui:test","workflow_params":{"first_frame":"` + fixed + `"}}`, 200},
-			{"/api/tasks", `{"references":{},"references":{}}`, 400},
-			{"/api/tasks", `{"references":{"images":[{"artifact_id":"` + fixed + `","purpose":"first_frame"}]}}`, 200},
-		} {
-			before := calls
-			r := httptest.NewRequest("POST", prefix+tc.path, strings.NewReader(tc.body))
-			r.Header.Set("Content-Type", "application/json")
-			r.Header.Set("Origin", "https://studio.example")
-			r.AddCookie(cookie)
-			out := httptest.NewRecorder()
-			router.ServeHTTP(out, r)
-			if out.Code != tc.status || (calls != before) != (tc.status == 200) {
-				t.Fatalf("%s: %d upstream %d", tc.path, out.Code, calls-before)
-			}
-		}
-	}
 	if call("GET", "/apps/video/api/dashboard", "", nil).Code != 401 {
 		t.Fatal("anonymous data access")
 	}
@@ -151,22 +94,12 @@ func TestVideoIsolation(t *testing.T) {
 	if call("GET", "/apps/video/api/capabilities", "", cookie).Code != 200 {
 		t.Fatal("authorized capabilities read failed")
 	}
-	if w := call("GET", "/apps/video/api/tasks/task_1/content", "", cookie); w.Code != 503 || w.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("missing Artifact gateway must fail closed: code=%d cc=%q", w.Code, w.Header().Get("Cache-Control"))
+	if w := call("GET", "/apps/video/api/tasks/task_1/content", "", cookie); w.Code != 200 || w.Header().Get("Cache-Control") != "private, max-age=2592000, immutable" {
+		t.Fatalf("content read denied or missing immutable cache header: code=%d cc=%q", w.Code, w.Header().Get("Cache-Control"))
 	}
 	if w := call("GET", "/apps/video/api/tasks/task_1/thumbnail", "", cookie); w.Code != 200 || w.Header().Get("Cache-Control") != "private, max-age=2592000, immutable" {
 		t.Fatalf("thumbnail read denied or missing immutable cache header: code=%d cc=%q", w.Code, w.Header().Get("Cache-Control"))
 	}
-	upstreamCache = "private, no-store"
-	if w := call("GET", "/apps/video/api/tasks/task_1/thumbnail", "", cookie); w.Code != 200 || w.Header().Get("Cache-Control") != "private, no-store" {
-		t.Fatal("restricted preview cached")
-	}
-	revoked = true
-	if w := call("GET", "/apps/video/api/tasks/task_1/thumbnail", "", cookie); w.Code != 401 {
-		t.Fatal("revoked preview", w.Code)
-	}
-	revoked = false
-	upstreamCache = ""
 	before := calls
 	if call("GET", "/apps/video/api/model-catalog", "", nil).Code != 401 {
 		t.Fatal("anonymous catalog access")
@@ -201,55 +134,12 @@ func TestVideoIsolation(t *testing.T) {
 		t.Fatal("CSRF")
 	}
 	role = "viewer"
-	if call("GET", "/apps/video/api/tasks/task_1/content", "", cookie).Code != 403 {
-		t.Fatal("admin required for management film")
-	}
-	for _, path := range []string{"projects", "capabilities", "assets", "tasks", "tasks/task_1", "tasks/task_1/thumbnail"} {
+	for _, path := range []string{"projects", "capabilities", "assets", "tasks", "tasks/task_1", "tasks/task_1/content"} {
 		if call("GET", "/apps/video/api/higgsfield/"+path, "", cookie).Code != 200 {
 			t.Fatal("member read denied", path)
 		}
 	}
-	for _, prefix := range []string{"/apps/video", "/studio/apps/video"} {
-		for _, suffix := range []string{"/content", "/receipt"} {
-			out := call("GET", prefix+"/api/higgsfield/tasks/task_1"+suffix, "", cookie)
-			if out.Code == 200 || out.Header().Get("Cache-Control") != "no-store" {
-				t.Fatal("unverified member film", out.Code)
-			}
-		}
-		asset := prefix + "/api/higgsfield/assets/vfa1_" + id()
-		out := call("GET", asset+"/thumbnail", "", cookie)
-		if out.Code != 200 || out.Header().Get("Cache-Control") != "no-store" || call("GET", asset+"/content", "", cookie).Code != 404 {
-			t.Fatal("member thumbnail boundary", out.Code)
-		}
-		for _, tc := range []struct {
-			path, body string
-			want       int
-		}{
-			{"assets/bind", `{"artifact_id":"vfa1_` + id() + `","project_id":"` + id() + `","kind":"image"}`, 200},
-			{"assets/bind", `{"artifact_id":"art_private","project_id":"` + id() + `","kind":"video"}`, 400},
-			{"assets/bind", `{"artifact_id":"vfa1_` + id() + `","project_id":"` + id() + `","kind":"image","url":"bad"}`, 400},
-			{"tasks", `{"references":{"images":[{"artifact_id":"art_old","purpose":"identity"}]}}`, 400},
-			{"preflight", `{"references":{"images":[{"artifact_id":"art_old","purpose":"identity"}]}}`, 400},
-		} {
-			before := calls
-			req := httptest.NewRequest("POST", prefix+"/api/higgsfield/"+tc.path, strings.NewReader(tc.body))
-			req.AddCookie(cookie)
-			req.Header.Set("Origin", "https://studio.example")
-			req.Header.Set("Content-Type", "application/json")
-			resp := httptest.NewRecorder()
-			router.ServeHTTP(resp, req)
-			if resp.Code != tc.want || (calls != before) != (tc.want == 200) {
-				t.Fatal(tc.path, resp.Code, calls-before)
-			}
-		}
-		for _, op := range []string{"prepare", "chunk", "status", "commit"} {
-			before := calls
-			if call("POST", prefix+"/api/higgsfield/imports/"+op, "https://studio.example", cookie).Code != 410 || calls != before {
-				t.Fatal("old member upload forwarded", op)
-			}
-		}
-	}
-	for _, path := range []string{"preflight", "tasks", "attempt", "tasks/task_1/result"} {
+	for _, path := range []string{"preflight", "tasks", "attempt", "imports/prepare", "imports/chunk", "imports/status", "imports/commit", "tasks/task_1/result"} {
 		if call("POST", "/apps/video/api/higgsfield/"+path, "https://studio.example", cookie).Code != 200 {
 			t.Fatal("member action denied", path)
 		}
