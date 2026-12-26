@@ -26,7 +26,7 @@ var videoTask = regexp.MustCompile(`^/dashboard/tasks/[a-zA-Z0-9_-]+$`)
 var videoFrontendAsset = regexp.MustCompile(`^/dashboard/frontend/assets/[a-zA-Z0-9_-]+\.(js|css)$`)
 var videoMemberRead = regexp.MustCompile(`^/api/higgsfield/(projects|capabilities|assets|assets/vfa1_[a-f0-9-]{36}/thumbnail|tasks|tasks/[a-zA-Z0-9_-]+(/(thumbnail|content))?)$`)
 var videoMemberWrite = regexp.MustCompile(`^/api/higgsfield/(preflight|tasks|attempt|assets/bind|imports/(prepare|chunk|status|commit)|tasks/[a-zA-Z0-9_-]+/result)$`)
-var videoImmutableMedia = regexp.MustCompile(`^/(api/tasks/[a-zA-Z0-9_-]+/(thumbnail|content)|artifacts/[a-zA-Z0-9_-]+/content|api/higgsfield/tasks/[a-zA-Z0-9_-]+/(thumbnail|content))$`)
+var videoImmutableMedia = regexp.MustCompile(`^/(api/tasks/[a-zA-Z0-9_-]+/(thumbnail|content)|artifacts/[a-zA-Z0-9_-]+/content)$`)
 
 func videoStatic(path string) bool {
 	if path == "/dashboard" || videoTask.MatchString(path) || videoFrontendAsset.MatchString(path) {
@@ -68,7 +68,7 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 		}
 		// Never fall back to a browser session for a credentialed API client.
 		if len(c.Request.Header.Values("Authorization")) != 0 {
-			if immutableMedia {
+			if immutableMedia || member && strings.HasSuffix(path, "/content") {
 				c.Status(http.StatusGone)
 			} else {
 				c.Status(http.StatusBadRequest)
@@ -148,6 +148,14 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 		if c.GetHeader("X-VF-Include-NSFW") == "1" {
 			req.Header.Set("X-VF-Include-NSFW", "1")
 		}
+	}
+	if member && strings.HasSuffix(path, "/content") {
+		if s.mcpGateway == nil {
+			c.Status(503)
+			return
+		}
+		s.memberFilm(c, req, principal, s.mcpGateway)
+		return
 	}
 	if c.Request.Method == "POST" {
 		if path == "/api/tasks" || path == "/api/higgsfield/tasks" || path == "/api/higgsfield/preflight" || path == "/api/higgsfield/assets/bind" || path == "/api/higgsfield/attempt" {

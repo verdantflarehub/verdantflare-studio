@@ -187,12 +187,18 @@ func TestVideoIsolation(t *testing.T) {
 		t.Fatal("CSRF")
 	}
 	role = "viewer"
-	for _, path := range []string{"projects", "capabilities", "assets", "tasks", "tasks/task_1", "tasks/task_1/content"} {
+	for _, path := range []string{"projects", "capabilities", "assets", "tasks", "tasks/task_1", "tasks/task_1/thumbnail"} {
 		if call("GET", "/apps/video/api/higgsfield/"+path, "", cookie).Code != 200 {
 			t.Fatal("member read denied", path)
 		}
 	}
 	for _, prefix := range []string{"/apps/video", "/studio/apps/video"} {
+		for _, suffix := range []string{"/content", "/receipt"} {
+			out := call("GET", prefix+"/api/higgsfield/tasks/task_1"+suffix, "", cookie)
+			if out.Code == 200 || out.Header().Get("Cache-Control") != "no-store" {
+				t.Fatal("unverified member film", out.Code)
+			}
+		}
 		asset := prefix + "/api/higgsfield/assets/vfa1_" + id()
 		out := call("GET", asset+"/thumbnail", "", cookie)
 		if out.Code != 200 || out.Header().Get("Cache-Control") != "no-store" || call("GET", asset+"/content", "", cookie).Code != 404 {
