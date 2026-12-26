@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"strings"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/strictjson"
@@ -14,17 +15,81 @@ func PublicBudgetReply(raw []byte) bool {
 	return publicBudgetJSON(raw, true)
 }
 
-func publicBudgetJSON(raw []byte, inspectText bool) bool {
-	if _, err := strictjson.ReadValue(bytes.NewReader(raw), int64(len(raw))); err != nil {
+// BudgetReplyFor binds the JSON-RPC response to the actual dispatched
+// operation. Either MCP representation can be used by a client.
+func BudgetReplyFor(raw []byte, target string) bool {
+	root := budgetObject(raw)
+	if root == nil || !publicBudgetFields(root, true) {
 		return false
+	}
+	if root["error"] != nil {
+		_, hasResult := root["result"]
+		return !hasResult
+	}
+	result, ok := root["result"].(map[string]any)
+	if !ok {
+		return false
+	}
+	return budgetResultFor(result, target)
+}
+
+func budgetResultFor(result map[string]any, target string) bool {
+	if flag, present := result["isError"]; present {
+		failed, valid := flag.(bool)
+		if !valid {
+			return false
+		}
+		if failed {
+			return true
+		}
+	}
+	if target == "" {
+		return false
+	}
+	var quote map[string]any
+	if value, present := result["structuredContent"]; present {
+		quote, _ = value.(map[string]any)
+		if quote["tool"] != target {
+			return false
+		}
+	}
+	if value, present := result["content"]; present {
+		blocks, ok := value.([]any)
+		if !ok {
+			return false
+		}
+		for _, item := range blocks {
+			block, _ := item.(map[string]any)
+			text, _ := block["text"].(string)
+			if block["type"] != "text" {
+				return false
+			}
+			other := budgetObject([]byte(text))
+			if other["tool"] != target || quote != nil && !reflect.DeepEqual(quote, other) {
+				return false
+			}
+			quote = other
+		}
+	}
+	return quote != nil
+}
+
+func publicBudgetJSON(raw []byte, inspectText bool) bool {
+	root := budgetObject(raw)
+	return root != nil && publicBudgetFields(root, inspectText)
+}
+
+func budgetObject(raw []byte) map[string]any {
+	if _, err := strictjson.ReadValue(bytes.NewReader(raw), int64(len(raw))); err != nil {
+		return nil
 	}
 	var root map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	if dec.Decode(&root) != nil || root == nil {
-		return false
+		return nil
 	}
-	return publicBudgetFields(root, inspectText)
+	return root
 }
 
 func publicBudgetFields(value any, inspectText bool) bool {

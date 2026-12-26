@@ -35,7 +35,7 @@ func TestSpeechBudgetUsesNestedScopeWithoutDispatchingTarget(t *testing.T) {
 		if r.Header.Get("X-Project-Id") != want {
 			t.Error("incorrect nested scope")
 		}
-		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": false}})
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": budgetTestResult(rpc.Params.Arguments["tool"])})
 	}))
 	defer provider.Close()
 	g := NewGatewayWithClient(nil)

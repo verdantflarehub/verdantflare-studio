@@ -124,7 +124,9 @@ func newBlenderBridgeFixture(t *testing.T) *blenderBridgeFixture {
 				if json.Unmarshal(rpc.Params, &q) != nil || q.Name != "blender.budget" || q.Arguments["tool"] != "scene.get" {
 					t.Error("unexpected Blender operation")
 				}
-				result = map[string]any{"content": []map[string]string{{"type": "text", "text": "quote"}}, "isError": false, "structuredContent": map[string]any{"tool": "scene.get", "estimated_at": "2026-12-26T00:00:00Z", "status": "unknown", "basis": map[string]any{"operation": "scene.get", "instance_alias": "blenderA"}, "items": []any{map[string]any{"source": "blender", "unit": nil, "amount": nil}}, "reason": "No rate", "points": nil}}
+				quote := map[string]any{"tool": "scene.get", "estimated_at": "2026-12-26T00:00:00Z", "status": "unknown", "basis": map[string]any{"operation": "scene.get", "instance_alias": "blenderA"}, "items": []any{map[string]any{"source": "blender", "unit": nil, "amount": nil}}, "reason": "No rate", "points": nil}
+				text, _ := json.Marshal(quote)
+				result = map[string]any{"content": []map[string]string{{"type": "text", "text": string(text)}}, "isError": false, "structuredContent": quote}
 				break
 			}
 			f.writes.Add(1)

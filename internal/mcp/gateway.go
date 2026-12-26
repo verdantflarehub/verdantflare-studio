@@ -765,7 +765,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	if len(b) > responseLimit {
 		return fail("invalid downstream response", "read", "response_too_large", resp.StatusCode)
 	}
-	if strings.HasSuffix(name, ".budget") && !PublicBudgetReply(b) {
+	if target, _ := args["tool"].(string); strings.HasSuffix(name, ".budget") && !BudgetReplyFor(b, target) {
 		return fail("invalid budget response", "protocol", "invalid_receipt", resp.StatusCode)
 	}
 	if publicTelaTool(name) {

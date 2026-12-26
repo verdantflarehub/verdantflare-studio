@@ -27,7 +27,7 @@ func TestArtifactBudgetDispatch(t *testing.T) {
 		if json.NewDecoder(r.Body).Decode(&rpc) != nil || rpc.Params.Name != "artifact.budget" || rpc.Params.Arguments["tool"] != "artifact.write" || r.Header.Get("X-Project-Id") != "" || r.Header.Get("X-User-Id") != p.SubjectID || r.Header.Get("X-Studio-Client") != "1" {
 			t.Error("incorrect quote dispatch")
 		}
-		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": false}})
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": budgetTestResult("artifact.write")})
 	}))
 	defer peer.Close()
 	g := NewGatewayWithClient(nil)
@@ -75,14 +75,19 @@ func TestArtifactBudgetProjectPreflight(t *testing.T) {
 			w.Write([]byte(reply.Load().(string)))
 			return
 		}
-		var rpc struct{ Params struct{ Name string } }
+		var rpc struct {
+			Params struct {
+				Name      string
+				Arguments map[string]any
+			}
+		}
 		if r.URL.Path != "/mcp" || json.NewDecoder(r.Body).Decode(&rpc) != nil || rpc.Params.Name != "artifact.budget" {
 			t.Error("unexpected request")
 			w.WriteHeader(400)
 			return
 		}
 		calls.Add(1)
-		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": false}})
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": budgetTestResult(rpc.Params.Arguments["tool"])})
 	}))
 	defer peer.Close()
 	g := NewGatewayWithClient(nil)
@@ -183,7 +188,7 @@ func TestMediaBudgetRevision(t *testing.T) {
 						if params["name"] != "artifact.budget" || r.Header.Get(header) != sid {
 							t.Error("wrong dispatch")
 						}
-						json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": false}})
+						json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": budgetTestResult("artifact.read")})
 					default:
 						t.Error("unexpected path", r.URL.Path)
 						w.WriteHeader(400)

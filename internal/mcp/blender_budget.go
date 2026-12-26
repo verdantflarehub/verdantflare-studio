@@ -59,7 +59,8 @@ func BlenderQuoteResult(raw json.RawMessage, target, alias string) (json.RawMess
 		IsError *bool          `json:"isError"`
 		Data    map[string]any `json:"structuredContent"`
 	}
-	if !PublicBudgetReply(raw) || json.Unmarshal(raw, &v) != nil || v.IsError == nil {
+	result := budgetObject(raw)
+	if !publicBudgetFields(result, true) || !budgetResultFor(result, target) || json.Unmarshal(raw, &v) != nil || v.IsError == nil {
 		return nil, project.ErrDependency
 	}
 	if *v.IsError {

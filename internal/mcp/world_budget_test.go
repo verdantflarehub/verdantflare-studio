@@ -33,7 +33,7 @@ func TestWorldBudgetDispatch(t *testing.T) {
 		if json.NewDecoder(r.Body).Decode(&rpc) != nil || rpc.Params.Name != "world.budget" || rpc.Params.Arguments["tool"] != wantTarget || len(rpc.Params.Arguments) != 2 || r.Header.Get("X-Project-Id") != wantProject || r.Header.Get("X-User-Id") != p.SubjectID || r.Header.Get("X-Organization-Id") != p.OrganizationID {
 			t.Fatal("changed budget dispatch")
 		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"jsonrpc":"2.0","id":"` + p.RequestID + `","result":{"content":[]}}`))}, nil
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"jsonrpc":"2.0","id":"` + p.RequestID + `","result":{"structuredContent":{"tool":"` + wantTarget + `"},"content":[]}}`))}, nil
 	})}
 	for _, tc := range []struct {
 		target       string

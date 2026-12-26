@@ -22,3 +22,35 @@ func TestPublicBudgetReply(t *testing.T) {
 		}
 	}
 }
+
+func TestBudgetReplyFor(t *testing.T) {
+	const target = "image.create"
+	q := map[string]any{"tool": target, "points": nil, "basis": map[string]any{"count": 1}}
+	block := func(text string) []any { return []any{map[string]any{"type": "text", "text": text}} }
+	const same = `{"points":null,"basis":{"count":1},"tool":"image.create"}`
+	for _, tc := range []struct {
+		name   string
+		result map[string]any
+		want   bool
+	}{
+		{"both", map[string]any{"structuredContent": q, "content": block(same)}, true},
+		{"text", map[string]any{"content": block(same)}, true},
+		{"wrong target", map[string]any{"structuredContent": map[string]any{"tool": "image.edit"}}, false},
+		{"different cost", map[string]any{"structuredContent": q, "content": block(`{"tool":"image.create","points":"5","basis":{"count":1}}`)}, false},
+		{"empty", map[string]any{"content": []any{}}, false},
+		{"business error", map[string]any{"isError": true, "content": block("denied")}, true},
+		{"private error", map[string]any{"isError": true, "content": block(`{"token":"private"}`)}, false},
+	} {
+		raw, _ := json.Marshal(map[string]any{"result": tc.result})
+		if BudgetReplyFor(raw, target) != tc.want {
+			t.Error(tc.name)
+		}
+	}
+}
+
+func budgetTestResult(tool any) map[string]any {
+	return map[string]any{"isError": false, "structuredContent": map[string]any{
+		"tool": tool, "estimated_at": "2026-12-27T00:00:00Z", "basis": map[string]any{"count": 1},
+		"status": "free", "items": []any{}, "points": nil, "reason": nil,
+	}}
+}

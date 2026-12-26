@@ -38,7 +38,7 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 				token = strings.Repeat("p", 32)
 				t.Setenv("STUDIO_PROJECT_SERVICE_TOKEN", token)
 			}
-			var private atomic.Bool
+			var private, mismatch atomic.Bool
 			var count atomic.Int32
 			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				count.Add(1)
@@ -60,7 +60,7 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 				if !ok || rpc.Params.Name != name || len(rpc.Params.Arguments) != 2 || r.Header.Get("X-Project-Id") != expected || r.Header.Get("X-User-Id") != p.SubjectID || r.Header.Get("Authorization") != "Bearer "+token {
 					t.Error("incorrect budget dispatch")
 				}
-				result := map[string]any{"isError": false}
+				result := budgetTestResult(rpc.Params.Arguments["tool"])
 				if domain == "photocraft" || domain == "tryon" {
 					quoted := rpc.Params.Arguments["tool"].(string)
 					basis := map[string]any{"operation": strings.TrimPrefix(quoted, "photocraft."), "count": 1}
@@ -72,6 +72,9 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 						"basis": basis,
 						"items": []any{}, "points": nil, "reason": nil,
 					}
+				}
+				if mismatch.Load() {
+					result["structuredContent"].(map[string]any)["tool"] = domain + ".capabilities"
 				}
 				if private.Load() {
 					result["content"] = []any{map[string]any{"type": "text", "text": `{"basis":{"steps":[{"api_key":"private_marker"}]}}`}}
@@ -135,7 +138,12 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 				t.Errorf("unsafe budget reply: status %d", status)
 			}
 			private.Store(false)
-			wantCalls := int32(4)
+			mismatch.Store(true)
+			if out, status, err := g.CallVerified(t.Context(), name, args, p, pid); status != 502 || out != nil || err == nil {
+				t.Errorf("wrong quote target accepted: %d", status)
+			}
+			mismatch.Store(false)
+			wantCalls := int32(5)
 			if domain == "project" {
 				svc := g.services[domain]
 				svc.Tools = append(svc.Tools, ToolDefinition{Name: "project.review_append"})
@@ -230,7 +238,7 @@ func checkOperatorBudgetDispatch(t *testing.T, target string) {
 		if json.NewDecoder(r.Body).Decode(&rpc) != nil || rpc.Params.Name != quote || rpc.Params.Arguments.Tool != target || r.Header.Get("X-Project-Id") != snapshot.ProjectID {
 			t.Error("unexpected operator dispatch")
 		}
-		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": false}})
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": budgetTestResult(target)})
 	}))
 	defer srv.Close()
 	g := NewGatewayWithClient(nil)

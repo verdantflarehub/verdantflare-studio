@@ -11,10 +11,13 @@ import (
 func validInstanceReply(body, data []byte) bool {
 	var req struct {
 		Method string
-		Params struct{ Name string }
+		Params struct {
+			Name      string
+			Arguments struct{ Tool string }
+		}
 	}
 	if json.Unmarshal(body, &req) != nil || req.Method != "tools/call" || !strings.HasSuffix(req.Params.Name, ".budget") {
 		return true
 	}
-	return mcp.PublicBudgetReply(data)
+	return mcp.BudgetReplyFor(data, req.Params.Arguments.Tool)
 }
