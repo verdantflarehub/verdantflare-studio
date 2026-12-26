@@ -140,15 +140,29 @@ func TestOperatorBudgetNestedScope(t *testing.T) {
 }
 
 func TestOperatorBudgetChecksGrantBeforeDispatch(t *testing.T) {
+	for _, target := range []string{"videoh3.generate", "world3dgs.reconstruct", "worldcapture.reconstruct", "worldmirror.reconstruct", "worlddlss5.enhance"} {
+		t.Run(target, func(t *testing.T) {
+			checkOperatorBudgetDispatch(t, target)
+		})
+	}
+}
+
+func checkOperatorBudgetDispatch(t *testing.T, target string) {
+	t.Helper()
+
+	domain, _, _ := strings.Cut(target, ".")
+	quote := domain + ".budget"
+
 	snapshot := desktopSnapshotFixture()
 	p := project.Principal{SubjectID: uuid.Must(uuid.NewV7()).String(), OrganizationID: uuid.Must(uuid.NewV7()).String(), RequestID: uuid.Must(uuid.NewV7()).String()}
 	t.Setenv("STUDIO_CONTENT_SERVICE_MODE", "legacy")
 	t.Setenv("STUDIO_PROJECT_SERVICE_TOKEN", strings.Repeat("p", 32))
-	t.Setenv("STUDIO_VIDEOH3_TOKEN", "internal")
-	var sent atomic.Int32
+	t.Setenv("STUDIO_"+strings.ToUpper(domain)+"_TOKEN", "internal")
+	var sent, opens atomic.Int32
 	var allow atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/internal/v1/project/open" {
+			opens.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("X-Request-Id", p.RequestID)
 			if !allow.Load() {
@@ -160,8 +174,13 @@ func TestOperatorBudgetChecksGrantBeforeDispatch(t *testing.T) {
 			return
 		}
 		sent.Add(1)
-		var rpc struct{ Params struct{ Name string } }
-		if json.NewDecoder(r.Body).Decode(&rpc) != nil || rpc.Params.Name != "videoh3.budget" || r.Header.Get("X-Project-Id") != snapshot.ProjectID {
+		var rpc struct {
+			Params struct {
+				Name      string
+				Arguments struct{ Tool string }
+			}
+		}
+		if json.NewDecoder(r.Body).Decode(&rpc) != nil || rpc.Params.Name != quote || rpc.Params.Arguments.Tool != target || r.Header.Get("X-Project-Id") != snapshot.ProjectID {
 			t.Error("unexpected operator dispatch")
 		}
 		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": false}})
@@ -169,16 +188,40 @@ func TestOperatorBudgetChecksGrantBeforeDispatch(t *testing.T) {
 	defer srv.Close()
 	g := NewGatewayWithClient(nil)
 	g.services["project"] = ServiceRegistration{Domain: "project", Endpoint: srv.URL + "/mcp"}
-	g.services["videoh3"] = ServiceRegistration{Domain: "videoh3", Endpoint: srv.URL + "/mcp", Tools: []ToolDefinition{
-		{Name: "videoh3.budget"}, {Name: "videoh3.generate", InputSchema: map[string]any{"properties": map[string]any{"project_id": map[string]any{"type": "string"}}, "required": []string{"project_id"}}}}}
-	args := map[string]any{"tool": "videoh3.generate", "arguments": map[string]any{"project_id": snapshot.ProjectID}}
+	g.services[domain] = ServiceRegistration{Domain: domain, Endpoint: srv.URL + "/mcp", Tools: []ToolDefinition{
+		{Name: quote}, {Name: target, InputSchema: map[string]any{"properties": map[string]any{"project_id": map[string]any{"type": "string"}}, "required": []string{"project_id"}}}}}
+	args := map[string]any{"tool": target, "arguments": map[string]any{"project_id": snapshot.ProjectID}}
+	site := SiteTools(g.ListTools())
+	envelope := map[string]any{"name": quote, "arguments": args}
+	resolved, inner, _, err := UnwrapInvocation(site, envelope)
+	if domain == "worldcapture" {
+		if err == nil {
+			t.Fatal("unexpected site grant")
+		}
+	} else {
+		if err != nil || resolved != quote || inner["tool"] != target {
+			t.Fatal("missing site quote", err)
+		}
+		args = inner
+	}
+	if _, status, _ := g.CallVerified(t.Context(), quote, args, p, uuid.Must(uuid.NewV7()).String()); status != 400 {
+		t.Fatal("conflicting project header", status)
+	}
+	for _, bad := range []string{quote, "image.create", "studio.invoke_tool"} {
+		if _, status, _ := g.CallVerified(t.Context(), quote, map[string]any{"tool": bad, "arguments": args["arguments"]}, p, ""); status != 404 {
+			t.Fatal("invalid target", bad, status)
+		}
+	}
+	if sent.Load() != 0 || opens.Load() != 0 {
+		t.Fatal("invalid request reached upstream")
+	}
 	for _, want := range []int{403, 200} {
 		allow.Store(want == 200)
-		if _, status, err := g.CallVerified(t.Context(), "videoh3.budget", args, p, ""); status != want {
+		if _, status, err := g.CallVerified(t.Context(), quote, args, p, ""); status != want {
 			t.Fatalf("want %d got %d: %v", want, status, err)
 		}
 	}
-	if sent.Load() != 1 {
-		t.Fatal(sent.Load())
+	if sent.Load() != 1 || opens.Load() != 2 {
+		t.Fatal(sent.Load(), opens.Load())
 	}
 }
