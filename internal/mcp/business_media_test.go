@@ -47,6 +47,9 @@ func TestBusinessMediaAdmission(t *testing.T) {
 	for _, name := range strings.Fields("image.budget image.generate imagemoss.generate imagesr.upscale facefusion.swap video.budget video.motion_transfer video.lipsync videoh3.generate videoh3.depth videoh3.interpolate videoh3.regenerate2k h3motion.transfer h3charswap.swap videolipsync.sync music.audio.bind music.budget music3.generate acestep.generate yue2.generate uvr5.separate rvc.convert") {
 		register(ToolDefinition{Name: name})
 	}
+	for _, name := range strings.Fields("indextts2.synthesize cosyvoice3.synthesize indextts2.budget cosyvoice3.budget") {
+		register(ToolDefinition{Name: name})
+	}
 	tools := g.ListTools()
 	if len(tools) < 90 {
 		t.Fatal("incomplete directory", len(tools))
@@ -62,7 +65,11 @@ func TestBusinessMediaAdmission(t *testing.T) {
 			}
 			args := map[string]any{"project_id": pid, "params": []any{map[string]any{field: bad}}}
 			if strings.HasSuffix(name, ".budget") {
-				args = map[string]any{"tool": strings.TrimSuffix(name, ".budget") + ".generate", "arguments": args}
+				target := strings.TrimSuffix(name, ".budget") + ".generate"
+				if name == "indextts2.budget" || name == "cosyvoice3.budget" {
+					target = strings.TrimSuffix(name, ".budget") + ".synthesize"
+				}
+				args = map[string]any{"tool": target, "arguments": args}
 			}
 			if _, status, _ := g.CallVerified(t.Context(), name, args, p, pid); status != 400 {
 				verified++
@@ -107,12 +114,40 @@ func TestBusinessMediaTypedValues(t *testing.T) {
 }
 
 func musicResult(raw json.RawMessage) json.RawMessage {
-	result, ok := businessMediaResult(raw, true)
+	result, ok := businessMediaResult(raw, "music.result")
 	if !ok {
 		return nil
 	}
 	b, _ := json.Marshal(result)
 	return b
+}
+
+func TestSpeechOperatorMedia(t *testing.T) {
+	id := "vfa1_" + desktopArtifactID()
+	for _, domain := range []string{"indextts2", "cosyvoice3"} {
+		name := domain + ".synthesize"
+		args := map[string]any{"text": "https://example.invalid", "voice_profile": id, "request_id": "one"}
+		quote := map[string]any{"tool": name, "arguments": args}
+		if !validSpeechArguments(name, args) || !validSpeechArguments(domain+".budget", quote) {
+			t.Fatal("valid voice rejected", name)
+		}
+		for _, key := range strings.Fields("voice_profile lexicon_ref script_ref content_ref audio_base64") {
+			args[key] = "art_old"
+			if validSpeechArguments(name, args) || validSpeechArguments(domain+".budget", quote) {
+				t.Error("legacy voice accepted", name, key)
+			}
+			delete(args, key)
+		}
+		quote["tool"] = "speech.create"
+		if validSpeechArguments(domain+".budget", quote) {
+			t.Error("wrong quote target", name)
+		}
+		props := map[string]any{"voice_profile": map[string]any{"type": "object"}}
+		tool := ToolDefinition{Name: name, InputSchema: map[string]any{"properties": props}}
+		if fixedSpeechDefinition(tool) {
+			t.Error("old voice schema visible", name)
+		}
+	}
 }
 
 func TestSpeechOperatorProjection(t *testing.T) {
@@ -139,8 +174,22 @@ func TestBusinessMediaEnvelopes(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{`{"content":[{"type":"audio","data":"private"}]}`, `{"content":[{"type":"text","text":"private"}]}`, `{"structuredContent":{"items":["https://private"]}}`} {
-		if _, ok := businessMediaResult([]byte(raw), false); ok {
+		if _, ok := businessMediaResult([]byte(raw), "video.generate"); ok {
 			t.Error("unexpected unstructured payload")
+		}
+	}
+}
+
+func TestSpeechOperatorDirectResult(t *testing.T) {
+	for _, domain := range []string{"indextts2", "cosyvoice3"} {
+		task, ok := businessMediaResult([]byte(`{"task_id":"one","operator_app_id":"speech","voice_profile":"old","audio_base64":"old"}`), domain+".synthesize")
+		if !ok || task["task_id"] != "one" || task["operator_app_id"] != "speech" || len(task) != 2 {
+			t.Fatal(task)
+		}
+		quote, ok := businessMediaResult([]byte(`{"items":[{"source":"speech","unit":null,"amount":null}],"basis":{"characters":10,"shot_window_seconds":3,"audio":"private"},"points":null}`), domain+".budget")
+		raw, _ := json.Marshal(quote)
+		if !ok || strings.Contains(string(raw), "private") || !strings.Contains(string(raw), `"shot_window_seconds":3`) || !strings.Contains(string(raw), `"amount":null`) {
+			t.Fatal(string(raw))
 		}
 	}
 }
@@ -160,7 +209,7 @@ func TestBusinessMediaReplies(t *testing.T) {
 				"_meta": map[string]any{"secret": "private"}, "content": []any{map[string]any{"type": "text", "text": "private"}, map[string]any{"type": "audio", "data": "private"}}}})
 		}))
 		g := NewGatewayWithClient(nil)
-		for _, name := range strings.Fields("video.generate video.preflight video.depth.preview videoh3.generate h3motion.result videolipsync.sync image.capabilities imagemoss.generate imagesr.upscale facefusion.swap music.result music.mix.master music3.generate acestep.generate uvr5.separate") {
+		for _, name := range strings.Fields("video.generate video.preflight video.depth.preview videoh3.generate h3motion.result videolipsync.sync image.capabilities imagemoss.generate imagesr.upscale facefusion.swap music.result music.mix.master music3.generate acestep.generate uvr5.separate indextts2.synthesize cosyvoice3.synthesize") {
 			domain, _, _ := strings.Cut(name, ".")
 			g.services[domain] = ServiceRegistration{Domain: domain, Endpoint: peer.URL, Tools: []ToolDefinition{{Name: name}}}
 			result, status, err := g.call(t.Context(), name, nil, nil)

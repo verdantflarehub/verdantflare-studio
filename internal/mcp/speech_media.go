@@ -26,6 +26,27 @@ var speechInputs = map[string][]string{
 // Check the advertised inputs, not unused historical schemas in $defs.
 // The desktop directory digest is verified before removing old definitions.
 func fixedSpeechDefinition(t ToolDefinition) bool {
+	if t.Name == "indextts2.synthesize" || t.Name == "cosyvoice3.synthesize" {
+		props, _ := t.InputSchema["properties"].(map[string]any)
+		for key, schema := range props {
+			if !speechOperatorField(t.Name, key) {
+				return false
+			}
+			switch key {
+			case "voice_profile", "lexicon_ref", "script_ref":
+				if !operatorArtifactSchema(schema) {
+					return false
+				}
+			case "emotion_reference":
+				ref, _ := schema.(map[string]any)
+				fields, _ := ref["properties"].(map[string]any)
+				if len(fields) != 2 || fields["alpha"] == nil || !operatorArtifactSchema(fields["artifact_id"]) {
+					return false
+				}
+			}
+		}
+		return true
+	}
 	if !strings.HasPrefix(t.Name, "speech.") {
 		return true
 	}
@@ -57,7 +78,40 @@ func fixedSpeechDefinition(t ToolDefinition) bool {
 	return true
 }
 
+func operatorArtifactSchema(value any) bool {
+	schema, _ := value.(map[string]any)
+	return schema["type"] == "string" && schema["pattern"] == `^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`
+}
+
+func speechOperatorField(name, key string) bool {
+	switch key {
+	case "request_id":
+		return true
+	case "emotion_reference", "emotion_vector":
+		return name == "indextts2.synthesize"
+	}
+	return slices.Contains(speechInputs["speech.create"], key)
+}
+
 func validSpeechArguments(name string, args map[string]any) bool {
+	switch name {
+	case "indextts2.budget", "cosyvoice3.budget":
+		target := strings.TrimSuffix(name, ".budget") + ".synthesize"
+		nested, _ := args["arguments"].(map[string]any)
+		return len(args) == 2 && args["tool"] == target && nested != nil && validSpeechArguments(target, nested)
+	case "indextts2.synthesize", "cosyvoice3.synthesize":
+		_, world := args["world_voice"]
+		_, profile := args["voice_profile"]
+		if world && profile {
+			return false
+		}
+		for key := range args {
+			if !speechOperatorField(name, key) {
+				return false
+			}
+		}
+		return validSpeechValues(args)
+	}
 	if !strings.HasPrefix(name, "speech.") {
 		return true
 	}
@@ -76,8 +130,17 @@ func validSpeechArguments(name string, args map[string]any) bool {
 			return false
 		}
 	}
-	for key, value := range args {
+	for key := range args {
 		if !slices.Contains(fields, key) {
+			return false
+		}
+	}
+	return validSpeechValues(args)
+}
+
+func validSpeechValues(args map[string]any) bool {
+	for key, value := range args {
+		if text, ok := value.(string); ok && inlineMedia.MatchString(text) {
 			return false
 		}
 		switch key {
@@ -154,6 +217,7 @@ func speechNumber(v any) bool {
 var speechProfilePath = regexp.MustCompile(`^speech/voices/[a-z0-9][a-z0-9_-]{0,63}/profile\.json$`)
 
 var speechFields = map[string][]string{
+	"operator_task":       strings.Fields("task_id project_id idempotency_key status operator_app_id tool created_at artifact_id"),
 	"task":                strings.Fields("task_id project_id status phase created_at updated_at service_version runtime_task_id project_archive candidate_state listening_review review title review_note timings voice_source error outputs model_manifest_sha256"),
 	"speech.voices":       strings.Fields("project_id revision_id voices"),
 	"speech.list":         strings.Fields("items tasks total limit offset"),
@@ -164,7 +228,7 @@ var speechFields = map[string][]string{
 	"engines":             strings.Fields("engine ready model_manifest_sha256 languages max_text_chars reference_audio emotion_inputs unsupported"),
 	"reference_audio":     strings.Fields("min_seconds max_seconds max_bytes sample_rates_hz channels"),
 	"content_rating":      strings.Fields("supported tool rubric_version ratings mcp_clear_supported"),
-	"basis":               strings.Fields("count engine language characters segments candidates voice_source"),
+	"basis":               strings.Fields("count engine language characters segments candidates voice_source shot_window_seconds"),
 	"cost":                strings.Fields("source unit amount"),
 	"voices":              strings.Fields("voice_source world_voice reference_sha256 path voice_profile profile_sha256 schema_version voice_id label engine model_manifest_sha256 reference candidate_state listening_review compatible error"),
 	"voice_source":        strings.Fields("kind world_voice reference_sha256 voice_profile profile_sha256"),

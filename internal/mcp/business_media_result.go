@@ -9,6 +9,10 @@ import (
 // Image and Video task receipts have stricter projections. This boundary
 // also covers operator, budget, capability and submission responses.
 func businessMediaTool(name string) bool {
+	switch name {
+	case "indextts2.synthesize", "cosyvoice3.synthesize", "indextts2.budget", "cosyvoice3.budget":
+		return true
+	}
 	domain, _, _ := strings.Cut(name, ".")
 	switch domain {
 	case "image", "imagegen", "imageedit", "imagemoss", "imagesr", "facefusion",
@@ -18,7 +22,7 @@ func businessMediaTool(name string) bool {
 	return musicTool(name)
 }
 
-func businessMediaResult(raw json.RawMessage, music bool) (map[string]any, bool) {
+func businessMediaResult(raw json.RawMessage, name string) (map[string]any, bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var envelope map[string]any
@@ -62,7 +66,7 @@ func businessMediaResult(raw json.RawMessage, music bool) (map[string]any, bool)
 	}
 	if !structured {
 		// Legacy operators may return the data object directly.
-		if !cleanBusinessData(envelope, music, 0) {
+		if !projectBusinessData(name, envelope, failed == true) {
 			return nil, false
 		}
 		if hasContent {
@@ -70,7 +74,7 @@ func businessMediaResult(raw json.RawMessage, music bool) (map[string]any, bool)
 		}
 	} else {
 		obj, ok := data.(map[string]any)
-		if !ok || !cleanBusinessData(obj, music, 0) {
+		if !ok || !projectBusinessData(name, obj, failed == true) {
 			return nil, false
 		}
 		text, err := json.Marshal(obj)
@@ -83,6 +87,25 @@ func businessMediaResult(raw json.RawMessage, music bool) (map[string]any, bool)
 		}
 	}
 	return envelope, true
+}
+
+func projectBusinessData(name string, obj map[string]any, failed bool) bool {
+	if !cleanBusinessData(obj, musicTool(name), 0) {
+		return false
+	}
+	var kind string
+	switch name {
+	case "indextts2.synthesize", "cosyvoice3.synthesize":
+		kind = "operator_task"
+	case "indextts2.budget", "cosyvoice3.budget":
+		kind = "speech.budget"
+	default:
+		return true
+	}
+	if failed {
+		kind = "failure"
+	}
+	return projectSpeechFields(kind, obj)
 }
 
 func cleanBusinessData(value any, music bool, depth int) bool {

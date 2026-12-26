@@ -792,12 +792,11 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 			return projected, resp.StatusCode, nil
 		}
 		if mediaTool {
-			music := musicTool(name)
-			projected, ok := businessMediaResult(result, music)
+			projected, ok := businessMediaResult(result, name)
 			if !ok {
 				return fail("invalid media response", "protocol", "invalid_receipt", resp.StatusCode)
 			}
-			if Managed(name) || expectedVersion != "" || music {
+			if Managed(name) || expectedVersion != "" || musicTool(name) {
 				raw, err := json.Marshal(projected)
 				if err != nil {
 					return fail("invalid media response", "protocol", "invalid_receipt", resp.StatusCode)
