@@ -159,7 +159,8 @@ var speechFields = map[string][]string{
 	"speech.list":         strings.Fields("items tasks total limit offset"),
 	"speech.rate_content": strings.Fields("project_id task_id artifact_id status rating previous_rating source rubric_version evaluator_model reasons reason rated_at rated_by human_cleared ignored"),
 	"speech.budget":       strings.Fields("tool estimated_at basis status items reason points"),
-	"speech.capabilities": strings.Fields("service_version engines content_rating"),
+	"speech.capabilities": strings.Fields("service_version engines content_rating operators"),
+	"operators":           strings.Fields("app_id capabilities"),
 	"engines":             strings.Fields("engine ready model_manifest_sha256 languages max_text_chars reference_audio emotion_inputs unsupported"),
 	"reference_audio":     strings.Fields("min_seconds max_seconds max_bytes sample_rates_hz channels"),
 	"content_rating":      strings.Fields("supported tool rubric_version ratings mcp_clear_supported"),
@@ -195,7 +196,7 @@ func projectSpeechFields(kind string, data map[string]any) bool {
 			if !speechWorldVoice(v) {
 				return false
 			}
-		case "items", "tasks", "outputs", "voices", "engines":
+		case "items", "tasks", "outputs", "voices", "engines", "operators":
 			child := key
 			if key == "tasks" || key == "items" {
 				child = "task"
@@ -226,7 +227,7 @@ func projectSpeechFields(kind string, data map[string]any) bool {
 			if !ok || !projectSpeechFields(key, obj) {
 				return false
 			}
-		case "languages", "emotion_inputs", "unsupported", "sample_rates_hz", "ratings", "reasons":
+		case "languages", "emotion_inputs", "unsupported", "sample_rates_hz", "ratings", "reasons", "capabilities":
 			list, ok := v.([]any)
 			if !ok {
 				return false

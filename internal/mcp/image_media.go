@@ -66,65 +66,7 @@ func validImageArguments(name string, args map[string]any) bool {
 		}
 		return true
 	}
-	// Normalize typed slices used by in-process clients just as on the JSON wire.
-	raw, err := json.Marshal(args)
-	if err != nil {
-		return false
-	}
-	var values any
-	if json.Unmarshal(raw, &values) != nil {
-		return false
-	}
-	return imageFieldsValid(values)
-}
-
-func imageFieldsValid(value any) bool {
-	switch node := value.(type) {
-	case string:
-		return !imageTransport.MatchString(node)
-	case []any:
-		for _, item := range node {
-			if !imageFieldsValid(item) {
-				return false
-			}
-		}
-	case map[string]any:
-		for key, v := range node {
-			k := strings.ToLower(key)
-			switch k {
-			case "content", "content_ref", "source_content_ref", "content_path", "content_base64", "base64", "data_b64", "bytes", "data", "chunks", "chunk", "import_id", "upload_id", "filename", "url", "uri", "path", "cref", "channel_authority", "comfyui_authority", "channel_runtime", "comfyui_workflow":
-				return false
-			}
-			if strings.HasSuffix(k, "_url") || strings.HasSuffix(k, "_uri") || strings.HasSuffix(k, "_path") || strings.HasSuffix(k, "_base64") || strings.HasSuffix(k, "_bytes") {
-				return false
-			}
-			if v == nil {
-				continue
-			}
-			if k == "artifact_id" || k == "mask" || strings.HasSuffix(k, "_artifact_id") {
-				id, _ := v.(string)
-				if !validMediaID(id) {
-					return false
-				}
-			}
-			if k == "reference_images" || strings.HasSuffix(k, "_artifact_ids") {
-				ids, ok := v.([]any)
-				if !ok || len(ids) > 32 {
-					return false
-				}
-				for _, val := range ids {
-					id, _ := val.(string)
-					if !validMediaID(id) {
-						return false
-					}
-				}
-			}
-			if !imageFieldsValid(v) {
-				return false
-			}
-		}
-	}
-	return true
+	return validBusinessMedia(args, "image")
 }
 
 func imageReceiptTool(name string) bool {

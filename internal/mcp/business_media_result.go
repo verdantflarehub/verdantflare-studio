@@ -1,0 +1,169 @@
+package mcp
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+)
+
+// Image and Video task receipts have stricter projections. This boundary
+// also covers operator, budget, capability and submission responses.
+func businessMediaTool(name string) bool {
+	domain, _, _ := strings.Cut(name, ".")
+	switch domain {
+	case "image", "imagegen", "imageedit", "imagemoss", "imagesr", "facefusion",
+		"video", "videoh3", "h3charswap", "h3motion", "videolipsync":
+		return true
+	}
+	return musicTool(name)
+}
+
+func businessMediaResult(raw json.RawMessage, music bool) (map[string]any, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var envelope map[string]any
+	if dec.Decode(&envelope) != nil || envelope == nil {
+		return nil, false
+	}
+	failed, present := envelope["isError"]
+	if _, ok := failed.(bool); present && !ok {
+		return nil, false
+	}
+	key := "structuredContent"
+	data, structured := envelope[key]
+	if !structured {
+		if legacy, ok := envelope["data"].(map[string]any); ok {
+			key, data, structured = "data", legacy, true
+		}
+	}
+	blocks, hasContent := envelope["content"]
+	if !structured && hasContent {
+		list, ok := blocks.([]any)
+		if !ok {
+			return nil, false
+		}
+		// Some capability peers only send one JSON text block. Never forward
+		// independent text, attachments or an unparseable byte stream.
+		if len(list) == 1 {
+			block, _ := list[0].(map[string]any)
+			text, _ := block["text"].(string)
+			if block["type"] == "text" && json.Valid([]byte(text)) {
+				d := json.NewDecoder(strings.NewReader(text))
+				d.UseNumber()
+				if d.Decode(&data) != nil {
+					return nil, false
+				}
+				structured = true
+			}
+		}
+		if !structured && len(list) != 0 {
+			return nil, false
+		}
+	}
+	if !structured {
+		// Legacy operators may return the data object directly.
+		if !cleanBusinessData(envelope, music, 0) {
+			return nil, false
+		}
+		if hasContent {
+			envelope["content"] = []any{}
+		}
+	} else {
+		obj, ok := data.(map[string]any)
+		if !ok || !cleanBusinessData(obj, music, 0) {
+			return nil, false
+		}
+		text, err := json.Marshal(obj)
+		if err != nil {
+			return nil, false
+		}
+		envelope = map[string]any{key: obj, "content": []map[string]string{{"type": "text", "text": string(text)}}}
+		if present {
+			envelope["isError"] = failed
+		}
+	}
+	return envelope, true
+}
+
+func cleanBusinessData(value any, music bool, depth int) bool {
+	if depth > 64 {
+		return false
+	}
+	switch node := value.(type) {
+	case []any:
+		for _, child := range node {
+			if !cleanBusinessData(child, music, depth+1) {
+				return false
+			}
+		}
+	case map[string]any:
+		mt, _ := node["media_type"].(string)
+		if mt == "" {
+			mt, _ = node["mimeType"].(string)
+		}
+		report := music && musicReport(mt)
+		for key, child := range node {
+			k := strings.ToLower(key)
+			s, isText := child.(string)
+			if k == "_meta" || k == "content" || k == "structuredcontent" {
+				delete(node, key)
+				continue
+			}
+			if report && (k == "download_path" || k == "download_url" || k == "uri") {
+				// A report link can only use the authenticated, type-checked proxy.
+				path := strings.TrimPrefix(s, musicContentPrefix)
+				if VideoContentPath(path) {
+					node[key] = musicContentPrefix + path
+				} else {
+					delete(node, key)
+				}
+				continue
+			}
+			single, many := mediaIDFields(k, music)
+			if single {
+				if !validMediaID(s) && !(report && k == "artifact_id" && VideoContentPath("/artifacts/"+s+"/content")) {
+					delete(node, key)
+				}
+				continue
+			}
+			if many {
+				ids, ok := child.([]any)
+				for _, item := range ids {
+					id, _ := item.(string)
+					if !validMediaID(id) {
+						ok = false
+						break
+					}
+				}
+				if !ok {
+					delete(node, key)
+				}
+				continue
+			}
+			if transportField(k) {
+				// Size limits and support flags are metadata, not inline payloads.
+				_, number := child.(json.Number)
+				_, flag := child.(bool)
+				if number && strings.HasSuffix(k, "_bytes") || flag && child == false {
+					continue
+				}
+				if k != "filename" || !isText || strings.ContainsAny(s, "/\\:") {
+					delete(node, key)
+					continue
+				}
+			}
+			if isText {
+				if inlineMedia.MatchString(s) || imageTransport.MatchString(s) && k != "lyrics" && k != "prompt" && k != "text" {
+					delete(node, key)
+				}
+				continue
+			}
+			if !cleanBusinessData(child, music, depth+1) {
+				return false
+			}
+		}
+	case string:
+		return !imageTransport.MatchString(node)
+	}
+	return true
+}

@@ -27,39 +27,7 @@ func validVideoArguments(name string, args map[string]any) bool {
 	domain, _, _ := strings.Cut(name, ".")
 	switch domain {
 	case "video", "videoh3", "h3charswap", "h3motion", "videolipsync":
-		return validVideoFields(args)
-	}
-	return true
-}
-
-func validVideoFields(value any) bool {
-	switch node := value.(type) {
-	case []any:
-		for _, item := range node {
-			if !validVideoFields(item) {
-				return false
-			}
-		}
-	case map[string]any:
-		for k, v := range node {
-			key := strings.ToLower(k)
-			switch key {
-			case "original", "import_id", "content_ref", "source_content_ref", "url", "uri", "path", "base64", "data_b64", "chunks", "content_path", "download_path", "local_path":
-				return false
-			}
-			if strings.HasSuffix(key, "_url") || strings.HasSuffix(key, "_base64") {
-				return false
-			}
-			if (key == "artifact_id" || strings.HasSuffix(key, "_artifact_id")) && v != nil {
-				id, _ := v.(string)
-				if !validMediaID(id) {
-					return false
-				}
-			}
-			if !validVideoFields(v) {
-				return false
-			}
-		}
+		return validBusinessMedia(args, "video")
 	}
 	return true
 }

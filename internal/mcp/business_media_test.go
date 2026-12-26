@@ -1,0 +1,178 @@
+package mcp
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/verdantflarehub/verdantflare-studio/internal/project"
+)
+
+func TestBusinessMediaAdmission(t *testing.T) {
+	var hits atomic.Int32
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Write([]byte(`{"jsonrpc":"2.0","result":{"structuredContent":{"status":"running"}}}`))
+	}))
+	defer peer.Close()
+	g := NewGatewayWithClient(nil)
+	p := project.Principal{SubjectID: desktopArtifactID(), OrganizationID: desktopArtifactID(), RequestID: desktopArtifactID()}
+	pid := desktopArtifactID()
+	register := func(tool ToolDefinition) {
+		domain, _, _ := strings.Cut(tool.Name, ".")
+		reg := g.services[domain]
+		reg.Domain, reg.Endpoint = domain, peer.URL
+		for _, old := range reg.Tools {
+			if old.Name == tool.Name {
+				return
+			}
+		}
+		reg.Tools = append(reg.Tools, tool)
+		g.services[domain] = reg
+	}
+	for _, tool := range fixedImageRegistration(t).Tools {
+		register(tool)
+	}
+	for _, name := range append(append([]string{}, desktopVideoNames...), desktopMusicNames...) {
+		if public, ok := musicRenames[name]; ok {
+			name = public
+		}
+		if !legacyMusicImport(name) && !legacyVideoImport(name) {
+			register(ToolDefinition{Name: name})
+		}
+	}
+	for _, name := range strings.Fields("image.budget image.generate imagemoss.generate imagesr.upscale facefusion.swap video.budget video.motion_transfer video.lipsync videoh3.generate videoh3.depth videoh3.interpolate videoh3.regenerate2k h3motion.transfer h3charswap.swap videolipsync.sync music.audio.bind music.budget music3.generate acestep.generate yue2.generate uvr5.separate rvc.convert") {
+		register(ToolDefinition{Name: name})
+	}
+	tools := g.ListTools()
+	if len(tools) < 90 {
+		t.Fatal("incomplete directory", len(tools))
+	}
+	fields := []string{"content_base64", "source_url", "data_b64", "audio_wav_base64", "chunk_index", "bytes", "file_path", "content_ref", "return_wav_base64", "original", "upload_id", "dataUrl", "artifact_ids"}
+	var verified, proxy, dynamic int
+	for _, tool := range tools {
+		name := tool.Name
+		for _, field := range fields {
+			var bad any = "private"
+			if field == "artifact_ids" {
+				bad = []any{"vfa1_" + desktopArtifactID(), "art_old"}
+			}
+			args := map[string]any{"project_id": pid, "params": []any{map[string]any{field: bad}}}
+			if strings.HasSuffix(name, ".budget") {
+				args = map[string]any{"tool": strings.TrimSuffix(name, ".budget") + ".generate", "arguments": args}
+			}
+			if _, status, _ := g.CallVerified(t.Context(), name, args, p, pid); status != 400 {
+				verified++
+			}
+			if _, status, _ := g.call(t.Context(), name, args, nil); status != 400 {
+				proxy++
+			}
+			if _, _, _, err := UnwrapInvocation(tools, map[string]any{"name": name, "arguments": args}); err == nil {
+				dynamic++
+			}
+		}
+	}
+	t.Logf("tools=%d cases per path=%d verified not 400=%d proxy not 400=%d dynamic accepted=%d upstream=%d", len(tools), len(fields)*len(tools), verified, proxy, dynamic, hits.Load())
+	if verified+proxy+dynamic != 0 || hits.Load() != 0 {
+		t.Fatal("media admission mismatch")
+	}
+}
+
+func TestBusinessMediaTypedValues(t *testing.T) {
+	fixed := "vfa1_" + desktopArtifactID()
+	for _, name := range []string{"video.create", "music.generate", "image.create", "videoh3.generate", "acestep.generate", "imagemoss.generate"} {
+		for _, value := range []any{
+			[]map[string]string{{"content_base64": "private"}},
+			[]map[string]any{{"content_ref": map[string]string{"artifact_id": "old"}}},
+			[]any{map[string]any{"audio": "data:audio/wav;base64,QUJD"}},
+			map[string]string{"source_uri": "file:///private"},
+			map[string]any{"artifact_ids": []string{fixed, "old"}},
+		} {
+			args := map[string]any{"inputs": value}
+			if validVideoArguments(name, args) && validImageArguments(name, args) && validMusicArguments(name, args) {
+				t.Errorf("%s allowed %v", name, value)
+			}
+		}
+	}
+	var single map[string]any
+	if json.Unmarshal([]byte(singleFrameInput), &single) != nil || !validVideoArguments("video.preflight", single) {
+		t.Fatal("single frame")
+	}
+	if !validMusicArguments("music.mix.master", map[string]any{"audio_asset_ids": []string{fixed}, "plan_asset_id": "art_plan", "lyrics": "https://example.invalid/lyrics"}) {
+		t.Fatal("typed fixed tracks or lyrics")
+	}
+}
+
+func musicResult(raw json.RawMessage) json.RawMessage {
+	result, ok := businessMediaResult(raw, true)
+	if !ok {
+		return nil
+	}
+	b, _ := json.Marshal(result)
+	return b
+}
+
+func TestSpeechOperatorProjection(t *testing.T) {
+	raw := json.RawMessage(`{"structuredContent":{"operators":[{"app_id":"speech-test","capabilities":["indextts2.synthesize"],"url":"private"}]}}`)
+	out, ok := speechResult("speech.capabilities", raw)
+	if !ok || strings.Contains(string(out), "private") || strings.Count(string(out), "indextts2.synthesize") != 2 {
+		t.Fatalf("speech operator projection: %s", out)
+	}
+}
+
+func TestBusinessMediaEnvelopes(t *testing.T) {
+	path := "/artifacts/art_" + strings.Repeat("a", 32) + "/content"
+	for _, tc := range []struct{ raw, want string }{
+		{`{"data":{"task_id":"one","url":"private"},"content":[{"type":"text","text":"private"}]}`, `"data":{"task_id":"one"}`},
+		{`{"content":[{"type":"text","text":"{\"size\":9007199254740993,\"bytes\":\"private\"}"}]}`, "9007199254740993"},
+		{`{"content":[]}`, `"content":[]`},
+		{`{"source_audio_asset_id":"art_private","audio_asset_ids":["art_private"],"plan_asset_id":"art_plan"}`, "art_plan"},
+		{`{"media_type":"application/json","download_path":"` + path + `","uri":"https://private` + path + `"}`, musicContentPrefix + path},
+		{`{"lyrics":"https://example.invalid","url":"private"}`, "https://example.invalid"},
+	} {
+		out := musicResult([]byte(tc.raw))
+		if !strings.Contains(string(out), tc.want) || strings.Contains(string(out), "private") || string(musicResult(out)) != string(out) {
+			t.Errorf("projection: %s", out)
+		}
+	}
+	for _, raw := range []string{`{"content":[{"type":"audio","data":"private"}]}`, `{"content":[{"type":"text","text":"private"}]}`, `{"structuredContent":{"items":["https://private"]}}`} {
+		if _, ok := businessMediaResult([]byte(raw), false); ok {
+			t.Error("unexpected unstructured payload")
+		}
+	}
+}
+
+func TestBusinessMediaReplies(t *testing.T) {
+	fixed := "vfa1_" + desktopArtifactID()
+	for _, failed := range []bool{false, true} {
+		peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			data := map[string]any{"task_id": "one", "artifact_id": fixed, "extras": []any{map[string]any{
+				"content_base64": "private", "dataUrl": "private", "file_path": "private", "chunk_index": "private",
+				"artifact_id": "art_private", "payload": "data:audio/wav;base64,private", "content_ref": map[string]string{"version_id": "private"},
+			}}}
+			if failed {
+				data = map[string]any{"error": map[string]any{"code": "invalid", "audio_url": "private", "chunk": "private", "data": "private"}}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "result": map[string]any{"structuredContent": data, "isError": failed,
+				"_meta": map[string]any{"secret": "private"}, "content": []any{map[string]any{"type": "text", "text": "private"}, map[string]any{"type": "audio", "data": "private"}}}})
+		}))
+		g := NewGatewayWithClient(nil)
+		for _, name := range strings.Fields("video.generate video.preflight video.depth.preview videoh3.generate h3motion.result videolipsync.sync image.capabilities imagemoss.generate imagesr.upscale facefusion.swap music.result music.mix.master music3.generate acestep.generate uvr5.separate") {
+			domain, _, _ := strings.Cut(name, ".")
+			g.services[domain] = ServiceRegistration{Domain: domain, Endpoint: peer.URL, Tools: []ToolDefinition{{Name: name}}}
+			result, status, err := g.call(t.Context(), name, nil, nil)
+			raw, _ := json.Marshal(result)
+			expected := fixed
+			if failed {
+				expected = "invalid"
+			}
+			if err != nil || status != 200 || strings.Contains(string(raw), "private") || strings.Count(string(raw), expected) != 2 {
+				t.Errorf("%s error=%v status=%d leaked=%v", name, err, status, strings.Contains(string(raw), "private"))
+			}
+		}
+		peer.Close()
+	}
+}

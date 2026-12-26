@@ -744,14 +744,15 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		}
 		return out, resp.StatusCode, nil
 	}
-	if expectedDefinition != "" || domain == "speech" || name == "video.result" || imageReceiptTool(name) {
+	mediaTool := businessMediaTool(name)
+	if expectedDefinition != "" || domain == "speech" || mediaTool {
 		if _, err := strictjson.ReadValue(bytes.NewReader(b), int64(responseLimit)); err != nil {
 			return fail("invalid downstream response", "protocol", "invalid_json", resp.StatusCode)
 		}
 	}
 	var envelope map[string]json.RawMessage
 	if json.Unmarshal(b, &envelope) != nil {
-		if Managed(name) || expectedVersion != "" || musicTool(name) || videoReadTool(name) || imageReceiptTool(name) {
+		if Managed(name) || expectedVersion != "" || mediaTool {
 			return fail("invalid downstream response", "protocol", "invalid_json", resp.StatusCode)
 		}
 		return map[string]any{"content": []map[string]string{{"type": "text", "text": string(b)}}}, resp.StatusCode, nil
@@ -790,8 +791,20 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 			}
 			return projected, resp.StatusCode, nil
 		}
-		if musicTool(name) {
-			return musicResult(result), resp.StatusCode, nil
+		if mediaTool {
+			music := musicTool(name)
+			projected, ok := businessMediaResult(result, music)
+			if !ok {
+				return fail("invalid media response", "protocol", "invalid_receipt", resp.StatusCode)
+			}
+			if Managed(name) || expectedVersion != "" || music {
+				raw, err := json.Marshal(projected)
+				if err != nil {
+					return fail("invalid media response", "protocol", "invalid_receipt", resp.StatusCode)
+				}
+				return json.RawMessage(raw), resp.StatusCode, nil
+			}
+			return projected, resp.StatusCode, nil
 		}
 		if Managed(name) || expectedVersion != "" {
 			// Preserve opaque extension numbers and nulls exactly through the
@@ -802,7 +815,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		_ = json.Unmarshal(result, &out)
 		return out, resp.StatusCode, nil
 	}
-	if Managed(name) || expectedVersion != "" || musicTool(name) || videoReadTool(name) || imageReceiptTool(name) {
+	if Managed(name) || expectedVersion != "" || mediaTool {
 		return fail("invalid downstream response", "protocol", "invalid_envelope", resp.StatusCode)
 	}
 	var out any
