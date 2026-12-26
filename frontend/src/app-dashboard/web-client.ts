@@ -1,4 +1,5 @@
 import type { ReferenceWriter } from '../platform/creation-reference'
+import { fixedID } from '../platform/creation-receipt.ts'
 import { validateLaunch } from './launch.ts'
 import type { LaunchPolicy } from './launch'
 import type { AppContext, AppRequest, AppResponse, DashboardLaunch, Json } from './types'
@@ -24,6 +25,46 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 const failure = (code: string): never => { throw new DashboardTransportError(code) }
 const codeFrom = (data: Json): string => data && typeof data === 'object' && !Array.isArray(data)
   && typeof data.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(data.code) ? data.code : 'DASHBOARD_REQUEST_FAILED'
+
+type Fields = Record<string, Json>
+const fields = (v: Json | undefined): v is Fields => !!v && typeof v === 'object' && !Array.isArray(v)
+const versionID = (v: Json | undefined): v is string => typeof v === 'string' && uuid.test(v) && v[14] === '7'
+
+// Capture primitives before a caller can change the nested source during fetch.
+function mediaDeclaration(request: Fields) {
+  const { write_id, source, size, sha256, mime } = request
+  if (!versionID(write_id) || !fields(source) || source.kind !== 'user_import' || Object.keys(source).length !== 2
+    || (!versionID(source.project_id) && !versionID(source.world_draft_id))
+    || typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0
+    || typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)
+    || typeof mime !== 'string' || !/^(image|audio|video|model)\//i.test(mime)) return failure('INVALID_CONTENT_REQUEST')
+  return { write_id, size, sha256, mime, draft: source.world_draft_id }
+}
+
+function checkMediaReceipt(value: Json, expected: ReturnType<typeof mediaDeclaration>, preparedPath?: string) {
+  if (!fields(value)) return failure('INVALID_CONTENT_RESPONSE')
+  const keys = Object.keys(value).sort().join(',')
+  if (value.status === 'pending' || value.status === 'ambiguous') {
+    if (keys !== 'status') return failure('INVALID_CONTENT_RESPONSE')
+    return
+  }
+  if (value.status === 'prepared' && preparedPath && keys === 'content_path,status' && value.content_path === preparedPath) return
+  if (value.status !== 'hit' || typeof value.artifact_id !== 'string' || !fixedID.test(value.artifact_id)) return failure('INVALID_CONTENT_RESPONSE')
+  const file = expected.draft ? value.version : value
+  if (!fields(file) || file.size !== expected.size || file.sha256 !== expected.sha256 || file.mime !== expected.mime) return failure('INVALID_CONTENT_RESPONSE')
+  if (!expected.draft) {
+    if (keys !== 'artifact_id,mime,sha256,size,status') return failure('INVALID_CONTENT_RESPONSE')
+    return
+  }
+  if (keys !== 'artifact_id,status,version' || file.schema_version !== 2
+    || Object.keys(file).sort().join(',') !== 'artifact_id,created_at,created_by,mime,organization_id,schema_version,sha256,size,source,store_id,version_id,version_no'
+    || !versionID(file.version_id) || value.artifact_id !== 'vfa1_' + file.version_id
+    || !versionID(file.store_id) || !versionID(file.artifact_id) || !versionID(file.created_by) || !versionID(file.organization_id)
+    || typeof file.created_at !== 'string' || !Number.isFinite(Date.parse(file.created_at))
+    || typeof file.version_no !== 'number' || !Number.isSafeInteger(file.version_no) || file.version_no < 1
+    || !fields(file.source) || Object.keys(file.source).length !== 2 || file.source.kind !== 'user_import'
+    || file.source.world_draft_id !== expected.draft) return failure('INVALID_CONTENT_RESPONSE')
+}
 
 async function readJSON(response: Response, maximum: number): Promise<Json> {
   if (response.status === 204) return null
@@ -229,42 +270,36 @@ export function createDashboardWebClient(
       return blob
     },
     async writeReference(inspect: () => Promise<string>, intent: Parameters<ReferenceWriter>[0], bytes: ArrayBuffer, signal: AbortSignal) {
+      const snapshot = { ...intent, source: { ...intent.source } }
+      const expected = mediaDeclaration(snapshot)
+      if (expected.draft || expected.size !== bytes.byteLength) return failure('INVALID_CONTENT_REQUEST')
       const sid = await inspect()
-      const receipt = await this.capability(sid, 'artifact.write', intent, signal)
-      if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) || receipt.status !== 'prepared') return receipt
+      const receipt = await this.capability(sid, 'artifact.write', snapshot, signal)
       if (await inspect() !== sid) return failure('CONTEXT_CHANGED')
-      const response = await call(sessionPath(sid) + '/uploads/' + intent.write_id, 'PUT', bytes, signal,
-        { 'Content-Type': 'application/octet-stream', 'X-Artifact-Metadata': JSON.stringify(intent) })
+      if (!fields(receipt) || receipt.status !== 'prepared') return receipt
+      const response = await call(sessionPath(sid) + '/uploads/' + expected.write_id, 'PUT', bytes, signal,
+        { 'Content-Type': 'application/octet-stream', 'X-Artifact-Metadata': JSON.stringify(snapshot) })
       if (response.status !== 200) return failure(codeFrom(response.data))
+      checkMediaReceipt(response.data, expected)
+      if (await inspect() !== sid) return failure('CONTEXT_CHANGED')
       return response.data
     },
     async capability(sessionId: string, name: string, input: Json, signal?: AbortSignal): Promise<Json> {
       if (name !== 'image.result.read' && name !== 'artifact.read' && name !== 'artifact.write' && name !== 'workspace.local') return failure('CAPABILITY_UNAVAILABLE')
       // Bind the receipt to the request before yielding to the network.
       const request = input && typeof input === 'object' && !Array.isArray(input) ? input : undefined
-      const media = name === 'artifact.write' && request?.mode === 'prepare_media'
-      const write = request?.write_id
+      const media = name === 'artifact.write' && request?.mode === 'prepare_media' ? mediaDeclaration(request) : undefined
       const fixedRead = name === 'artifact.read' && request && Object.hasOwn(request, 'artifact_id')
       const fixed = request?.artifact_id
       const download = request?.mode === 'download'
       const requested = request?.representation
-      if (media && (typeof write !== 'string' || !uuid.test(write) || write[14] !== '7')) return failure('INVALID_CONTENT_REQUEST')
       const extraHeaders = name === 'image.result.read' && resolveIncludeNsfw() ? { 'X-VF-Include-NSFW': '1' } : undefined
       const response = await call(sessionPath(sessionId) + '/capabilities/' + name, 'POST', input, signal, extraHeaders)
       if (response.status !== 200) return failure(codeFrom(response.data))
       if (name === 'workspace.local') return response.data
       const value = response.data
       if (!value || typeof value !== 'object' || Array.isArray(value)) return failure('INVALID_CONTENT_RESPONSE')
-      if (media) {
-        if (value.status === 'prepared') {
-          if (Object.keys(value).sort().join(',') !== 'content_path,status'
-            || value.content_path !== sessionPath(sessionId) + '/uploads/' + write) return failure('INVALID_CONTENT_RESPONSE')
-        } else if (value.status === 'pending' || value.status === 'ambiguous') {
-          if (Object.keys(value).length !== 1) return failure('INVALID_CONTENT_RESPONSE')
-        } else if (value.status !== 'hit' || Object.hasOwn(value, 'content_path')) {
-          return failure('INVALID_CONTENT_RESPONSE')
-        }
-      }
+      if (media) checkMediaReceipt(value, media, sessionPath(sessionId) + '/uploads/' + media.write_id)
       // Fixed receipts carry status, not a mode. Bind downloads to the requested
       // version and the active session even when the peer omits mode entirely.
       if (fixedRead) {

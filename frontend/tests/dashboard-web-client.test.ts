@@ -292,15 +292,22 @@ test('final Image business read follows current UI preference without extending 
   assert.equal(sent.at(-1)?.header, null)
 })
 
+const mediaIntent = () => ({mode:'prepare_media' as const, write_id:installationId,
+  source:{kind:'user_import' as const,project_id:installationId},size:3,mime:'image/png',sha256:'a'.repeat(64)})
+const mediaHit = {status:'hit', artifact_id:'vfa1_'+installationId, mime:'image/png', sha256:'a'.repeat(64), size:3}
+
 test('media uploads bind prepared paths to this dashboard session and original write', async () => {
-  const input = {mode:'prepare_media', write_id:installationId}
+  const input = mediaIntent()
   const path = `/studio/dashboards/${sessionId}/uploads/${installationId}`
   const call = (reply: object) => createDashboardWebClient('https://studio.invalid', async () => json(reply))
     .capability(sessionId, 'artifact.write', input)
   const prepared = {status:'prepared', content_path:path}
   assert.deepEqual(await call(prepared), prepared)
-  for (const status of ['hit','pending','ambiguous']) assert.deepEqual(await call({status}), {status})
+  assert.deepEqual(await call(mediaHit),mediaHit)
+  for (const status of ['pending','ambiguous']) assert.deepEqual(await call({status}), {status})
   for (const invalid of [
+    {status:'hit'}, {...mediaHit,sha256:'b'.repeat(64)}, {...mediaHit,size:4}, {...mediaHit,mime:'image/jpeg'},
+    {...mediaHit,artifact_id:installationId}, {...mediaHit,url:'https://other.invalid'},
     {...prepared, content_path:path.replace(sessionId, sessionId.slice(0,-1)+'3')},
     {...prepared, content_path:path.slice(0,-1)+'4'}, {...prepared, content_path:path+'?next=1'},
     {...prepared, content_path:'https://studio.invalid'+path}, {...prepared, upload_id:installationId},
@@ -309,7 +316,7 @@ test('media uploads bind prepared paths to this dashboard session and original w
 })
 
 test('a mutation during prepare cannot rebind a dashboard upload', async () => {
-  const input = {mode:'prepare_media', write_id:installationId}
+  const input = mediaIntent()
   const client = createDashboardWebClient('https://studio.invalid', async () => {
     input.write_id = installationId.slice(0,-1)+'5'
     return json({status:'prepared', content_path:`/studio/dashboards/${sessionId}/uploads/${input.write_id}`})
@@ -333,17 +340,31 @@ test('fixed media receipts without mode cannot substitute a version or a downloa
   ]) await assert.rejects(call(bad),{code:'INVALID_CONTENT_RESPONSE'})
 })
 
+test('draft hit requires the original scope and matching fixed version',async()=>{
+  const source={kind:'user_import',world_draft_id:installationId}
+  const other=installationId.slice(0,-1)+'9'
+  const version={schema_version:2,source,store_id:installationId,artifact_id:installationId,version_id:installationId,
+    created_by:installationId,organization_id:installationId,created_at:'2026-12-27T00:00:00Z',version_no:1,
+    size:3,sha256:mediaHit.sha256,mime:mediaHit.mime}
+  const hit={status:'hit',artifact_id:mediaHit.artifact_id,version}
+  const call=(reply:object)=>createDashboardWebClient('https://studio.invalid',async()=>json(reply))
+    .capability(sessionId,'artifact.write',{...mediaIntent(),source})
+  assert.deepEqual(await call(hit),hit)
+  for (const invalid of [mediaHit,{...hit,artifact_id:'vfa1_'+other},{...hit,version:{...version,path:'/private'}},
+    {...hit,version:{...version,source:{...source,world_draft_id:other}}},{...hit,version:{...version,source:mediaIntent().source}}])
+    await assert.rejects(call(invalid),{code:'INVALID_CONTENT_RESPONSE'})
+})
+
 test('creation upload sends raw bytes only on the prepared session, and never replays PUT', async () => {
-  const meta = {mode:'prepare_media',write_id:installationId,source:{kind:'user_import',project_id:installationId},
-    size:3,mime:'image/png',sha256:'a'.repeat(64)} as const
+  const meta = mediaIntent()
   const bytes = new Uint8Array([1,2,3]).buffer
   const path = '/studio/dashboards/' + sessionId + '/uploads/' + installationId
-  for (const state of ['prepared','changed','foreign','hit','lost']) {
+  for (const state of ['prepared','changed','foreign','hit','lost','after','invalid']) {
     let puts = 0, checks = 0
     const client = createDashboardWebClient('https://studio.invalid', async (url,init) => {
       if (init?.method === 'POST') {
         assert.deepEqual(JSON.parse(String(init.body)),meta)
-        if (state === 'hit') return json({status:'hit'})
+        if (state === 'hit') return json(mediaHit)
         return json({status:'prepared',content_path:state === 'foreign' ? 'https://other.invalid'+path : path})
       }
       puts++
@@ -354,14 +375,34 @@ test('creation upload sends raw bytes only on the prepared session, and never re
       assert.equal(init?.body,bytes)
       assert.equal(new Headers(init?.headers).get('X-Artifact-Metadata'),JSON.stringify(meta))
       if (state === 'lost') throw Error('lost')
-      return json({status:'hit'})
+      return json(state === 'invalid' ? {...mediaHit,size:4} : mediaHit)
     })
-    const result = client.writeReference(async () => ++checks > 1 && state === 'changed' ? installationId : sessionId,
+    const result = client.writeReference(async () => ++checks > 1 && (state === 'changed' || state === 'after' && checks === 3) ? installationId : sessionId,
       meta,bytes,new AbortController().signal)
-    if (['changed','foreign','lost'].includes(state)) await assert.rejects(result)
-    else assert.deepEqual(await result,{status:'hit'})
-    assert.equal(puts,state === 'prepared' || state === 'lost' ? 1 : 0)
+    if (['changed','foreign','lost','after','invalid'].includes(state)) await assert.rejects(result)
+    else assert.deepEqual(await result,mediaHit)
+    assert.equal(puts,['prepared','lost','after','invalid'].includes(state) ? 1 : 0)
   }
+})
+
+test('creation upload keeps the original project and write ID across async checks',async()=>{
+  const input=mediaIntent(), original=mediaIntent()
+  const path='/studio/dashboards/'+sessionId+'/uploads/'+installationId
+  let puts=0
+  const client=createDashboardWebClient('https://studio.invalid',async(url,init)=>{
+    if(init?.method==='POST'){
+      assert.deepEqual(JSON.parse(String(init.body)),original)
+      input.source.project_id=installationId.slice(0,-1)+'8'
+      input.write_id=input.source.project_id
+      return json({status:'prepared',content_path:path})
+    }
+    puts++
+    assert.equal(String(url),'https://studio.invalid'+path)
+    assert.deepEqual(JSON.parse(new Headers(init?.headers).get('X-Artifact-Metadata')!),original)
+    return json(mediaHit)
+  })
+  assert.deepEqual(await client.writeReference(async()=>sessionId,input,new ArrayBuffer(3),new AbortController().signal),mediaHit)
+  assert.equal(puts,1)
 })
 
 test('MOSS preview binds task and fixed version to the current session and rejects malformed images',async()=>{
