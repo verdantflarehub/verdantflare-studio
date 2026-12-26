@@ -38,7 +38,7 @@ const natureWorkflow = rehearsalWorkflow + natureSteps
 const natureSteps = `
 正式横版自然镜头限 4 至 15 秒，先核实免费 MOSS、H3 和可写 creative_video 项目。只要图或其他片型不走此流程。
 1. 出图前按上述步骤定观众目标、首图要求和第一拍。新首图仅调用一次 studio.invoke_tool {"name":"image.create","preset":"nature_first_frame","arguments":{"project_id":"项目号","prompt":"首帧描述"}}。多镜须在 arguments 另带计划中的 shot_id。预设固定 MOSS、1344×768，单镜按项目、多镜按项目和镜号去重。只用 imgtask 任务号查 image.status、image.result。已有原图先查，不重画。
-2. image.archive_for_video 固定原件；video.import_prepare 引用同项目的 image_task_id、source_content_ref，purpose=reference。video.import_status 确认 committed、station_artifact 和摘要。永不下载补传。
+2. 从 image.result 取得原图固定版本。frame 只传同项目的 image_task_id、artifact_id（vfa1_ 固定号）和 sha256。只需首帧，永不下载补传。
 3. 同版核对首图和第一拍，版本变化重查必要方法。单镜核执行，不相容先退回。正式 draft 要 frame 和 start_check={state:所见起势,compatible:true}，实际要求写入 composition、movement 或具体 beats。每个新操作用独立 UUIDv7 作 operation_id，同操作重试复用。仅改旧稿带 parent。approve 用最新修订和预览的 input_digest，不传 parent 和 shot。
 4. 仅 video.production_shoot。preflight 核对已审提示和首图映射。用批准的 input_digest 和预检返回的 input_digest 作为 preflight_digest，submit 一次。不要改调 video.create 或降级 reference。失败查原尝试。
 5. 按原 attempt 查 status 到 archived，再 project.production_read 核对同一项目、attempt、task_id 和 production.file_id。多镜核实后按“自然多镜”继续。单镜最终回复直接给可点击的 Studio 拍摄页链接，原样使用顶层 playback_url，保留 # 和全部参数，不以搜索路径或任务号代替。`
@@ -46,12 +46,15 @@ const natureSteps = `
 func natureAvailable(tools []ToolDefinition) bool {
 	need := map[string]bool{
 		"image.capabilities": true, "image.create": true, "image.status": true, "image.result": true,
-		"image.archive_for_video": true, "video.capabilities": true, "video.import_prepare": true,
-		"video.import_status": true, "project.production_read": true, "project.skill_guide": true,
+		"video.capabilities": true, "project.production_read": true, "project.skill_guide": true,
 		"project.production_apply": true, "video.production_shoot": true,
 	}
 	for _, t := range tools {
-		delete(need, registeredBusinessName(t.Name))
+		name := registeredBusinessName(t.Name)
+		if (name == "project.production_apply" || name == "video.production_shoot") && !strings.Contains(t.Description, "fixed_frame_v1") {
+			continue
+		}
+		delete(need, name)
 	}
 	return len(need) == 0
 }

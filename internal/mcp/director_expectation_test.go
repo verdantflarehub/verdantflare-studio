@@ -23,7 +23,7 @@ func TestDirectorRehearsalDiscovery(t *testing.T) {
 		tools       []ToolDefinition
 		site, ready bool
 	}{
-		{"site", rehearsalCatalog(), true, true}, {"legacy", shotTools(), true, false}, {"other", rehearsalCatalog(), false, false}, {"partial", rehearsalCatalog()[:10], true, false},
+		{"site", rehearsalCatalog(), true, true}, {"legacy", shotTools(), true, false}, {"other", rehearsalCatalog(), false, false}, {"partial", rehearsalCatalog()[:len(shotTools())-2], true, false},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			catalog := LiteCatalog(tc.tools, tc.site)

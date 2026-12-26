@@ -13,8 +13,12 @@ const shotAttempt = "01972911-23f5-7045-ad7a-12554f53b717"
 
 func shotTools() []ToolDefinition {
 	var tools []ToolDefinition
-	for _, n := range strings.Fields("image.capabilities image.create image.status image.result image.archive_for_video video.capabilities video.import_prepare video.import_status project.production_read project.skill_guide project.production_apply video.production_shoot") {
-		tools = append(tools, ToolDefinition{Name: n})
+	for _, n := range strings.Fields("image.capabilities image.create image.status image.result video.capabilities project.production_read project.skill_guide project.production_apply video.production_shoot") {
+		tool := ToolDefinition{Name: n}
+		if n == "project.production_apply" || n == "video.production_shoot" {
+			tool.Description = "fixed_frame_v1"
+		}
+		tools = append(tools, tool)
 	}
 	return tools
 }
@@ -69,6 +73,13 @@ func TestNatureRouteDiscoveryAndScope(t *testing.T) {
 	args := map[string]any{"project_id": shotProject, "prompt": "river"}
 	env := map[string]any{"name": "image.create", "preset": natureFrame, "arguments": args}
 	for i, tool := range tools {
+		if tool.Description == "fixed_frame_v1" {
+			old := append([]ToolDefinition{}, tools...)
+			old[i].Description = "legacy"
+			if workflow(old, "自然单镜") {
+				t.Fatal("mixed versions", tool.Name)
+			}
+		}
 		missing := append(append([]ToolDefinition{}, tools[:i]...), tools[i+1:]...)
 		_, _, _, err := UnwrapInvocation(missing, env)
 		if workflow(missing, "自然单镜") || err == nil {
