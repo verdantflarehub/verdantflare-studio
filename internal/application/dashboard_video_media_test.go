@@ -17,7 +17,7 @@ type videoStub struct {
 	deny bool
 }
 
-func (g *videoStub) VideoMedia(_ context.Context, p project.Principal, pid, task, fixed string) (project.ContentVersion, int, error) {
+func (g *videoStub) VideoMedia(_ context.Context, p project.Principal, pid, task, role, fixed string) (project.ContentVersion, int, error) {
 	g.calls++
 	if g.deny || !p.Valid() || pid != g.version.Source.ProjectID || task != g.version.Source.RunID || fixed != "vfa1_"+g.version.VersionID {
 		return project.ContentVersion{}, 403, project.ErrForbidden
@@ -26,8 +26,8 @@ func (g *videoStub) VideoMedia(_ context.Context, p project.Principal, pid, task
 	return g.version, 200, nil
 }
 
-func (g *videoStub) DownloadVideoMedia(ctx context.Context, p project.Principal, pid, task string, v project.ContentVersion) (*http.Response, int, error) {
-	if _, status, err := g.VideoMedia(ctx, p, pid, task, "vfa1_"+v.VersionID); err != nil {
+func (g *videoStub) DownloadVideoMedia(ctx context.Context, p project.Principal, pid, task, role string, v project.ContentVersion) (*http.Response, int, error) {
+	if _, status, err := g.VideoMedia(ctx, p, pid, task, role, "vfa1_"+v.VersionID); err != nil {
 		return nil, status, err
 	}
 	g.transfers++
@@ -75,6 +75,26 @@ func TestVideoDashboardContent(t *testing.T) {
 		t.Fatal(got.Status)
 	}
 	r.Body.Close()
+	for _, role := range []string{"original", "corrected", "invalid"} {
+		delete(raw, "revision_id")
+		raw["video_role"] = role
+		body, _ := json.Marshal(raw)
+		scoped, err := DecodeDashboardContent(strings.NewReader(string(body)))
+		if role == "invalid" {
+			if err == nil {
+				t.Fatal("invalid role")
+			}
+			continue
+		}
+		if err != nil || scoped.VideoRole != role {
+			t.Fatal(err)
+		}
+		out := f.service.ReadContent(ctx, "test-session", sid, scoped, g)
+		var next dashboardMediaReceipt
+		if out.Status != 200 || json.Unmarshal(out.Data, &next) != nil || next.ContentPath == receipt.ContentPath {
+			t.Fatal("role conflation", role, out.Status)
+		}
+	}
 	g.deny = true
 	if _, got = f.service.DownloadContent(ctx, "test-session", sid, key, g); got.Status != 403 || g.transfers != 1 {
 		t.Fatal("revoked read", got.Status)

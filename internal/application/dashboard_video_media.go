@@ -12,15 +12,15 @@ import (
 )
 
 type videoMediaReader interface {
-	VideoMedia(context.Context, project.Principal, string, string, string) (project.ContentVersion, int, error)
-	DownloadVideoMedia(context.Context, project.Principal, string, string, project.ContentVersion) (*http.Response, int, error)
+	VideoMedia(context.Context, project.Principal, string, string, string, string) (project.ContentVersion, int, error)
+	DownloadVideoMedia(context.Context, project.Principal, string, string, string, project.ContentVersion) (*http.Response, int, error)
 }
 
 var videoTaskID = regexp.MustCompile(`^video_task_[0-9a-f]{32}$`)
 
 func (in DashboardContentInput) validVideoMedia() bool {
 	id, ok := strings.CutPrefix(in.MediaID, "vfa1_")
-	return ok && project.ValidID(id) && videoTaskID.MatchString(in.VideoTask) &&
+	return (in.VideoRole == "" || in.VideoRole == "original" || in.VideoRole == "corrected") && ok && project.ValidID(id) && videoTaskID.MatchString(in.VideoTask) &&
 		project.ValidID(in.Access.ProjectID) && in.Access == (project.Access{ProjectID: in.Access.ProjectID}) &&
 		in.Ref == (project.ContentRef{}) && in.Representation == "" && in.MusicTask == "" && in.TelaTask == "" && in.TelaRole == "" &&
 		(in.Mode == "download" || in.Mode == "metadata")
@@ -42,7 +42,7 @@ func (d *Dashboards) readVideoMedia(ctx context.Context, token, session string, 
 		return contentFailure(503, out.RequestID)
 	}
 	p := project.Principal{OrganizationID: actor.OrganizationID, SubjectID: actor.UserID, RequestID: out.RequestID}
-	v, status, err := reader.VideoMedia(ctx, p, in.Access.ProjectID, in.VideoTask, in.MediaID)
+	v, status, err := reader.VideoMedia(ctx, p, in.Access.ProjectID, in.VideoTask, in.VideoRole, in.MediaID)
 	if err != nil || status != 200 {
 		return contentFailure(status, out.RequestID)
 	}
@@ -57,7 +57,7 @@ func (d *Dashboards) readVideoMedia(ctx context.Context, token, session string, 
 	}
 	receipt := dashboardMediaReceipt{Status: "hit", ArtifactID: in.MediaID, MIME: v.MIME, SHA256: v.SHA256, Size: v.Size}
 	if in.Mode == "download" {
-		handle, err := d.content.Add(dashboard.ContentHandle{Actor: actor, SessionID: session, Version: v, Access: in.Access, VideoTask: in.VideoTask, ExpiresAt: launch.ExpiresAt})
+		handle, err := d.content.Add(dashboard.ContentHandle{Actor: actor, SessionID: session, Version: v, Access: in.Access, VideoTask: in.VideoTask, VideoRole: in.VideoRole, ExpiresAt: launch.ExpiresAt})
 		if err != nil {
 			return dashboardError(err, out.RequestID)
 		}

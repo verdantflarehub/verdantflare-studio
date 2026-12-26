@@ -29,7 +29,7 @@ func TestCopyMemberFilm(t *testing.T) {
 			t.Error("actor")
 		}
 		switch r.URL.Path {
-		case "/api/tasks/" + task + "/receipt":
+		case "/api/tasks/" + task + "/receipt", "/api/tasks/" + task + "/order/original", "/api/tasks/" + task + "/order/corrected":
 			if r.Header.Get("Authorization") != "Bearer "+strings.Repeat("v", 48) || r.Method != "GET" {
 				t.Error("wrong Video request")
 			}
@@ -59,23 +59,34 @@ func TestCopyMemberFilm(t *testing.T) {
 	t.Setenv("STUDIO_ARTIFACT_SERVICE_TOKEN", strings.Repeat("s", 48))
 	g.services["video"] = ServiceRegistration{Domain: "video", Endpoint: peer.URL + "/mcp", Tools: []ToolDefinition{{Name: "video.result"}}}
 	t.Setenv("STUDIO_VIDEO_TOKEN", strings.Repeat("v", 48))
-	version, status, err := g.VideoMedia(t.Context(), p, film.Project, task, film.Fixed)
+	version, status, err := g.VideoMedia(t.Context(), p, film.Project, task, "", film.Fixed)
 	if status != 200 || err != nil || version.ContentRef != v.ContentRef {
 		t.Fatal(status, err)
 	}
-	if _, status, _ := g.VideoMedia(t.Context(), p, id(), task, film.Fixed); status != 403 {
+	if _, status, _ := g.VideoMedia(t.Context(), p, id(), task, "", film.Fixed); status != 403 {
 		t.Fatal("cross project")
 	}
-	if _, status, _ := g.VideoMedia(t.Context(), p, film.Project, task, "vfa1_"+id()); status != 403 {
+	if _, status, _ := g.VideoMedia(t.Context(), p, film.Project, task, "", "vfa1_"+id()); status != 403 {
 		t.Fatal("wrong version")
 	}
-	resp, status, err := g.DownloadVideoMedia(t.Context(), p, film.Project, task, version)
+	resp, status, err := g.DownloadVideoMedia(t.Context(), p, film.Project, task, "", version)
 	if status != 200 || err != nil || reads != 1 {
 		t.Fatal(status, err)
 	}
 	resp.Body.Close()
+	for _, role := range []string{"original", "corrected"} {
+		if _, status, _ := g.VideoMedia(t.Context(), p, film.Project, task, role, film.Fixed); status != 403 {
+			t.Fatal("foreign owner", status)
+		}
+		owner := v.CreatedBy
+		v.CreatedBy = p.SubjectID
+		if _, status, err := g.VideoMedia(t.Context(), p, film.Project, task, role, film.Fixed); status != 200 {
+			t.Fatal(status, err)
+		}
+		v.CreatedBy = owner
+	}
 	revoked = true
-	if _, status, _ := g.DownloadVideoMedia(t.Context(), p, film.Project, task, version); status != 403 || reads != 1 {
+	if _, status, _ := g.DownloadVideoMedia(t.Context(), p, film.Project, task, "", version); status != 403 || reads != 1 {
 		t.Fatal("revoked")
 	}
 	reads = 0

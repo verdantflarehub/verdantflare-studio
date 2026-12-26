@@ -13,15 +13,23 @@ import (
 
 // Use the read-only receipt route. Polling a provider for a dashboard read
 // could start collection and must not be part of authorization.
-func (g *Gateway) VideoMedia(ctx context.Context, p project.Principal, pid, task, fixed string) (project.ContentVersion, int, error) {
+func (g *Gateway) VideoMedia(ctx context.Context, p project.Principal, pid, task, role, fixed string) (project.ContentVersion, int, error) {
 	var zero project.ContentVersion
 	if !p.Valid() || !project.ValidID(pid) || !validMediaID(fixed) || !strings.HasPrefix(task, "video_task_") || !videoReferenceTask.MatchString(task) {
+		return zero, 400, project.ErrInvalid
+	}
+	suffix := "/receipt"
+	switch role {
+	case "original", "corrected":
+		suffix = "/order/" + role
+	case "":
+	default:
 		return zero, 400, project.ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	headers := map[string]string{"X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID}
-	resp, status, err := g.legacyMediaContent(ctx, "video", "video.result", "/api/tasks/"+task+"/receipt", "", headers)
+	resp, status, err := g.legacyMediaContent(ctx, "video", "video.result", "/api/tasks/"+task+suffix, "", headers)
 	if err != nil {
 		return zero, status, err
 	}
@@ -35,11 +43,14 @@ func (g *Gateway) VideoMedia(ctx context.Context, p project.Principal, pid, task
 		status, _ = desktopArtifactHTTPError(err)
 		return zero, status, err
 	}
+	if role != "" && (v.CreatedBy != p.SubjectID || !memberOrder.MatchString(v.Source.RunID)) {
+		return zero, 403, project.ErrForbidden
+	}
 	return v, 200, nil
 }
 
-func (g *Gateway) DownloadVideoMedia(ctx context.Context, p project.Principal, pid, task string, v project.ContentVersion) (*http.Response, int, error) {
-	current, status, err := g.VideoMedia(ctx, p, pid, task, "vfa1_"+v.VersionID)
+func (g *Gateway) DownloadVideoMedia(ctx context.Context, p project.Principal, pid, task, role string, v project.ContentVersion) (*http.Response, int, error) {
+	current, status, err := g.VideoMedia(ctx, p, pid, task, role, "vfa1_"+v.VersionID)
 	if err != nil || status != 200 {
 		return nil, status, err
 	}

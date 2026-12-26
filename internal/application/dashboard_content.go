@@ -28,6 +28,7 @@ type DashboardContentGateway interface {
 }
 
 type DashboardContentInput struct {
+	VideoRole      string             `json:"-"`
 	VideoTask      string             `json:"-"`
 	MusicTask      string             `json:"-"`
 	TelaTask       string             `json:"-"`
@@ -55,11 +56,12 @@ func DecodeDashboardContent(body io.Reader) (DashboardContentInput, error) {
 			ID      string `json:"artifact_id"`
 			Project string `json:"project_id"`
 			Task    string `json:"video_task_id"`
+			Role    string `json:"video_role,omitempty"`
 		}
-		if len(fields) != 4 || strictjson.Decode(bytes.NewReader(raw), 4096, &req) != nil {
+		if strictjson.Decode(bytes.NewReader(raw), 4096, &req) != nil {
 			return in, dashboard.ErrDenied
 		}
-		in = DashboardContentInput{Mode: req.Mode, MediaID: req.ID, VideoTask: req.Task, Access: project.Access{ProjectID: req.Project}}
+		in = DashboardContentInput{Mode: req.Mode, MediaID: req.ID, VideoTask: req.Task, VideoRole: req.Role, Access: project.Access{ProjectID: req.Project}}
 		if !in.validVideoMedia() {
 			return in, dashboard.ErrDenied
 		}
@@ -187,7 +189,7 @@ func contentFailure(status int, requestID string) Result {
 var contentHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func (d *Dashboards) ReadContent(ctx context.Context, token, sessionID string, in DashboardContentInput, gateway DashboardContentGateway) Result {
-	if in.VideoTask != "" {
+	if in.VideoTask != "" || in.VideoRole != "" {
 		return d.readVideoMedia(ctx, token, sessionID, in, gateway)
 	}
 	if in.MusicTask != "" {
@@ -331,12 +333,12 @@ func (d *Dashboards) DownloadContent(ctx context.Context, token, sessionID, hand
 	}
 	var resp *http.Response
 	var status int
-	if launch.AppID == "video-mcp" || item.VideoTask != "" {
+	if launch.AppID == "video-mcp" || item.VideoTask != "" || item.VideoRole != "" {
 		reader, ok := gateway.(videoMediaReader)
 		if !ok || launch.AppID != "video-mcp" || item.VideoTask == "" {
 			return nil, contentFailure(403, result.RequestID)
 		}
-		resp, status, err = reader.DownloadVideoMedia(ctx, p, a.ProjectID, item.VideoTask, v)
+		resp, status, err = reader.DownloadVideoMedia(ctx, p, a.ProjectID, item.VideoTask, item.VideoRole, v)
 	} else if launch.AppID == "music-mcp" || item.MusicTask != "" {
 		reader, ok := gateway.(musicMediaReader)
 		if !ok || launch.AppID != "music-mcp" || item.MusicTask == "" {
