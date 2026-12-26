@@ -9,20 +9,32 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
 func fixedMusicBindingFixture() ToolDefinition {
 	return ToolDefinition{Name: "music.audio.bind", Description: "Bind verified WAV", InputSchema: map[string]any{
 		"type": "object", "properties": map[string]any{
-			"artifact_id": map[string]any{"type": "string", "pattern": `^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`},
-			"filename":    map[string]any{"type": "string"},
+			"artifact_id":     map[string]any{"type": "string", "pattern": `^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`},
+			"filename":        map[string]any{"type": "string"},
+			"project_id":      map[string]any{"type": "string"},
+			"expected_sha256": map[string]any{"type": "string"},
+			"source":          map[string]any{"type": "object", "additionalProperties": true},
 		},
+		"required": []any{"project_id", "filename", "expected_sha256", "source", "artifact_id"},
 	}}
+}
+
+func musicBindArgs() map[string]any {
+	return map[string]any{"project_id": desktopArtifactID(), "artifact_id": "vfa1_" + desktopArtifactID(),
+		"filename": "take.wav", "expected_sha256": strings.Repeat("A", 64),
+		"source": map[string]any{"kind": "project_file", "revision_id": desktopArtifactID()}}
 }
 
 func TestMusicBindingRequiresFixedCatalog(t *testing.T) {
 	bind := fixedMusicBindingFixture()
-	args := map[string]any{"artifact_id": "vfa1_" + desktopArtifactID(), "filename": "take.wav"}
+	args := musicBindArgs()
 	for _, fixed := range []bool{true, false} {
 		if !fixed {
 			bind.InputSchema["properties"].(map[string]any)["artifact_id"] = map[string]any{"type": "string"}
@@ -44,9 +56,60 @@ func TestMusicBindingRequiresFixedCatalog(t *testing.T) {
 	}
 }
 
+func TestMusicBindingSourceBoundary(t *testing.T) {
+	bind := fixedMusicBindingFixture()
+	tools := []ToolDefinition{bind, budgetFixture("music")}
+	g := NewGatewayWithClient(nil)
+	g.services["music"] = ServiceRegistration{Domain: "music", Endpoint: "https://peer.invalid/mcp", Tools: tools}
+	p := project.Principal{SubjectID: desktopArtifactID(), OrganizationID: desktopArtifactID(), RequestID: desktopArtifactID()}
+	for _, patch := range []map[string]any{
+		{"expected_sha256": "bad"}, {"project_id": "bad"}, {"extra": "unknown"},
+		{"source": nil}, {"source": map[string]any{"kind": "project_file", "file_id": "file"}},
+		{"source": map[string]any{"kind": "project_file", "revision_id": "r", "task_id": "task"}},
+		{"source": map[string]any{"kind": "speech_output", "task_id": "../task", "output_name": "take.wav"}},
+		{"source": map[string]any{"kind": "speech_output", "task_id": "task", "output_name": "take.wav", "file_id": "file"}},
+		{"source": map[string]any{"kind": "external", "revision_id": "r"}},
+	} {
+		args := musicBindArgs()
+		for key, value := range patch {
+			args[key] = value
+		}
+		for _, tool := range tools {
+			values := args
+			if tool.Name == "music.budget" {
+				values = map[string]any{"tool": bind.Name, "arguments": args}
+			}
+			if _, _, _, err := UnwrapInvocation(tools, map[string]any{"name": tool.Name, "arguments": values}); err == nil {
+				t.Fatal("dynamic", tool.Name, patch)
+			}
+			if _, status, _ := g.CallVerified(t.Context(), tool.Name, values, p, ""); status != 400 {
+				t.Fatal("verified", tool.Name, patch, status)
+			}
+			if _, status, _ := g.call(t.Context(), tool.Name, values, nil); status != 400 {
+				t.Fatal("proxy", tool.Name, patch, status)
+			}
+		}
+	}
+	for _, bad := range []string{"required", "source", "extra"} {
+		tool := fixedMusicBindingFixture()
+		fields := tool.InputSchema["properties"].(map[string]any)
+		switch bad {
+		case "required":
+			delete(tool.InputSchema, "required")
+		case "source":
+			fields["source"].(map[string]any)["properties"] = map[string]any{"audio_url": map[string]any{"type": "string"}}
+		case "extra":
+			fields["upload_id"] = map[string]any{"type": "string"}
+		}
+		if fixedMusicDefinition(tool) {
+			t.Fatal(bad)
+		}
+	}
+}
+
 func TestMusicBindingFilename(t *testing.T) {
-	fixed := "vfa1_" + desktopArtifactID()
-	args := map[string]any{"artifact_id": fixed}
+	args := musicBindArgs()
+	delete(args, "filename")
 	quote := map[string]any{"tool": "music.audio.bind", "arguments": args}
 	check := func(want bool) {
 		t.Helper()
@@ -67,11 +130,12 @@ func TestMusicBindingFilename(t *testing.T) {
 	}
 	args["source"] = map[string]any{"filename": filename}
 	check(false)
-	args["source"] = map[string]any{"kind": "speech_output", "output_name": "voice.wav"}
+	args["source"] = map[string]any{"kind": "speech_output", "task_id": "speech_1", "output_name": "voice.wav"}
 	check(true)
-	args["source"] = map[string]any{"kind": "speech_output", "output_name": "../voice.wav"}
+	args["source"] = map[string]any{"kind": "speech_output", "task_id": "speech_1", "output_name": "../voice.wav"}
 	check(false)
-	delete(args, "source")
+	args["source"] = map[string]any{"kind": "project_file", "revision_id": "rev_1", "file_id": "file_1"}
+	check(true)
 	quote["filename"] = filename
 	if validMusicArguments("music.budget", quote) {
 		t.Fatal("unexpected outer filename")

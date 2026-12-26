@@ -6,10 +6,13 @@ import (
 	"maps"
 	"mime"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
 const MusicGenerateTimeout = 65 * time.Minute
@@ -33,9 +36,8 @@ func musicTool(name string) bool {
 	return !strings.HasPrefix(name, "speech.") && audioToolAllowed(name)
 }
 
-// An old Music3 operator can return inline WAV data. Reject its registration
-// even when the caller omits the flag, including alternate schema branches.
-func music3SchemaSafe(node any, depth int) bool {
+// Check alternate schema branches too, even if the caller omits the flag.
+func musicSchemaSafe(node any, depth int) bool {
 	if depth > 64 {
 		return false
 	}
@@ -48,13 +50,13 @@ func music3SchemaSafe(node any, depth int) bool {
 			}
 		}
 		for _, child := range v {
-			if !music3SchemaSafe(child, depth+1) {
+			if !musicSchemaSafe(child, depth+1) {
 				return false
 			}
 		}
 	case []any:
 		for _, child := range v {
-			if !music3SchemaSafe(child, depth+1) {
+			if !musicSchemaSafe(child, depth+1) {
 				return false
 			}
 		}
@@ -64,14 +66,42 @@ func music3SchemaSafe(node any, depth int) bool {
 
 func fixedMusicDefinition(tool ToolDefinition) bool {
 	if tool.Name == "music3.generate" {
-		return music3SchemaSafe(tool.InputSchema, 0)
+		return musicSchemaSafe(tool.InputSchema, 0)
 	}
 	// Older registrations returned a native track even for a fixed WAV input.
 	if tool.Name != "music.audio.bind" {
 		return true
 	}
 	fields, _ := tool.InputSchema["properties"].(map[string]any)
-	return operatorArtifactSchema(fields["artifact_id"])
+	if tool.InputSchema["type"] != "object" || len(fields) != 5 ||
+		!schemaStringSet(tool.InputSchema["required"], "project_id", "filename", "expected_sha256", "source", "artifact_id") {
+		return false
+	}
+	for _, key := range []string{"project_id", "filename", "expected_sha256"} {
+		field, _ := fields[key].(map[string]any)
+		if field["type"] != "string" {
+			return false
+		}
+	}
+	source, _ := fields["source"].(map[string]any)
+	return source["type"] == "object" && operatorArtifactSchema(fields["artifact_id"]) && musicSchemaSafe(source, 0)
+}
+
+// Music's project_audio accepts service identifiers as well as UUIDs.
+var musicSourceID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+func validMusicSource(source map[string]any) bool {
+	valid := func(key string) bool {
+		id, _ := source[key].(string)
+		return musicSourceID.MatchString(strings.TrimSpace(id))
+	}
+	switch source["kind"] {
+	case "project_file":
+		return valid("revision_id") && (len(source) == 2 || len(source) == 3 && valid("file_id"))
+	case "speech_output":
+		return len(source) == 3 && valid("task_id") && musicWAVLabel(source["output_name"])
+	}
+	return false
 }
 
 func musicWAVLabel(value any) bool {
@@ -92,10 +122,11 @@ func validMusicArguments(name string, args map[string]any) bool {
 	}
 	if name == "music.audio.bind" {
 		id, _ := args["artifact_id"].(string)
-		if !validMediaID(id) || !musicWAVLabel(args["filename"]) {
-			return false
-		}
-		if source, ok := args["source"].(map[string]any); ok && source["kind"] == "speech_output" && !musicWAVLabel(source["output_name"]) {
+		pid, _ := args["project_id"].(string)
+		digest, _ := args["expected_sha256"].(string)
+		source, _ := args["source"].(map[string]any)
+		if len(args) != 5 || !project.ValidID(pid) || !validMediaID(id) || !musicWAVLabel(args["filename"]) ||
+			!projectTransferSHA(strings.ToLower(strings.TrimSpace(digest))) || !validMusicSource(source) {
 			return false
 		}
 		// The binding schema requires a WAV basename. Only exempt this exact
