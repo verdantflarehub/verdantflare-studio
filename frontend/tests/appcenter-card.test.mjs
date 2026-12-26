@@ -10,6 +10,7 @@ async function component(name) {
   const file = new URL(`../src/app-center/${name}.vue`, import.meta.url)
   const { descriptor } = parse(await readFile(file, 'utf8'), { filename: file.pathname })
   let source = compileScript(descriptor, { id: name, inlineTemplate: true }).content
+  source = source.replace("import AppUpdateLog from './AppUpdateLog.vue'", "const AppUpdateLog = () => null")
   source = source.replace(/import AppIcon from '\.\/AppIcon.vue'/, 'const AppIcon = () => null')
   source = source.replace(/from (['"])([^'"]+)\1/g, (match, _quote, path) => {
     if (path === 'vue') return `from '${import.meta.resolve('vue')}'`
@@ -121,12 +122,13 @@ test('card menu dispatches v2 actions, supports focus navigation, denies stale a
     const key = value => ({ key: value, preventDefault() {}, stopPropagation() {} })
     menu().props.onKeydown(key('ArrowDown'))
     assert.equal(document.activeElement, menu().querySelectorAll()[1])
-    menu().querySelectorAll()[1].props.onClick()
+    assert.equal(menu().querySelectorAll()[0].textContent, '日志')
+    menu().querySelectorAll()[2].props.onClick()
     assert.deepEqual(emitted, [], 'disabled remove never emits a command')
     menu().props.onKeydown(key('Escape')); await nextTick()
     assert.equal(menuOpen.value, false); assert.equal(document.activeElement, trigger())
     await trigger().props.onClick(); await nextTick()
-    menu().querySelectorAll()[0].props.onClick(); await nextTick()
+    menu().querySelectorAll()[1].props.onClick(); await nextTick()
     assert.deepEqual(emitted, [['example', 'stop']])
     assert.equal(menuOpen.value, false)
     assert.equal(document.activeElement, trigger())
@@ -134,8 +136,8 @@ test('card menu dispatches v2 actions, supports focus navigation, denies stale a
     assert.equal(find(root, node => node.props.class?.includes('status')).textContent, '运行中', 'stale snapshot keeps last known card status instead of 待刷新')
     assert.equal(find(root, node => node.tag === 'button' && node.text === '打开').props.disabled, false, 'stale snapshot keeps primary open clickable to refresh-then-open')
     await trigger().props.onClick(); await nextTick()
-    assert.ok(menu().querySelectorAll().every(node => node.props['aria-disabled'] === true))
-    menu().querySelectorAll()[0].props.onClick()
+    assert.ok(menu().querySelectorAll().slice(1).every(node => node.props['aria-disabled'] === true))
+    menu().querySelectorAll()[1].props.onClick()
     assert.equal(emitted.length, 1)
     for (const listener of listeners.get('pointerdown')) listener({ target: new Element('outside') })
     await nextTick(); assert.equal(menuOpen.value, false)
@@ -148,6 +150,13 @@ test('card menu dispatches v2 actions, supports focus navigation, denies stale a
     assert.equal(openBtn.props.disabled, false, 'stopped app keeps primary open enabled for interstitial')
     find(root, node => node.tag === 'button' && node.text === '启动').props.onClick()
     assert.deepEqual(emitted[1], ['example', 'start'])
+    card.value.actions = [action('open', 'primary')]
+    await nextTick()
+    await trigger().props.onClick(); await nextTick()
+    assert.equal(menu().querySelectorAll().length, 1)
+    menu().querySelectorAll()[0].props.onClick(); await nextTick()
+    assert.equal(menuOpen.value, false)
+    assert.equal(emitted.length, 2, 'reading logs sends no lifecycle command')
   } finally {
     app.unmount()
     assert.ok([...listeners.values()].every(set => set.size === 0))

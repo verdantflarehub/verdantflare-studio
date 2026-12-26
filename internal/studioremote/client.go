@@ -32,6 +32,7 @@ var apiDetail = regexp.MustCompile(`^/api/(apps/[a-z0-9-]+|installations/[0-9a-f
 var contentCapabilityPath = regexp.MustCompile(`^/studio/dashboards/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/capabilities/artifact\.read$`)
 var stableMediaPath = regexp.MustCompile(`^/studio/media/[a-f0-9]{64}/[a-f0-9]{64}/(?:original-v1|thumbnail-(?:320|640)-v(?:1|2)|poster-(?:320|640)-v1)$`)
 var contentHandlePath = regexp.MustCompile(`^/studio/dashboards/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/content/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+var appLogPath = regexp.MustCompile(`^/studio/appcenter/v2/logs/[a-z0-9][a-z0-9-]{0,62}$`)
 var appSnapshotPath = regexp.MustCompile(`^/studio/appcenter/v1/apps/[a-z0-9][a-z0-9-]{0,62}/snapshot$`)
 
 type Response struct {
@@ -83,7 +84,7 @@ func Allowed(method, path string) bool {
 		"/studio/appcenter/v2/open", "/studio/appcenter/v2/refresh", "/studio/appcenter/v2/commands", "/studio/appcenter/v2/database-repair":
 		return method == "POST"
 	}
-	if appSnapshotPath.MatchString(path) {
+	if appSnapshotPath.MatchString(path) || appLogPath.MatchString(path) {
 		return method == "GET"
 	}
 	switch path {

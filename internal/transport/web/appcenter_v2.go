@@ -36,6 +36,22 @@ func (s *Server) serveAppCenterV2(c *gin.Context, token string, service AppCente
 		return
 	}
 	req := c.Request
+	if c.FullPath() == "/studio/appcenter/v2/logs/:app_id" {
+		appID := c.Param("app_id")
+		if !webAppSnapshotIDPattern.MatchString(appID) || req.ContentLength != 0 || len(req.TransferEncoding) > 0 {
+			fail(400, "INVALID_APPCENTER_REQUEST")
+			return
+		}
+		logs, ok := service.(interface {
+			UpdateLog(context.Context, string, string) application.Result
+		})
+		if !ok {
+			fail(503, "APPCENTER_DEPENDENCY_UNAVAILABLE")
+			return
+		}
+		writeV2JSON(c, logs.UpdateLog(req.Context(), token, appID), fail)
+		return
+	}
 	switch req.URL.Path {
 	case "/studio/appcenter/v2/database-access", "/studio/appcenter/v2/database-repair":
 		if s.databaseAccess == nil {

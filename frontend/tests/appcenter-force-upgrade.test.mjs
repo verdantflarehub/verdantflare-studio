@@ -13,6 +13,7 @@ async function component(name) {
   const file = new URL(`../src/app-center/${name}.vue`, import.meta.url)
   const { descriptor } = parse(await readFile(file, 'utf8'), { filename: file.pathname })
   let source = compileScript(descriptor, { id: name, inlineTemplate: true }).content
+  source = source.replace("import AppUpdateLog from './AppUpdateLog.vue'", "const AppUpdateLog = () => null")
   source = source.replace(/import AppIcon from '\.\/AppIcon.vue'/, 'const AppIcon = () => null')
   source = source.replace(/from (['"])([^'"]+)\1/g, (match, _quote, path) => {
     if (path === 'vue') return `from '${import.meta.resolve('vue')}'`
@@ -135,7 +136,7 @@ test('a running app can have a rejected upgrade without treating other conflicts
   assert.equal(upgradeBlocked(card, false), null)
 })
 
-test('card shows the blocked state and dispatches the force action from its menu', async () => {
+test('card keeps running status after failed upgrade and dispatches the force action from its menu', async () => {
   const originalDocument = globalThis.document
   globalThis.document = { activeElement: null, addEventListener() {}, removeEventListener() {} }
   const AppCard = await component('AppCard')
@@ -151,7 +152,7 @@ test('card shows the blocked state and dispatches the force action from its menu
   const app = renderer.createApp({ setup: () => () => h(AppCard, { card, stale: false, menuOpen: true, onMenu() {}, onAction: (_card, kind) => emitted.push(kind) }) })
   try {
     app.mount(root)
-    assert.equal(find(root, node => node.props.class === 'status blocked').textContent, '升级被在途任务阻止（6 笔）')
+    assert.equal(find(root, node => node.props.class === 'status running').textContent, '运行中')
     const force = find(root, node => node.props.role === 'menuitem' && node.textContent.startsWith('强制升级'))
     assert.match(String(force.props.class), /danger/)
     force.props.onClick()
