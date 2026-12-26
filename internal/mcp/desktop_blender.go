@@ -82,7 +82,7 @@ func NewDesktopBlender(g *Gateway, c *desktopconnection.CredentialConsumer, p De
 }
 
 func blenderToolAllowed(name string) bool {
-	return name == "blender.instances" || name == "blender.tools" || name == "blender.call"
+	return name == "blender.instances" || name == "blender.tools" || name == "blender.call" || name == blenderBudget
 }
 
 func (d *DesktopBlender) arguments(name string, raw []byte) (map[string]any, error) {
@@ -101,8 +101,8 @@ func (d *DesktopBlender) identity(ctx context.Context, resolve DesktopArtifactId
 }
 
 func (d *DesktopBlender) Tools() []ToolDefinition {
-	tools := make([]ToolDefinition, 0, 3)
-	for _, name := range []string{"blender.call", "blender.instances", "blender.tools"} {
+	tools := make([]ToolDefinition, 0, 4)
+	for _, name := range []string{blenderBudget, "blender.call", "blender.instances", "blender.tools"} {
 		b, _ := json.Marshal(d.definitions[name])
 		var tool ToolDefinition
 		_ = json.Unmarshal(b, &tool)
@@ -217,10 +217,10 @@ func (d *DesktopBlender) directory(ctx context.Context, resolve DesktopArtifactI
 	var result struct {
 		Tools []ToolDefinition `json:"tools"`
 	}
-	if json.Unmarshal(b, &result) != nil || len(result.Tools) != len(desktopBlenderNames) {
+	if json.Unmarshal(b, &result) != nil || blenderCatalogNames(len(result.Tools)) == nil {
 		return nil, project.ErrDependency
 	}
-	tools, hash, err := desktopNamedDefinitions(ServiceRegistration{Domain: "blender", Version: d.policy.Version, Tools: result.Tools}, "blender", desktopBlenderNames)
+	tools, hash, err := desktopNamedDefinitions(ServiceRegistration{Domain: "blender", Version: d.policy.Version, Tools: result.Tools}, "blender", blenderCatalogNames(len(result.Tools)))
 	if err != nil || hash != d.policy.ToolsSHA256 {
 		return nil, project.ErrDependency
 	}
@@ -235,6 +235,14 @@ func (d *DesktopBlender) Call(ctx context.Context, resolve DesktopArtifactIdenti
 	a, err := d.identity(ctx, resolve, nil)
 	if err != nil {
 		return nil, 403, err
+	}
+	quote := name == blenderBudget
+	quoteTarget, _ := args["tool"].(string)
+	if quote {
+		if quoteTarget == "blender.instances" {
+			return desktopBlenderResult(BlenderDiscoveryQuote(quoteTarget, ""))
+		}
+		args = args["arguments"].(map[string]any)
 	}
 	if name == "blender.instances" {
 		b, status, err := d.exchange(ctx, resolve, a, "/internal/instances", nil)
@@ -272,11 +280,18 @@ func (d *DesktopBlender) Call(ctx context.Context, resolve DesktopArtifactIdenti
 	if err != nil {
 		return nil, 503, err
 	}
+	if quote && quoteTarget == "blender.tools" {
+		return desktopBlenderResult(BlenderDiscoveryQuote(quoteTarget, alias))
+	}
 	if name == "blender.tools" {
 		return desktopBlenderResult(map[string]any{"instance_alias": alias, "tools": tools})
 	}
 	originalName := args["tool_name"].(string)
 	original, _ := json.Marshal(args["arguments"])
+	if quote {
+		original, _ = json.Marshal(map[string]any{"tool": originalName, "arguments": args["arguments"]})
+		originalName = blenderBudget
+	}
 	var definition ToolDefinition
 	for _, tool := range tools {
 		if tool.Name == originalName {
@@ -299,6 +314,12 @@ func (d *DesktopBlender) Call(ctx context.Context, resolve DesktopArtifactIdenti
 	result, status, err := d.rpc(ctx, resolve, a, alias, "tools/call", map[string]any{"name": originalName, "arguments": json.RawMessage(original)})
 	if err != nil {
 		return nil, status, err
+	}
+	if quote {
+		result, err = BlenderQuoteResult(result, args["tool_name"].(string), alias)
+		if err != nil {
+			return nil, 502, err
+		}
 	}
 	if _, err = decodeDesktopImageResult(result); err != nil {
 		return nil, 502, err

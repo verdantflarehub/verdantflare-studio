@@ -203,6 +203,19 @@ func (s *Server) callBlenderBridge(c *gin.Context, request mcprpc.Request, princ
 		}
 		return envelope["result"], 200, nil
 	}
+	quote := name == "blender.budget"
+	quoteTarget, _ := args["tool"].(string)
+	if quote {
+		if quoteTarget == "blender.instances" {
+			if code, err := guard(); err != nil {
+				reject(code, err.Error())
+				return
+			}
+			blenderBridgeResult(c, request, mcp.BlenderDiscoveryQuote(quoteTarget, ""))
+			return
+		}
+		args = args["arguments"].(map[string]any)
+	}
 	if name == "blender.instances" {
 		body, code, err := exchange("/internal/instances", nil)
 		if err != nil {
@@ -264,12 +277,20 @@ func (s *Server) callBlenderBridge(c *gin.Context, request mcprpc.Request, princ
 		reject(502, "Invalid Blender tool directory")
 		return
 	}
+	if quote && quoteTarget == "blender.tools" {
+		blenderBridgeResult(c, request, mcp.BlenderDiscoveryQuote(quoteTarget, alias))
+		return
+	}
 	if name == "blender.tools" {
 		blenderBridgeResult(c, request, map[string]any{"instance_alias": alias, "tools": tools})
 		return
 	}
 	originalName := args["tool_name"].(string)
 	original := mustBridgeJSON(args["arguments"])
+	if quote {
+		original = mustBridgeJSON(map[string]any{"tool": originalName, "arguments": args["arguments"]})
+		originalName = "blender.budget"
+	}
 	if mcp.BlenderBridgeOriginalArguments(tools, originalName, original) != nil {
 		mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Invalid Blender instance tool parameters")
 		return
@@ -278,6 +299,13 @@ func (s *Server) callBlenderBridge(c *gin.Context, request mcprpc.Request, princ
 	if err != nil {
 		reject(code, err.Error())
 		return
+	}
+	if quote {
+		result, err = mcp.BlenderQuoteResult(result, args["tool_name"].(string), alias)
+		if err != nil {
+			reject(502, "Invalid Blender quote")
+			return
+		}
 	}
 	var resultShape struct {
 		Content []json.RawMessage `json:"content"`
