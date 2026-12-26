@@ -26,16 +26,9 @@ var memberOrder = regexp.MustCompile(`^video_order_[0-9a-f]{32}$`)
 // CopyMemberFilm writes to private staging only. The caller rechecks the
 // Video receipt and browser session before releasing any bytes.
 func (g *Gateway) CopyMemberFilm(ctx context.Context, p project.Principal, task string, film MemberFilm, dst io.Writer) error {
-	src := project.Source{Kind: "task_output", ServiceID: "video", ProjectID: film.Project, RunID: film.Source.RunID, TaskID: film.Source.TaskID}
-	if !p.Valid() || !videoReferenceTask.MatchString(task) || film.Task != task || film.Source != src || !(memberOrder.MatchString(src.RunID) || src.RunID == task) || !projectTransferSHA(film.SHA) || film.Size < 1 || film.Size > 1<<30 {
-		return project.ErrForbidden
-	}
-	v, err := g.resolveMediaID(ctx, p, film.Project, film.Fixed)
+	v, err := g.memberVersion(ctx, p, task, film)
 	if err != nil {
 		return err
-	}
-	if v.Source != src || v.Size != film.Size || v.SHA256 != film.SHA || v.MIME != "video/mp4" {
-		return project.ErrForbidden
 	}
 	q := url.Values{"store_id": {v.StoreID}, "artifact_id": {v.ArtifactID}}
 	resp, status, err := g.transfer(ctx, p, "GET", "/v2/artifacts/"+v.VersionID+"/content", q.Encode(), nil, 0, "", "")
@@ -55,4 +48,20 @@ func (g *Gateway) CopyMemberFilm(ctx context.Context, p project.Principal, task 
 		return project.ErrDependency
 	}
 	return nil
+}
+
+func (g *Gateway) memberVersion(ctx context.Context, p project.Principal, task string, film MemberFilm) (project.ContentVersion, error) {
+	src := project.Source{Kind: "task_output", ServiceID: "video", ProjectID: film.Project, RunID: film.Source.RunID, TaskID: film.Source.TaskID}
+	if !p.Valid() || !videoReferenceTask.MatchString(task) || film.Task != task || film.Source != src || !(memberOrder.MatchString(src.RunID) || src.RunID == task) || !projectTransferSHA(film.SHA) || film.Size < 1 || film.Size > 1<<30 {
+		return project.ContentVersion{}, project.ErrForbidden
+	}
+	v, err := g.resolveMediaID(ctx, p, film.Project, film.Fixed)
+	if err != nil {
+		return project.ContentVersion{}, err
+	}
+	if v.Source != src || v.Size != film.Size || v.SHA256 != film.SHA || v.MIME != "video/mp4" {
+		return project.ContentVersion{}, project.ErrForbidden
+	}
+
+	return v, nil
 }

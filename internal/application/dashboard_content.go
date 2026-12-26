@@ -28,6 +28,7 @@ type DashboardContentGateway interface {
 }
 
 type DashboardContentInput struct {
+	VideoTask      string             `json:"-"`
 	MusicTask      string             `json:"-"`
 	TelaTask       string             `json:"-"`
 	TelaRole       string             `json:"-"`
@@ -47,6 +48,22 @@ func DecodeDashboardContent(body io.Reader) (DashboardContentInput, error) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil {
 		return in, dashboard.ErrDenied
+	}
+	if _, ok := fields["video_task_id"]; ok {
+		var req struct {
+			Mode    string `json:"mode"`
+			ID      string `json:"artifact_id"`
+			Project string `json:"project_id"`
+			Task    string `json:"video_task_id"`
+		}
+		if len(fields) != 4 || strictjson.Decode(bytes.NewReader(raw), 4096, &req) != nil {
+			return in, dashboard.ErrDenied
+		}
+		in = DashboardContentInput{Mode: req.Mode, MediaID: req.ID, VideoTask: req.Task, Access: project.Access{ProjectID: req.Project}}
+		if !in.validVideoMedia() {
+			return in, dashboard.ErrDenied
+		}
+		return in, nil
 	}
 	if _, ok := fields["music_task_id"]; ok {
 		var req struct {
@@ -170,6 +187,9 @@ func contentFailure(status int, requestID string) Result {
 var contentHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func (d *Dashboards) ReadContent(ctx context.Context, token, sessionID string, in DashboardContentInput, gateway DashboardContentGateway) Result {
+	if in.VideoTask != "" {
+		return d.readVideoMedia(ctx, token, sessionID, in, gateway)
+	}
 	if in.MusicTask != "" {
 		return d.readMusicMedia(ctx, token, sessionID, in, gateway)
 	}
@@ -193,7 +213,7 @@ func (d *Dashboards) ReadContent(ctx context.Context, token, sessionID string, i
 	if result.Status != 200 {
 		return result
 	}
-	if launch.AppID == "tela" || launch.AppID == "photocraft" || launch.AppID == "music-mcp" {
+	if launch.AppID == "tela" || launch.AppID == "photocraft" || launch.AppID == "music-mcp" || launch.AppID == "video-mcp" {
 		return contentFailure(403, result.RequestID)
 	}
 	if gateway == nil {
@@ -311,7 +331,13 @@ func (d *Dashboards) DownloadContent(ctx context.Context, token, sessionID, hand
 	}
 	var resp *http.Response
 	var status int
-	if launch.AppID == "music-mcp" || item.MusicTask != "" {
+	if launch.AppID == "video-mcp" || item.VideoTask != "" {
+		reader, ok := gateway.(videoMediaReader)
+		if !ok || launch.AppID != "video-mcp" || item.VideoTask == "" {
+			return nil, contentFailure(403, result.RequestID)
+		}
+		resp, status, err = reader.DownloadVideoMedia(ctx, p, a.ProjectID, item.VideoTask, v)
+	} else if launch.AppID == "music-mcp" || item.MusicTask != "" {
 		reader, ok := gateway.(musicMediaReader)
 		if !ok || launch.AppID != "music-mcp" || item.MusicTask == "" {
 			return nil, contentFailure(403, result.RequestID)
