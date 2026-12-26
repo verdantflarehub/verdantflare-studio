@@ -209,20 +209,10 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 	if !available(name) {
 		return "", nil, nil, errLite
 	}
-	if name == "tryon.budget" || name == "photocraft.budget" {
-		target, _ := inner["tool"].(string)
-		if target == name || !strings.HasPrefix(target, strings.TrimSuffix(name, "budget")) {
-			return "", nil, nil, errLite
-		}
+	if !BudgetTargetVisible(tools, name, inner) {
+		return "", nil, nil, ErrBudgetTargetNotFound
 	}
-	if name == "tryon.budget" || name == "photocraft.budget" ||
-		name == "music.budget" && inner["tool"] == "music.audio.bind" ||
-		name == "music3.budget" && inner["tool"] == "music3.generate" {
-		target, _ := inner["tool"].(string)
-		if !available(target) {
-			return "", nil, nil, errLite
-		}
-	}
+	inner = canonicalBudgetArgs(name, inner)
 	if !validWorldMediaArguments(name, inner) || !validSpeechArguments(name, inner) ||
 		!validImageArguments(name, inner) || !validVideoArguments(name, inner) ||
 		!validMusicArguments(name, inner) || !validPhotoArguments(name, inner) ||

@@ -308,3 +308,30 @@ func checkOperatorBudgetDispatch(t *testing.T, target string) {
 		t.Fatal(sent.Load(), opens.Load())
 	}
 }
+
+func TestBudgetTargetVisibleInCallerDirectory(t *testing.T) {
+	for _, tc := range []struct{ quote, target, registered string }{
+		{"image.budget", "image.create", "image.create"},
+		{"project.budget", "project.workspace.list", "project.list"},
+		{"world.budget", "asset.library.list", "world.list"},
+		{"music.budget", "voice.train", "music.voice.train"},
+		{"resources.budget", "resources.repair_app_database", "resources.repair_app_database"},
+	} {
+		args := map[string]any{"tool": tc.target, "arguments": map[string]any{}}
+		outer := map[string]any{"name": tc.quote, "arguments": args}
+		tools := []ToolDefinition{{Name: tc.quote}}
+		if _, _, _, err := UnwrapInvocation(tools, outer); err == nil {
+			t.Fatal("unlisted target", tc.target)
+		}
+		tools = append(tools, ToolDefinition{Name: tc.registered})
+		name, inner, _, err := UnwrapInvocation(tools, outer)
+		if err != nil || name != tc.quote || inner["tool"] != tc.registered || args["tool"] != tc.target {
+			t.Fatal(tc.target, err)
+		}
+		for _, other := range []string{tc.quote, "video.create", "image.import_prepare"} {
+			if BudgetTargetVisible(append(tools, ToolDefinition{Name: other}), tc.quote, map[string]any{"tool": other}) {
+				t.Fatal(tc.quote, other)
+			}
+		}
+	}
+}

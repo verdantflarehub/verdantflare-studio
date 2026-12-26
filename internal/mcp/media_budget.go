@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"time"
 
@@ -118,4 +119,43 @@ func (g *Gateway) budgetWriteAccess(ctx context.Context, p project.Principal, id
 		return 503, project.ErrDependency
 	}
 	return 200, nil
+}
+
+// Resolve the same target spelling for visibility, argument checks and
+// downstream dispatch. Never rewrite or discard other caller fields.
+func canonicalBudgetArgs(name string, args map[string]any) map[string]any {
+	target, _ := args["tool"].(string)
+	var registered string
+	switch name {
+	case "world.budget", "project.budget":
+		registered = registeredBusinessName(target)
+	case "music.budget":
+		registered = musicRenames[target]
+	}
+	if registered == "" || registered == target {
+		return args
+	}
+	out := maps.Clone(args)
+	out["tool"] = registered
+	return out
+}
+
+var ErrBudgetTargetNotFound = errors.New("tool_not_found")
+
+// BudgetTargetVisible checks the caller's directory before resolving a route.
+// The gateway still checks owner, release binding and project permissions.
+func BudgetTargetVisible(tools []ToolDefinition, name string, args map[string]any) bool {
+	if !strings.HasSuffix(name, ".budget") {
+		return true
+	}
+	target, _ := canonicalBudgetArgs(name, args)["tool"].(string)
+	if strings.HasSuffix(target, ".budget") || !strings.HasPrefix(target, strings.TrimSuffix(name, "budget")) || !siteBusinessTool(target) {
+		return false
+	}
+	for _, tool := range tools {
+		if tool.Name == target && fixedBusinessDefinition(tool) {
+			return true
+		}
+	}
+	return false
 }

@@ -347,6 +347,7 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	if privateTelaTool(name) {
 		return nil, 404, errors.New("tool not registered")
 	}
+	args = canonicalBudgetArgs(name, args)
 	if !validWorldMediaArguments(name, args) {
 		return nil, 400, errors.New("invalid World media arguments")
 	}
@@ -559,6 +560,7 @@ func (g *Gateway) callPinned(ctx context.Context, name string, args map[string]a
 // credential is supplied only by the verified multi-domain Music consumer.
 // It is never taken from tool parameters or caller headers.
 func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args map[string]any, headers map[string]string, expectedVersion, expectedDefinition, credential string) (any, int, error) {
+	args = canonicalBudgetArgs(name, args)
 	if !validWorldMediaArguments(name, args) {
 		return nil, 400, errors.New("invalid World media arguments")
 	}
@@ -631,18 +633,6 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		}
 		headers["X-Project-Id"] = pid
 	} else if mediaBudgetTool(name) {
-		if name == "music.budget" && len(args) == 2 {
-			// The Music service quotes the registered public name, including
-			// when a caller supplied a legacy operation name.
-			if target, ok := args["tool"].(string); ok && musicRenames[target] != "" {
-				args = map[string]any{"tool": musicRenames[target], "arguments": args["arguments"]}
-			}
-		}
-		if name == "project.budget" && len(args) == 2 {
-			if target, ok := args["tool"].(string); ok && args["arguments"] != nil {
-				args = map[string]any{"tool": registeredBusinessName(target), "arguments": args["arguments"]}
-			}
-		}
 		pid, status, err := mediaBudgetProject(routes, route, name, args, headers["X-Project-Id"])
 		if err != nil {
 			return nil, status, err

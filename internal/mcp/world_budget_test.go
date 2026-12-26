@@ -42,6 +42,7 @@ func TestWorldBudgetDispatch(t *testing.T) {
 		status       int
 	}{
 		{"world.register", map[string]any{"source_project_id": pid}, "", pid, 200},
+		{"asset.library.register", map[string]any{"source_project_id": pid}, "", pid, 200},
 		{"world.register", map[string]any{"source_draft_id": id()}, "", "", 200},
 		{"world.register", map[string]any{"source_project_id": pid}, id(), "", 400},
 		{"world.register", map[string]any{"source_project_id": pid, "source_draft_id": id()}, "", "", 400},
@@ -55,6 +56,9 @@ func TestWorldBudgetDispatch(t *testing.T) {
 		{"world.stage.open", map[string]any{"project_id": pid}, "", "", 404},
 	} {
 		wantProject, wantTarget = tc.want, tc.target
+		if tc.target == "asset.library.register" {
+			wantTarget = "world.register"
+		}
 		before := calls
 		_, status, err := g.CallVerified(t.Context(), "world.budget", map[string]any{"tool": tc.target, "arguments": tc.args}, p, tc.header)
 		if status != tc.status || status == 200 && calls != before+1 || status != 200 && calls != before {

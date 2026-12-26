@@ -136,6 +136,10 @@ func (s *Server) mcpHandler(c *gin.Context) {
 				expectation, _ = pre.(map[string]any)
 			}
 			name, args, raw, e = mcp.UnwrapInvocation(catalog, args)
+			if e == mcp.ErrBudgetTargetNotFound {
+				mcprpc.Reject(c.Writer, c.Request, request, 404, -32602, e.Error())
+				return
+			}
 			if e == mcp.ErrNatureFrame || e == mcp.ErrInvalidMediaArguments {
 				mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, e.Error())
 				return
@@ -159,11 +163,16 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		}
 		if actor != nil {
 			found := false
-			for _, tool := range directoryTools() {
+			visible := directoryTools()
+			for _, tool := range visible {
 				if name == tool.Name {
 					found = true
 					break
 				}
+			}
+			if found && !mcp.BudgetTargetVisible(visible, name, args) {
+				mcprpc.Reject(c.Writer, c.Request, request, 404, -32602, mcp.ErrBudgetTargetNotFound.Error())
+				return
 			}
 			if !found {
 				mcprpc.Reject(c.Writer, c.Request, request, 403, -32602, "Tool unavailable")
