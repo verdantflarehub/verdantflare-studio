@@ -11,7 +11,7 @@ import (
 )
 
 func privateTelaTool(name string) bool {
-	return strings.HasPrefix(name, "video.tela.") || strings.HasPrefix(name, "tela.") && !publicTelaTool(name)
+	return strings.HasPrefix(name, "video.tela.") || strings.HasPrefix(name, "tela.") && !publicTelaTool(name) && name != "tela.budget"
 }
 func publicTelaTool(name string) bool { return name == "tela.render" || name == "tela.status" }
 

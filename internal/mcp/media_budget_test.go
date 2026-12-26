@@ -113,3 +113,72 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 		})
 	}
 }
+
+func TestOperatorBudgetNestedScope(t *testing.T) {
+	for _, target := range strings.Fields("imagesr.upscale imagemoss.generate facefusion.swap videoh3.generate videolipsync.sync h3charswap.swap h3motion.transfer tela.render music3.generate acestep.generate yue2.generate uvr5.separate rvc.convert indextts2.synthesize cosyvoice3.synthesize world3dgs.reconstruct worldcapture.reconstruct worldmirror.reconstruct worlddlss5.enhance") {
+		prefix, _, _ := strings.Cut(target, ".")
+		name := prefix + ".budget"
+		if !Managed(name) || privateTelaTool(name) {
+			t.Fatal(name)
+		}
+		pid := uuid.Must(uuid.NewV7()).String()
+		route := resolvedToolRoute{ownerKey: prefix, tool: ToolDefinition{Name: target, InputSchema: map[string]any{"properties": map[string]any{"project_id": map[string]any{"type": "string"}}, "required": []string{"project_id"}}}}
+		routes := map[string]resolvedToolRoute{target: route}
+		args := map[string]any{"tool": target, "arguments": map[string]any{"project_id": pid}}
+		if got, status, err := mediaBudgetProject(routes, route, name, args, ""); status != 200 || got != pid || err != nil {
+			t.Fatal(name, status, err)
+		}
+		if _, status, _ := mediaBudgetProject(routes, route, name, args, "other"); status == 200 {
+			t.Fatal("scope mismatch", name)
+		}
+		other := route
+		other.ownerKey = "other"
+		if _, status, _ := mediaBudgetProject(routes, other, name, args, ""); status == 200 {
+			t.Fatal("cross-owner", name)
+		}
+	}
+}
+
+func TestOperatorBudgetChecksGrantBeforeDispatch(t *testing.T) {
+	snapshot := desktopSnapshotFixture()
+	p := project.Principal{SubjectID: uuid.Must(uuid.NewV7()).String(), OrganizationID: uuid.Must(uuid.NewV7()).String(), RequestID: uuid.Must(uuid.NewV7()).String()}
+	t.Setenv("STUDIO_CONTENT_SERVICE_MODE", "legacy")
+	t.Setenv("STUDIO_PROJECT_SERVICE_TOKEN", strings.Repeat("p", 32))
+	t.Setenv("STUDIO_VIDEOH3_TOKEN", "internal")
+	var sent atomic.Int32
+	var allow atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal/v1/project/open" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Request-Id", p.RequestID)
+			if !allow.Load() {
+				w.WriteHeader(403)
+				json.NewEncoder(w).Encode(map[string]string{"code": "PERMISSION_DENIED", "message": "denied", "request_id": p.RequestID})
+				return
+			}
+			json.NewEncoder(w).Encode(snapshot)
+			return
+		}
+		sent.Add(1)
+		var rpc struct{ Params struct{ Name string } }
+		if json.NewDecoder(r.Body).Decode(&rpc) != nil || rpc.Params.Name != "videoh3.budget" || r.Header.Get("X-Project-Id") != snapshot.ProjectID {
+			t.Error("unexpected operator dispatch")
+		}
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": false}})
+	}))
+	defer srv.Close()
+	g := NewGatewayWithClient(nil)
+	g.services["project"] = ServiceRegistration{Domain: "project", Endpoint: srv.URL + "/mcp"}
+	g.services["videoh3"] = ServiceRegistration{Domain: "videoh3", Endpoint: srv.URL + "/mcp", Tools: []ToolDefinition{
+		{Name: "videoh3.budget"}, {Name: "videoh3.generate", InputSchema: map[string]any{"properties": map[string]any{"project_id": map[string]any{"type": "string"}}, "required": []string{"project_id"}}}}}
+	args := map[string]any{"tool": "videoh3.generate", "arguments": map[string]any{"project_id": snapshot.ProjectID}}
+	for _, want := range []int{403, 200} {
+		allow.Store(want == 200)
+		if _, status, err := g.CallVerified(t.Context(), "videoh3.budget", args, p, ""); status != want {
+			t.Fatalf("want %d got %d: %v", want, status, err)
+		}
+	}
+	if sent.Load() != 1 {
+		t.Fatal(sent.Load())
+	}
+}

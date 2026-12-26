@@ -384,7 +384,7 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 			return nil, 400, project.ErrInvalid
 		}
 		projectID = value
-	} else if videoOperatorTool(name) {
+	} else if videoOperatorTool(name) && !operatorBudgetTool(name) {
 		id, status, err := g.videoOperatorProject(ctx, name, args, p, projectHeader)
 		if err != nil {
 			return nil, status, err
@@ -605,6 +605,18 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		pid, status, err := mediaBudgetProject(routes, route, name, args, headers["X-Project-Id"])
 		if err != nil {
 			return nil, status, err
+		}
+		if operatorBudgetTool(name) && pid != "" {
+			target, _ := args["tool"].(string)
+			if !videoOperatorTool(target) || videoOperatorSubmitTools[target] {
+				caller := project.Principal{SubjectID: headers["X-User-Id"], OrganizationID: headers["X-Organization-Id"], RequestID: headers["X-Request-Id"]}
+				if !caller.Valid() {
+					return nil, 403, project.ErrForbidden
+				}
+				if _, code, err := g.writableProject(ctx, caller, pid); err != nil {
+					return nil, code, err
+				}
+			}
 		}
 		headers["X-Project-Id"] = pid
 	}

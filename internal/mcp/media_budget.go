@@ -8,7 +8,22 @@ import (
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
+func operatorBudgetTool(name string) bool {
+	switch name {
+	case "imagesr.budget", "imagemoss.budget", "facefusion.budget",
+		"videoh3.budget", "videolipsync.budget", "h3charswap.budget", "h3motion.budget", "tela.budget",
+		"music3.budget", "acestep.budget", "yue2.budget", "uvr5.budget", "rvc.budget",
+		"indextts2.budget", "cosyvoice3.budget",
+		"world3dgs.budget", "worldcapture.budget", "worldmirror.budget", "worlddlss5.budget":
+		return true
+	}
+	return false
+}
+
 func mediaBudgetTool(name string) bool {
+	if operatorBudgetTool(name) {
+		return true
+	}
 	return name == "image.budget" || name == "video.budget" || name == "music.budget" || name == "tryon.budget" || name == "photocraft.budget" || name == "project.budget"
 }
 
@@ -24,6 +39,9 @@ func mediaBudgetProject(routes map[string]resolvedToolRoute, quote resolvedToolR
 		if current, found := musicRenames[target]; found {
 			target = current
 		}
+	}
+	if name == "tela.budget" && (!publicTelaTool(target) || !validTelaArguments(target, values)) {
+		return "", 400, project.ErrInvalid
 	}
 	op, exists := routes[target]
 	if !exists || !strings.HasPrefix(target, strings.TrimSuffix(name, "budget")) || strings.HasSuffix(target, ".budget") || op.ownerKey != quote.ownerKey || op.service.Endpoint != quote.service.Endpoint {
