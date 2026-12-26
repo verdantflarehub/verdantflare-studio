@@ -93,6 +93,9 @@ func businessMediaResult(raw json.RawMessage, name string) (map[string]any, bool
 }
 
 func projectBusinessData(name string, obj map[string]any, failed bool) bool {
+	if operatorTaskTool(name) {
+		projectOperatorTask(name, obj, failed)
+	}
 	if strings.HasPrefix(name, "world.") && name != "world.reconstruct" && name != "world.budget" {
 		return visitWorldFields(name, obj, true, 0)
 	}

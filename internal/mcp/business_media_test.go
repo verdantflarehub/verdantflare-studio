@@ -322,12 +322,27 @@ func TestSpeechOperatorDirectResult(t *testing.T) {
 func TestBusinessMediaReplies(t *testing.T) {
 	worldMediaTestEnv(t)
 	fixed := "vfa1_" + desktopArtifactID()
+	projectID, comparison := desktopArtifactID(), "vfa1_"+desktopArtifactID()
 	for _, failed := range []bool{false, true} {
 		peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			data := map[string]any{"task_id": "one", "artifact_id": fixed, "extras": []any{map[string]any{
 				"content_base64": "private", "dataUrl": "private", "file_path": "private", "chunk_index": "private",
 				"artifact_id": "art_private", "payload": "data:audio/wav;base64,private", "content_ref": map[string]string{"version_id": "private"},
 			}}}
+			var call struct{ Params struct{ Name string } }
+			if err := json.NewDecoder(r.Body).Decode(&call); err != nil {
+				t.Error(err)
+			}
+			if operatorTaskTool(call.Params.Name) {
+				data["project_id"] = projectID
+				data["status"] = "succeeded"
+				data["output_artifact_id"] = fixed
+				data["artifact_id"] = fixed
+				data["output_sha256"] = strings.Repeat("a", 64)
+				data["comparison_artifact_id"] = comparison
+				data["comparison_sha256"] = strings.Repeat("b", 64)
+				data["stage_outputs"] = map[string]string{"generation": "art_private"}
+			}
 			if failed {
 				data = map[string]any{"error": map[string]any{"code": "invalid", "audio_url": "private", "chunk": "private", "data": "private"}}
 			}
@@ -344,8 +359,19 @@ func TestBusinessMediaReplies(t *testing.T) {
 			if failed {
 				expected = "invalid"
 			}
-			if err != nil || status != 200 || strings.Contains(string(raw), "private") || strings.Count(string(raw), expected) != 2 {
+			count := 2
+			if !failed && operatorTaskTool(name) {
+				count = 4
+			}
+			if err != nil || status != 200 || strings.Contains(string(raw), "private") || strings.Count(string(raw), expected) != count {
 				t.Errorf("%s error=%v status=%d leaked=%v", name, err, status, strings.Contains(string(raw), "private"))
+			}
+			if !failed && operatorTaskTool(name) {
+				for _, args := range []map[string]any{{"task_id": "other"}, {"project_id": desktopArtifactID()}} {
+					if _, _, err := g.call(t.Context(), name, args, nil); err == nil {
+						t.Errorf("%s accepted mismatched receipt", name)
+					}
+				}
 			}
 		}
 		peer.Close()
