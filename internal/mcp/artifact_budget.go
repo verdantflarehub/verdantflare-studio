@@ -71,3 +71,42 @@ func (g *Gateway) callArtifactBudget(ctx context.Context, p project.Principal, e
 	}
 	return g.call(ctx, "artifact.budget", envelope, map[string]string{"X-Project-Id": pid, "X-World-Draft-Id": draft, "X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID})
 }
+
+const mediaBudgetRefPath = "/v2/artifacts/media/budget-ref"
+
+// A quote must check exact revision membership without recording a version read.
+func (g *Gateway) authorizeMediaRead(ctx context.Context, p project.Principal, a project.Access, id string, quote bool) (int, error) {
+	if !quote {
+		_, status, err := g.PublishedMedia(ctx, p, a, id)
+		return status, err
+	}
+	if !validMediaID(id) {
+		return 400, project.ErrInvalid
+	}
+	args := map[string]string{"artifact_id": id}
+	if a.WorldDraftID != "" {
+		if !project.ValidID(a.WorldDraftID) || !project.ValidID(a.WorldDraftRevisionID) || a.ProjectID != "" || a.RevisionID != "" {
+			return 400, project.ErrInvalid
+		}
+		args["world_draft_id"] = a.WorldDraftID
+	} else {
+		if !project.ValidID(a.ProjectID) || !project.ValidID(a.RevisionID) || a.WorldDraftRevisionID != "" {
+			return 400, project.ErrInvalid
+		}
+		args["project_id"] = a.ProjectID
+	}
+	var out struct {
+		Ref project.ContentRef `json:"content_ref"`
+	}
+	if err := g.scopedJSON(ctx, p, "artifact", "POST", mediaBudgetRefPath, a.ProjectID, a.WorldDraftID, args, &out); err != nil {
+		status, _ := desktopArtifactHTTPError(err)
+		return status, err
+	}
+	if !out.Ref.Valid() || "vfa1_"+out.Ref.VersionID != id {
+		return 503, project.ErrDependency
+	}
+	if a.WorldDraftID != "" {
+		return g.checkDraftMedia(ctx, p, a, &out.Ref)
+	}
+	return g.checkPublishedContent(ctx, p, a, out.Ref)
+}

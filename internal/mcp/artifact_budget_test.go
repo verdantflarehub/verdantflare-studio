@@ -115,3 +115,104 @@ func TestArtifactBudgetProjectPreflight(t *testing.T) {
 		}
 	}
 }
+
+func TestMediaBudgetRevision(t *testing.T) {
+	for _, scope := range []string{"project", "world_draft"} {
+		for _, scenario := range []string{"ok", "wrong-version", "denied", "old", "wrong-request"} {
+			t.Run(scope+"/"+scenario, func(t *testing.T) {
+				worldMediaTestEnv(t)
+				t.Setenv("STUDIO_ARTIFACT_SERVICE_TOKEN", strings.Repeat("a", 32))
+				id := desktopArtifactID
+				p := project.Principal{SubjectID: id(), OrganizationID: id(), RequestID: id()}
+				ref := project.ContentRef{ArtifactID: id(), VersionID: id(), StoreID: id()}
+				media := "vfa1_" + ref.VersionID
+				sid, rev := id(), id()
+				header, revision, authPath := "X-Project-Id", "revision_id", "/internal/v1/project/authorize_content"
+				if scope == "world_draft" {
+					header, revision, authPath = "X-World-Draft-Id", "world_draft_revision_id", "/internal/v1/world/authorize_draft_media"
+				}
+				var probes, auths, quotes atomic.Int32
+				peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					w.Header().Set("X-Request-Id", p.RequestID)
+					var body map[string]any
+					if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&body) != nil {
+						t.Error("invalid request")
+						return
+					}
+					switch r.URL.Path {
+					case mediaBudgetRefPath:
+						probes.Add(1)
+						if len(body) != 2 || body["artifact_id"] != media || body[scope+"_id"] != sid || r.Header.Get(header) != sid {
+							t.Error("scope")
+						}
+						out := ref
+						if scenario == "wrong-version" {
+							out.VersionID = id()
+						}
+						if scenario == "wrong-request" {
+							w.Header().Set("X-Request-Id", id())
+						}
+						if scenario == "old" {
+							http.NotFound(w, r)
+							return
+						}
+						json.NewEncoder(w).Encode(map[string]any{"content_ref": out})
+					case authPath:
+						auths.Add(1)
+						b, _ := json.Marshal(body)
+						for _, want := range []string{rev, sid, ref.StoreID, ref.VersionID, ref.ArtifactID} {
+							if !strings.Contains(string(b), want) {
+								t.Error("missing revision binding")
+							}
+						}
+						if scenario == "denied" {
+							w.WriteHeader(403)
+							json.NewEncoder(w).Encode(map[string]any{"code": "PERMISSION_DENIED", "message": "denied", "request_id": p.RequestID})
+							return
+						}
+						answer := map[string]any{"allowed": true}
+						if scope == "world_draft" {
+							answer["world_draft_id"] = sid
+							answer["action"] = "read"
+						}
+						json.NewEncoder(w).Encode(answer)
+					case "/mcp":
+						quotes.Add(1)
+						params, _ := body["params"].(map[string]any)
+						if params["name"] != "artifact.budget" || r.Header.Get(header) != sid {
+							t.Error("wrong dispatch")
+						}
+						json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": false}})
+					default:
+						t.Error("unexpected path", r.URL.Path)
+						w.WriteHeader(400)
+					}
+				}))
+				defer peer.Close()
+				for _, key := range []string{"STUDIO_PROJECT_SERVICE_URL", "STUDIO_WORLD_SERVICE_URL", "STUDIO_ARTIFACT_URL"} {
+					t.Setenv(key, peer.URL)
+				}
+				g := NewGatewayWithClient(nil)
+				for _, domain := range []string{"project", "world", "artifact"} {
+					g.services[domain] = ServiceRegistration{Domain: domain, Endpoint: peer.URL + "/mcp", Tools: []ToolDefinition{{Name: "artifact.budget"}, {Name: "artifact.read"}}}
+				}
+				args := map[string]any{scope + "_id": sid, revision: rev, "artifact_id": media, "mode": "metadata"}
+				_, status, err := g.CallVerified(t.Context(), "artifact.budget", map[string]any{"tool": "artifact.read", "arguments": args}, p, "")
+				want, wantAuth, wantQuote := 503, int32(0), int32(0)
+				if scenario == "old" || scenario == "wrong-request" {
+					want = 502
+				}
+				if scenario == "ok" {
+					want, wantAuth, wantQuote = 200, 1, 1
+				}
+				if scenario == "denied" {
+					want, wantAuth = 403, 1
+				}
+				if status != want || probes.Load() != 1 || auths.Load() != wantAuth || quotes.Load() != wantQuote {
+					t.Fatalf("got %d %v requests %d/%d/%d", status, err, probes.Load(), auths.Load(), quotes.Load())
+				}
+			})
+		}
+	}
+}

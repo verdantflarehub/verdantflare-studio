@@ -131,7 +131,7 @@ func (g *Gateway) scopedJSON(ctx context.Context, p project.Principal, domain, m
 		return project.ErrDependency
 	}
 	budgetAccess := domain == "project" && path == projectBudgetAccessPath
-	if (domain == "world" || budgetAccess) && (len(response.Header.Values("X-Request-Id")) != 1 || response.Header.Get("X-Request-Id") != p.RequestID) {
+	if (domain == "world" || budgetAccess || domain == "artifact" && path == mediaBudgetRefPath) && (len(response.Header.Values("X-Request-Id")) != 1 || response.Header.Get("X-Request-Id") != p.RequestID) {
 		return project.ErrDependency
 	}
 	if response.StatusCode != 200 {

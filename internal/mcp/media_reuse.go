@@ -102,7 +102,7 @@ func (g *Gateway) callMediaArtifact(ctx context.Context, p project.Principal, na
 			if len(args) != 4 || (args["mode"] != "metadata" && args["mode"] != "download") {
 				return nil, 400, project.ErrInvalid
 			}
-			if _, status, err := g.PublishedMedia(ctx, p, a, id); err != nil {
+			if status, err := g.authorizeMediaRead(ctx, p, a, id, quote != nil); err != nil {
 				return nil, status, err
 			}
 		} else if status, err := g.checkDraftMedia(ctx, p, a, nil); err != nil {
@@ -120,7 +120,7 @@ func (g *Gateway) callMediaArtifact(ctx context.Context, p project.Principal, na
 		if !validMediaID(id) || !project.ValidID(rev) || len(args) != 4 || (args["mode"] != "metadata" && args["mode"] != "download") {
 			return nil, 400, project.ErrInvalid
 		}
-		if _, status, err := g.PublishedMedia(ctx, p, project.Access{ProjectID: pid, RevisionID: rev}, id); err != nil {
+		if status, err := g.authorizeMediaRead(ctx, p, project.Access{ProjectID: pid, RevisionID: rev}, id, quote != nil); err != nil {
 			return nil, status, err
 		}
 	} else if quote != nil {
