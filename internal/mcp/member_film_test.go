@@ -85,6 +85,24 @@ func TestCopyMemberFilm(t *testing.T) {
 		}
 		v.CreatedBy = owner
 	}
+	originalTask := task
+	task = "vec-20261226000000-0001"
+	film.Task = task
+	if _, status, _ := g.VideoMedia(t.Context(), p, film.Project, task, "", film.Fixed); status != 403 {
+		t.Fatal("operator order mismatch", status)
+	}
+	film.Source.RunID = task
+	v.Source = film.Source
+	if _, status, err := g.VideoMedia(t.Context(), p, film.Project, task, "", film.Fixed); status != 200 {
+		t.Fatal(status, err)
+	}
+	if _, status, _ := g.VideoMedia(t.Context(), p, film.Project, task, "original", film.Fixed); status != 400 {
+		t.Fatal("wrong role")
+	}
+	task = originalTask
+	film.Task = task
+	film.Source = src
+	v.Source = src
 	revoked = true
 	if _, status, _ := g.DownloadVideoMedia(t.Context(), p, film.Project, task, "", version); status != 403 || reads != 1 {
 		t.Fatal("revoked")

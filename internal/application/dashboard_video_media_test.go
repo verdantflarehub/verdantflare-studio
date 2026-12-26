@@ -95,6 +95,14 @@ func TestVideoDashboardContent(t *testing.T) {
 			t.Fatal("role conflation", role, out.Status)
 		}
 	}
+	in.VideoTask = "vec-20261226000000-0001"
+	if !in.validVideoMedia() {
+		t.Fatal("operator film")
+	}
+	in.VideoRole = "corrected"
+	if in.validVideoMedia() {
+		t.Fatal("operator correction")
+	}
 	g.deny = true
 	if _, got = f.service.DownloadContent(ctx, "test-session", sid, key, g); got.Status != 403 || g.transfers != 1 {
 		t.Fatal("revoked read", got.Status)
