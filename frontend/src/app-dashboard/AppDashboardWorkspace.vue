@@ -258,7 +258,9 @@ function createDashboardBinding(opened: OpenedDashboard) {
         return callDashboardCreation(name, input, opened.context, signal,
           () => authorizeCapability(name, signal), () => pickCreationReference(signal, name === 'speech.creation'), pickedImages,
           () => pickCreationImages(signal),
-          (intent, bytes) => client!.writeReference(() => inspectCapability(name, signal), intent, bytes, signal))
+          (intent, bytes) => client!.writeReference(() => inspectCapability(name, signal), intent, bytes, signal),
+          async (project, task, fixed, sha) => client!.mossPreview(await inspectCapability(name, signal),
+            project, task, fixed, sha, signal))
       }
       if (name === 'workspace.local' && new URLSearchParams(location.search).get('host') !== 'desktop') throw new Error('DESKTOP_REQUIRED')
       if (name !== 'navigation.openApp') return recovery.runOperation(sid => client!.capability(sid, name, input, signal), signal)

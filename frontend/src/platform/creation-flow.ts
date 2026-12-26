@@ -2,7 +2,7 @@ import type { CreationCandidate } from './creation-catalog'
 import type { creationSpaceClient } from './creation-space'
 import { type ReferenceWriter, digest, readReference, uploadReference, referencePreview } from './creation-reference.ts'
 import { creationInput, fields, record, verifiedChannel, verifiedOutput, type Medium, type Row } from './creation-request.ts'
-import { fixedID, receipt, resultSummary, validTask } from './creation-receipt.ts'
+import { fixedID, mossOutput, receipt, resultSummary, validTask } from './creation-receipt.ts'
 
 type Context = { stationId: string; organizationId: string; userId: string; installationId: string; appId: string }
 interface Dependencies {
@@ -17,7 +17,7 @@ interface Dependencies {
   pickedImages?: Map<string, File>
   pickImages?: () => Promise<readonly File[]>
   verifyPicker?: () => Promise<void>
-  imageThumbnail?: (id: string, project: string, sha: string) => Promise<string>
+  imageThumbnail?: (id: string, project: string, sha: string, task: string) => Promise<string>
   videoFile?: (id: string, project: string) => Promise<File>
   uuid: () => string
 }
@@ -174,12 +174,10 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
           !validTask('image', task.task_id)) throw new Error('REFERENCE_MISMATCH')
       if (input.previewTaskId !== undefined && input.previewTaskId !== task.task_id) continue
       const source = record(await call('image.result', { task_id: task.task_id }, project))
-      const { outputs } = resultSummary('image', source, project, task.task_id)
-      if (outputs.length !== 1) continue
-      const { artifactId, sha256 } = outputs[0]
+      const { artifactId, sha256 } = mossOutput(source, project, task.task_id)
       const choice = { taskId: task.task_id, sha256 }
       if (task.task_id === input.previewTaskId && deps.imageThumbnail) {
-        choices.push({ ...choice, thumbnail: await deps.imageThumbnail(artifactId, project, sha256) })
+        choices.push({ ...choice, thumbnail: await deps.imageThumbnail(artifactId, project, sha256, task.task_id) })
       } else choices.push(choice)
     }
     return choices

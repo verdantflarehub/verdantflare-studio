@@ -66,3 +66,11 @@ export function resultSummary(medium: Medium, row: Row, project: string, taskId:
   if (!Number.isSafeInteger(media.duration_ms) || Number(media.duration_ms) < 1) throw Error('INVALID_DURATION')
   return { taskId, outputs: [{ ...output, duration: Number(media.duration_ms) / 1000 }] }
 }
+
+export function mossOutput(row: Row, project: string, task: string) {
+  const { outputs } = resultSummary('image', row, project, task)
+  const first = outputs[0]
+  if (row.status !== 'completed' || row.engine !== 'moss-image' || outputs.length !== 1 ||
+      !('index' in first) || first.index !== 0 || !fixedID.test(first.artifactId)) throw Error('REFERENCE_MISMATCH')
+  return first
+}

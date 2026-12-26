@@ -1,17 +1,17 @@
 import { fields, record, type Row } from './creation-request.ts'
-import { resultSummary, validTask } from './creation-receipt.ts'
+import { mossOutput, validTask } from './creation-receipt.ts'
 import type { creationSpaceClient } from './creation-space'
 import type { AppContext } from '../app-dashboard/types'
 
 type Transfer = {
   id: string; owner: string; sender: string; receiver?: string; project: string
-  taskId: string; sha256: string; filter: string; until: number
+  artifactId: string; taskId: string; sha256: string; filter: string; until: number
 }
 type Deps = {
   context: AppContext
   space: ReturnType<typeof creationSpaceClient>
   call: (tool: string, args: Row, project: string) => Promise<unknown>
-  thumbnail: (id: string, project: string, sha: string) => Promise<string>
+  thumbnail: (id: string, project: string, sha: string, task: string) => Promise<string>
 }
 
 // One transient selection per tab. Neither the identifier nor the thumbnail
@@ -37,10 +37,10 @@ export function imageTransfer(now = Date.now) {
       const state = await space.lookup()
       if (state.state !== 'ready') throw Error('REFERENCE_UNAVAILABLE')
       const project = state.projectID
-      await verify(taskId,project,sha256)
+      const {artifactId} = await verify(taskId,project,sha256)
       if (current !== sequence) throw Error('REFERENCE_EXPIRED')
       const id = crypto.randomUUID()
-      pending = back = { id, owner, sender:c.installationId, project, taskId, sha256, filter, until:now()+120_000 }
+      pending = back = { id, artifactId, owner, sender:c.installationId, project, taskId, sha256, filter, until:now()+120_000 }
       return { id }
     }
     if (source && action === 'resumeImage') {
@@ -75,7 +75,8 @@ export function imageTransfer(now = Date.now) {
     if (state.state !== 'ready' || state.projectID !== project) throw Error('CREATION_SPACE_CHANGED')
     if (action === 'pendingImage') {
       const output = await verify(taskId,project,sha256)
-      const preview = await thumbnail(output.artifactId,project,sha256)
+      if (output.artifactId !== item.artifactId) throw Error('REFERENCE_MISMATCH')
+      const preview = await thumbnail(output.artifactId,project,sha256,taskId)
       if (pending !== item || item.until <= now() || item.receiver) return null
       item.receiver = c.installationId
       return {id,taskId,thumbnail:preview}
@@ -83,16 +84,16 @@ export function imageTransfer(now = Date.now) {
     if (action !== 'acceptImage' || item.receiver !== c.installationId ||
         pending !== item || item.until <= now()) throw Error('REFERENCE_EXPIRED')
     pending = undefined
-    await space.importMossReference({projectID:project,taskID:taskId,sha256})
+    const saved = await space.importMossReference({projectID:project,taskID:taskId,sha256})
+    if (saved.artifactID !== item.artifactId) throw Error('REFERENCE_MISMATCH')
     if (back !== item || item.until <= now()) throw Error('REFERENCE_EXPIRED')
     return {source:'moss',taskId,sha256}
 
     async function verify(taskId: string, project: string, sha: string) {
       const row = record(await call('image.result',{task_id:taskId},project))
-      const { outputs } = resultSummary('image',row,project,taskId)
-      if (record(row.metadata).engine !== 'moss-image' || outputs.length !== 1 ||
-          !('index' in outputs[0]) || outputs[0].index !== 0 || outputs[0].sha256 !== sha) throw Error('REFERENCE_MISMATCH')
-      return outputs[0]
+      const output = mossOutput(row, project, taskId)
+      if (output.sha256 !== sha) throw Error('REFERENCE_MISMATCH')
+      return output
     }
   }
 }

@@ -213,6 +213,21 @@ export function createDashboardWebClient(
       const extraHeaders = resolveIncludeNsfw() ? { 'X-VF-Include-NSFW': '1' } : undefined
       return call(sessionPath(sessionId) + '/requests', 'POST', input, signal, extraHeaders)
     },
+    async mossPreview(sid: string, project: string, task: string, fixed: string, sha: string, signal: AbortSignal) {
+      const path = sessionPath(sid) + '/artifacts/moss-preview'
+      const res = await fetcher(new URL(path, base).href, {
+        method:'POST', credentials:'same-origin', cache:'no-store', redirect:'error', signal,
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({project_id:project,task_id:task,artifact_id:fixed,sha256:sha})
+      })
+      const size = Number(res.headers.get('Content-Length'))
+      const type = res.headers.get('Content-Type')
+      if (res.status !== 200 || !Number.isSafeInteger(size) || size < 1 || size > 20*1024*1024 ||
+          !type || !['image/png','image/jpeg','image/webp'].includes(type)) return failure('INVALID_REFERENCE')
+      const blob = await res.blob()
+      if (blob.size !== size || blob.type !== type) return failure('REFERENCE_MISMATCH')
+      return blob
+    },
     async writeReference(inspect: () => Promise<string>, intent: Parameters<ReferenceWriter>[0], bytes: ArrayBuffer, signal: AbortSignal) {
       const sid = await inspect()
       const receipt = await this.capability(sid, 'artifact.write', intent, signal)

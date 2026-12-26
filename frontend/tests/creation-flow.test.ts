@@ -167,11 +167,11 @@ test('video: references are read only, confined to personal MOSS output, never r
   overrides['project.creation_space'] = () => ({ state: 'ready', project_id: project })
   const item = { project_id: project, engine: 'moss-image', status: 'completed', task_id: imageId, prompt }
   overrides['image.list'] = () => ({ tasks: [item] })
-  const output = { artifact_id: 'art-0123456789abcdef', sha256: hash, index: 0, size_bytes: 8 }
+  const output = { artifact_id: 'vfa1_'+project, sha256: hash, index: 0, size_bytes: 8 }
   overrides['image.result'] = () => ({ ...item, ...output, received_count: 1, outputs: [output] })
   assert.deepEqual(await op({ action: 'references' }), [{ taskId: imageId, sha256: hash }])
-  const imageThumbnail = async (id: string, scope: string, sha: string) => {
-    assert.deepEqual([id, scope, sha], [output.artifact_id, project, hash])
+  const imageThumbnail = async (id: string, scope: string, sha: string, task: string) => {
+    assert.deepEqual([id, scope, sha, task], [output.artifact_id, project, hash, imageId])
     return 'preview'
   }
   const preview = (previewTaskId: string) => runCreation('video', { action:'references', previewTaskId }, { ...deps, imageThumbnail })

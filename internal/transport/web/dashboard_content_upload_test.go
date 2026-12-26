@@ -119,3 +119,30 @@ func TestDashboardUploadRouteKeepsCookieOriginAndMetadataBoundaries(t *testing.T
 		}
 	}
 }
+
+func (s *dashboardUploaderStub) PreviewMoss(_ context.Context, token, id string, _ io.Reader, _ application.DashboardContentGateway) ([]byte, string, application.Result) {
+	s.record(token, "preview:"+id)
+	return []byte("image"), "image/png", application.Result{Status: 200}
+}
+func TestDashboardMossPreviewRoute(t *testing.T) {
+	r, server := NewServer(nil, "https://studio.invalid", fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("shell")}})
+	server.sessions["browser-session"] = session{token: "server-owned-session", expires: time.Now().Add(time.Hour)}
+	stub := &dashboardUploaderStub{dashboardWriterStub: &dashboardWriterStub{dashboardWebStub: &dashboardWebStub{t: t}}}
+	server.EnableDashboards(r, stub)
+	path := "/studio/dashboards/" + uuid.NewString() + "/artifacts/moss-preview"
+	for _, bad := range []string{"Range", "Origin", ""} {
+		req := dashboardWebRequest("POST", path, "{}")
+		if bad != "" {
+			req.Header.Set(bad, "invalid")
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if bad != "" {
+			if w.Code == 200 || len(stub.calls) != 0 {
+				t.Fatal(bad, w.Code)
+			}
+		} else if w.Code != 200 || len(stub.calls) != 1 || w.Body.String() != "image" || w.Header().Get("Content-Length") != "5" || w.Header().Get("Content-Type") != "image/png" || !strings.Contains(w.Header().Get("Cache-Control"), "no-store") {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+}

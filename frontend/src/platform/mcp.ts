@@ -92,7 +92,8 @@ const transfer = imageTransfer()
 
 export async function callDashboardCreation(name: 'image.creation' | 'video.creation' | 'speech.creation' | 'music.creation', input: Json,
   context: AppContext, signal: AbortSignal, authorize: () => Promise<void>, pick: () => Promise<File>,
-  pickedImages?: Map<string, File>, pickImages?: () => Promise<readonly File[]>, writeReference?: ReferenceWriter): Promise<Json> {
+  pickedImages?: Map<string, File>, pickImages?: () => Promise<readonly File[]>, writeReference?: ReferenceWriter,
+  previewMoss?: (project: string, task: string, fixed: string, sha: string) => Promise<Blob>): Promise<Json> {
   const medium = name === 'image.creation' ? 'image' : name === 'video.creation' ? 'video' : name === 'music.creation' ? 'music' : 'speech'
   function active() {
     if (signal.aborted || isMockEnabled() || context.appId !== medium + '-mcp' ||
@@ -121,16 +122,13 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
     active()
     return listWebMCPTools()
   }
-  async function imageThumbnail(id: string, project: string, sha: string) {
+  async function imageThumbnail(id: string, project: string, sha: string, task: string) {
+    active()
+    if (!previewMoss || medium !== 'video') throw Error('CAPABILITY_DENIED')
+    const blob = await previewMoss(project, task, id, sha)
+    if (await digest(await blob.arrayBuffer()) !== sha) throw Error('REFERENCE_MISMATCH')
     await authorize()
     active()
-    const res = await fetch('/apps/image/artifacts/' + id + '/content', {
-      headers: {'X-Project-Id':project}, credentials:'same-origin', cache:'no-store', redirect:'error', signal
-    })
-    const max = 20 * 1024 * 1024
-    if (!res.ok || Number(res.headers.get('Content-Length')) > max) throw Error('INVALID_REFERENCE')
-    const blob = await res.blob()
-    if (blob.size > max || await digest(await blob.arrayBuffer()) !== sha) throw Error('REFERENCE_MISMATCH')
     return referenceThumbnail(new File([blob], 'still.png', {type:blob.type}))
   }
   const space = creationSpaceClient(call, list)

@@ -363,3 +363,22 @@ test('creation upload sends raw bytes only on the prepared session, and never re
     assert.equal(puts,state === 'prepared' || state === 'lost' ? 1 : 0)
   }
 })
+
+test('MOSS preview binds task and fixed version to the current session and rejects malformed images',async()=>{
+  const task='imgtask-0123456789abcdef', fixed='vfa1_'+installationId, sha='a'.repeat(64)
+  for (const state of ['valid','size','type','denied']) {
+    const client=createDashboardWebClient('https://studio.invalid',async(url,init)=>{
+      assert.equal(String(url),'https://studio.invalid/studio/dashboards/'+sessionId+'/artifacts/moss-preview')
+      assert.equal(init?.method,'POST')
+      assert.equal(init?.credentials,'same-origin')
+      assert.equal(init?.redirect,'error')
+      assert.equal(init?.cache,'no-store')
+      assert.deepEqual(JSON.parse(String(init?.body)),{project_id:installationId,task_id:task,artifact_id:fixed,sha256:sha})
+      return new Response('image',{status:state==='denied'?403:200,headers:{
+        'Content-Length':state==='size'?'6':'5','Content-Type':state==='type'?'image/svg+xml':'image/png'}})
+    })
+    const result=client.mossPreview(sessionId,installationId,task,fixed,sha,new AbortController().signal)
+    if(state==='valid') assert.equal(await (await result).text(),'image')
+    else await assert.rejects(result)
+  }
+})
