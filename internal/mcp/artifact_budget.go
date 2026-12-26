@@ -21,7 +21,7 @@ func (g *Gateway) callArtifactBudget(ctx context.Context, p project.Principal, e
 		if !project.ValidID(pid) || header != "" && header != pid {
 			return nil, 400, project.ErrInvalid
 		}
-		if status, err := g.checkImport(ctx, p, pid, a); err != nil {
+		if status, err := g.checkImport(ctx, p, pid, a, true); err != nil {
 			return nil, status, err
 		}
 	case "artifact.read":
@@ -54,7 +54,7 @@ func (g *Gateway) callArtifactBudget(ctx context.Context, p project.Principal, e
 				if !project.ValidID(pid) || header != "" && pid != header {
 					return nil, 400, project.ErrInvalid
 				}
-				if _, status, err := g.writableProject(ctx, p, pid); err != nil {
+				if status, err := g.budgetWriteAccess(ctx, p, pid); err != nil {
 					return nil, status, err
 				}
 			}

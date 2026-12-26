@@ -23,7 +23,7 @@ func (g *Gateway) checkPublishedContent(ctx context.Context, p project.Principal
 	return g.checkContentPermission(ctx, p, permission)
 }
 
-func (g *Gateway) checkImport(ctx context.Context, p project.Principal, id string, args map[string]any) (int, error) {
+func (g *Gateway) checkImport(ctx context.Context, p project.Principal, id string, args map[string]any, quote bool) (int, error) {
 	if raw, ok := args["content_ref"]; ok {
 		var ref project.ContentRef
 		revision, _ := args["revision_id"].(string)
@@ -36,6 +36,9 @@ func (g *Gateway) checkImport(ctx context.Context, p project.Principal, id strin
 		return 400, project.ErrInvalid
 	}
 	// authorize_content only accepts reads pinned to a published revision.
+	if quote {
+		return g.budgetWriteAccess(ctx, p, id)
+	}
 	_, status, err := g.writableProject(ctx, p, id)
 	return status, err
 }

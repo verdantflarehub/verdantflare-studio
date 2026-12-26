@@ -123,6 +123,10 @@ func (g *Gateway) callMediaArtifact(ctx context.Context, p project.Principal, na
 		if _, status, err := g.PublishedMedia(ctx, p, project.Access{ProjectID: pid, RevisionID: rev}, id); err != nil {
 			return nil, status, err
 		}
+	} else if quote != nil {
+		if status, err := g.budgetWriteAccess(ctx, p, pid); err != nil {
+			return nil, status, err
+		}
 	} else if _, status, err := g.writableProject(ctx, p, pid); err != nil {
 		return nil, status, err
 	}

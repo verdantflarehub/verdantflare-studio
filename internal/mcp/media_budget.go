@@ -1,9 +1,11 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
@@ -83,4 +85,37 @@ func mediaBudgetProject(routes map[string]resolvedToolRoute, quote resolvedToolR
 		return "", 400, errors.New("project scope mismatch")
 	}
 	return pid, 200, nil
+}
+
+const projectBudgetAccessPath = "/internal/v1/project/budget_access"
+
+// The execution path still checks a full snapshot. A quote only needs proof
+// that the caller may write to the current project, never its manifest.
+func (g *Gateway) budgetWriteAccess(ctx context.Context, p project.Principal, id string) (int, error) {
+	var result struct {
+		Tool, Status string
+		At           time.Time `json:"estimated_at"`
+		Basis        struct {
+			Count        int
+			Operation    string
+			RequireWrite bool `json:"require_write"`
+		}
+		Items          []json.RawMessage
+		Points, Reason json.RawMessage
+	}
+	err := g.scopedJSON(ctx, p, "project", "POST", projectBudgetAccessPath, id, "", map[string]any{"project_id": id, "require_write": true}, &result)
+	switch {
+	case errors.Is(err, project.ErrForbidden), errors.Is(err, project.ErrNotFound):
+		return 403, project.ErrForbidden
+	case errors.Is(err, project.ErrNotReady):
+		return 409, err
+	case err != nil:
+		return 503, project.ErrDependency
+	}
+	if result.Tool != "project.open" || result.Status != "free" || result.At.IsZero() ||
+		result.Basis.Operation != "open" || result.Basis.Count != 1 || !result.Basis.RequireWrite ||
+		result.Items == nil || len(result.Items) != 0 || string(result.Points) != "null" || string(result.Reason) != "null" {
+		return 503, project.ErrDependency
+	}
+	return 200, nil
 }

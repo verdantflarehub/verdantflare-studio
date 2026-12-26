@@ -114,6 +114,8 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 	}
 }
 
+const projectWriteReceipt = `{"tool":"project.open","estimated_at":"2026-12-26T10:00:00Z","status":"free","basis":{"operation":"open","count":1,"require_write":true},"items":[],"points":null,"reason":null}`
+
 func TestOperatorBudgetNestedScope(t *testing.T) {
 	for _, target := range strings.Fields("imagesr.upscale imagemoss.generate facefusion.swap videoh3.generate videolipsync.sync h3charswap.swap h3motion.transfer tela.render music3.generate acestep.generate yue2.generate uvr5.separate rvc.convert indextts2.synthesize cosyvoice3.synthesize world3dgs.reconstruct worldcapture.reconstruct worldmirror.reconstruct worlddlss5.enhance") {
 		prefix, _, _ := strings.Cut(target, ".")
@@ -161,7 +163,11 @@ func checkOperatorBudgetDispatch(t *testing.T, target string) {
 	var sent, opens atomic.Int32
 	var allow atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/internal/v1/project/open" {
+		if r.URL.Path == "/internal/v1/project/budget_access" {
+			var input map[string]any
+			if r.Method != "POST" || r.Header.Get("X-Project-Id") != snapshot.ProjectID || json.NewDecoder(r.Body).Decode(&input) != nil || len(input) != 2 || input["require_write"] != true || input["project_id"] != snapshot.ProjectID {
+				t.Error("wrong preflight request")
+			}
 			opens.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("X-Request-Id", p.RequestID)
@@ -170,7 +176,7 @@ func checkOperatorBudgetDispatch(t *testing.T, target string) {
 				json.NewEncoder(w).Encode(map[string]string{"code": "PERMISSION_DENIED", "message": "denied", "request_id": p.RequestID})
 				return
 			}
-			json.NewEncoder(w).Encode(snapshot)
+			w.Write([]byte(projectWriteReceipt))
 			return
 		}
 		sent.Add(1)

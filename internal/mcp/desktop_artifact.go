@@ -130,7 +130,8 @@ func (g *Gateway) scopedJSON(ctx context.Context, p project.Principal, domain, m
 	if response.ContentLength > 16<<10 || response.Uncompressed || len(response.Header.Values("Content-Encoding")) != 0 || len(response.Header.Values("Content-Type")) != 1 || response.Header.Get("Content-Type") != "application/json" {
 		return project.ErrDependency
 	}
-	if domain == "world" && (len(response.Header.Values("X-Request-Id")) != 1 || response.Header.Get("X-Request-Id") != p.RequestID) {
+	budgetAccess := domain == "project" && path == projectBudgetAccessPath
+	if (domain == "world" || budgetAccess) && (len(response.Header.Values("X-Request-Id")) != 1 || response.Header.Get("X-Request-Id") != p.RequestID) {
 		return project.ErrDependency
 	}
 	if response.StatusCode != 200 {
@@ -156,6 +157,15 @@ func (g *Gateway) scopedJSON(ctx context.Context, p project.Principal, domain, m
 		default:
 			return project.ErrDependency
 		}
+	}
+	// Budget replies contain explicit null reason and points fields. Keep
+	// the closed non-null decoder for every other business protocol.
+	if budgetAccess {
+		raw, err := strictjson.ReadValue(response.Body, 4096)
+		if err != nil || json.Unmarshal(raw, out) != nil {
+			return project.ErrDependency
+		}
+		return nil
 	}
 	if strictjson.Decode(response.Body, 16<<10, out) != nil {
 		return project.ErrDependency

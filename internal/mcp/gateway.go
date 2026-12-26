@@ -517,7 +517,7 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 			}
 			projectID = value
 			if name == "artifact.import" {
-				if status, err := g.checkImport(ctx, p, value, args); err != nil {
+				if status, err := g.checkImport(ctx, p, value, args, false); err != nil {
 					return nil, status, err
 				}
 			}
@@ -628,7 +628,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 				if !caller.Valid() {
 					return nil, 403, project.ErrForbidden
 				}
-				if _, code, err := g.writableProject(ctx, caller, pid); err != nil {
+				if code, err := g.budgetWriteAccess(ctx, caller, pid); err != nil {
 					return nil, code, err
 				}
 			}
