@@ -291,3 +291,44 @@ test('final Image business read follows current UI preference without extending 
   await client.capability(sessionId, 'artifact.read', {})
   assert.equal(sent.at(-1)?.header, null)
 })
+
+test('media uploads bind prepared paths to this dashboard session and original write', async () => {
+  const input = {mode:'prepare_media', write_id:installationId}
+  const path = `/studio/dashboards/${sessionId}/uploads/${installationId}`
+  const call = (reply: object) => createDashboardWebClient('https://studio.invalid', async () => json(reply))
+    .capability(sessionId, 'artifact.write', input)
+  const prepared = {status:'prepared', content_path:path}
+  assert.deepEqual(await call(prepared), prepared)
+  for (const status of ['hit','pending','ambiguous']) assert.deepEqual(await call({status}), {status})
+  for (const invalid of [
+    {...prepared, content_path:path.replace(sessionId, sessionId.slice(0,-1)+'3')},
+    {...prepared, content_path:path.slice(0,-1)+'4'}, {...prepared, content_path:path+'?next=1'},
+    {...prepared, content_path:'https://studio.invalid'+path}, {...prepared, upload_id:installationId},
+    {...prepared, status:'hit'}, {status:'ready'}, {status:'prepared'}, {status:['pending']}, {status:'pending',upload_id:installationId},
+  ]) await assert.rejects(call(invalid), {code:'INVALID_CONTENT_RESPONSE'})
+})
+
+test('a mutation during prepare cannot rebind a dashboard upload', async () => {
+  const input = {mode:'prepare_media', write_id:installationId}
+  const client = createDashboardWebClient('https://studio.invalid', async () => {
+    input.write_id = installationId.slice(0,-1)+'5'
+    return json({status:'prepared', content_path:`/studio/dashboards/${sessionId}/uploads/${input.write_id}`})
+  })
+  await assert.rejects(client.capability(sessionId, 'artifact.write', input), {code:'INVALID_CONTENT_RESPONSE'})
+})
+
+test('fixed media receipts without mode cannot substitute a version or a download session', async () => {
+  const hit = {status:'hit', artifact_id:'vfa1_'+installationId, mime:'image/png', sha256:'1'.repeat(64), size:272}
+  const path = `/studio/dashboards/${sessionId}/content/${sessionId}`
+  const call = (reply: object, mode='download') => createDashboardWebClient('https://studio.invalid', async () => json(reply))
+    .capability(sessionId, 'artifact.read', {mode, artifact_id:hit.artifact_id, project_id:installationId, revision_id:installationId})
+  const valid = {...hit, content_path:path}
+  assert.deepEqual(await call(valid), valid)
+  assert.deepEqual(await call(hit,'metadata'),hit)
+  await assert.rejects(call(valid,'metadata'),{code:'INVALID_CONTENT_RESPONSE'})
+  for (const bad of [hit, {...valid, artifact_id:hit.artifact_id.slice(0,-1)+'4'}, {...valid, size:0},
+    {...valid, sha256:'short'}, {...valid, content_path:path.replace(sessionId,sessionId.slice(0,-1)+'3')},
+    {...valid, content_path:path+'?file=1'}, {...valid, content_path:'https://example.invalid/media'},
+    {...valid, content_ref:{}}, {...valid, content_path:'/studio/media/'+'1'.repeat(64)+'/'+'2'.repeat(64)+'/original-v1'},
+  ]) await assert.rejects(call(bad),{code:'INVALID_CONTENT_RESPONSE'})
+})

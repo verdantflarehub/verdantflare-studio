@@ -214,16 +214,44 @@ export function createDashboardWebClient(
     },
     async capability(sessionId: string, name: string, input: Json, signal?: AbortSignal): Promise<Json> {
       if (name !== 'image.result.read' && name !== 'artifact.read' && name !== 'artifact.write' && name !== 'workspace.local') return failure('CAPABILITY_UNAVAILABLE')
+      // Bind the receipt to the request before yielding to the network.
+      const request = input && typeof input === 'object' && !Array.isArray(input) ? input : undefined
+      const media = name === 'artifact.write' && request?.mode === 'prepare_media'
+      const write = request?.write_id
+      const fixedRead = name === 'artifact.read' && request && Object.hasOwn(request, 'artifact_id')
+      const fixed = request?.artifact_id
+      const download = request?.mode === 'download'
+      const requested = request?.representation
+      if (media && (typeof write !== 'string' || !uuid.test(write) || write[14] !== '7')) return failure('INVALID_CONTENT_REQUEST')
       const extraHeaders = name === 'image.result.read' && resolveIncludeNsfw() ? { 'X-VF-Include-NSFW': '1' } : undefined
       const response = await call(sessionPath(sessionId) + '/capabilities/' + name, 'POST', input, signal, extraHeaders)
       if (response.status !== 200) return failure(codeFrom(response.data))
       if (name === 'workspace.local') return response.data
       const value = response.data
       if (!value || typeof value !== 'object' || Array.isArray(value)) return failure('INVALID_CONTENT_RESPONSE')
-      if (value.mode === 'download') {
+      if (media) {
+        if (value.status === 'prepared') {
+          if (Object.keys(value).sort().join(',') !== 'content_path,status'
+            || value.content_path !== sessionPath(sessionId) + '/uploads/' + write) return failure('INVALID_CONTENT_RESPONSE')
+        } else if (value.status === 'pending' || value.status === 'ambiguous') {
+          if (Object.keys(value).length !== 1) return failure('INVALID_CONTENT_RESPONSE')
+        } else if (value.status !== 'hit' || Object.hasOwn(value, 'content_path')) {
+          return failure('INVALID_CONTENT_RESPONSE')
+        }
+      }
+      // Fixed receipts carry status, not a mode. Bind downloads to the requested
+      // version and the active session even when the peer omits mode entirely.
+      if (fixedRead) {
+        const fields = download ? 'artifact_id,content_path,mime,sha256,size,status' : 'artifact_id,mime,sha256,size,status'
+        if (Object.keys(value).sort().join(',') !== fields || value.status !== 'hit'
+          || typeof fixed !== 'string' || !fixed.startsWith('vfa1_') || !uuid.test(fixed.slice(5)) || fixed[19] !== '7'
+          || value.artifact_id !== fixed || typeof value.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.sha256)
+          || typeof value.size !== 'number' || !Number.isSafeInteger(value.size) || value.size <= 0
+          || typeof value.mime !== 'string' || !value.mime) return failure('INVALID_CONTENT_RESPONSE')
+      }
+      if (value.mode === 'download' || (fixedRead && download)) {
         const prefix = sessionPath(sessionId) + '/content/'
-        const requested = input && typeof input === 'object' && !Array.isArray(input) ? input.representation : undefined
-        const stable = typeof value.content_path === 'string' && typeof requested === 'string'
+        const stable = !fixedRead && typeof value.content_path === 'string' && typeof requested === 'string'
           && /^\/studio\/media\/[a-f0-9]{64}\/[a-f0-9]{64}\/(original-v1|thumbnail-(320|640)-v(1|2)|poster-(320|640)-v1)$/.test(value.content_path)
           && value.content_path.endsWith('/' + requested)
         if (!stable && (typeof value.content_path !== 'string' || !value.content_path.startsWith(prefix)
