@@ -135,6 +135,33 @@ func testLegacyResultDownloadThroughStudio(t *testing.T, domain, tool, prefix st
 		}
 		return resp, b
 	}
+	for _, tc := range []struct {
+		name, auth   string
+		status, code int
+	}{
+		{tool, "Bearer studio-secret", 400, -32602},
+		{domain + ".unregistered", "Bearer studio-secret", 403, -32602},
+		{"video.import_status", "Bearer studio-secret", 403, -32602},
+		{tool, "", 403, -32000},
+		{tool, "Bearer wrong", 401, -32000},
+	} {
+		request := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"studio.invoke_tool","arguments":{"name":"` + tc.name + `","arguments":{"options":[{"content_base64":"private-marker"}]}}}}`
+		resp, body := call("POST", "/mcp", tc.auth, request, "", "", "")
+		var reply struct {
+			Error struct {
+				Code    int
+				Message string
+			}
+			Result json.RawMessage
+		}
+		if resp.StatusCode != tc.status || upstreamCalls != 0 || strings.Contains(string(body), "private-marker") {
+			t.Fatal("dynamic media rejection", tc.name, resp.StatusCode, tc.status, upstreamCalls)
+		}
+		if json.Unmarshal(body, &reply) != nil || reply.Result != nil || reply.Error.Code != tc.code ||
+			(reply.Error.Message == mcp.ErrInvalidMediaArguments.Error()) != (tc.status == 400) {
+			t.Fatal("unexpected invocation error", tc.name, tc.status, reply.Error.Code)
+		}
+	}
 	resp, body := call("POST", "/mcp", "Bearer studio-secret", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tool+`","arguments":{"task_id":"existing-task"}}}`, "", "", "")
 	var result struct {
 		Result struct {

@@ -54,6 +54,10 @@ func LiteCatalog(tools []ToolDefinition, siteReview bool) []ToolDefinition {
 
 var errLite = errors.New("invalid Studio tool request")
 
+// ErrInvalidMediaArguments is only returned for a visible tool. Never echo
+// the rejected fields, which can include private media or storage addresses.
+var ErrInvalidMediaArguments = errors.New("Invalid media arguments")
+
 type liteFilter struct {
 	Query  string `json:"query"`
 	Domain string `json:"domain"`
@@ -194,10 +198,15 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 	if _, nested := inner[DirectorExpectation]; !ok || inner == nil || nested || !siteBusinessTool(name) || len(name) > 160 {
 		return "", nil, nil, errLite
 	}
-	if !validWorldMediaArguments(name, inner) || !validSpeechArguments(name, inner) || !validImageArguments(name, inner) || !validVideoArguments(name, inner) || !validMusicArguments(name, inner) || publicTelaTool(name) && !validTelaArguments(name, inner) {
-		return "", nil, nil, errLite
+	available := func(target string) bool {
+		for _, tool := range tools {
+			if tool.Name == target && fixedBusinessDefinition(tool) {
+				return true
+			}
+		}
+		return false
 	}
-	if !validPhotoArguments(name, inner) {
+	if !available(name) {
 		return "", nil, nil, errLite
 	}
 	if name == "tryon.budget" || name == "photocraft.budget" {
@@ -209,16 +218,16 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 	if name == "tryon.budget" || name == "photocraft.budget" ||
 		name == "music.budget" && inner["tool"] == "music.audio.bind" ||
 		name == "music3.budget" && inner["tool"] == "music3.generate" {
-		available := false
-		for _, tool := range tools {
-			if tool.Name == inner["tool"] && fixedBusinessDefinition(tool) {
-				available = true
-				break
-			}
-		}
-		if !available {
+		target, _ := inner["tool"].(string)
+		if !available(target) {
 			return "", nil, nil, errLite
 		}
+	}
+	if !validWorldMediaArguments(name, inner) || !validSpeechArguments(name, inner) ||
+		!validImageArguments(name, inner) || !validVideoArguments(name, inner) ||
+		!validMusicArguments(name, inner) || !validPhotoArguments(name, inner) ||
+		publicTelaTool(name) && !validTelaArguments(name, inner) {
+		return "", nil, nil, ErrInvalidMediaArguments
 	}
 	if preset, present := args["preset"]; present {
 		if len(args) != 3 || preset != natureFrame || name != "image.create" || !natureAvailable(tools) {
@@ -236,14 +245,9 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 	} else if len(args) != 2 {
 		return "", nil, nil, errLite
 	}
-	for _, t := range tools {
-		if t.Name == name && fixedBusinessDefinition(t) {
-			raw, err := json.Marshal(inner)
-			if err != nil {
-				return "", nil, nil, errLite
-			}
-			return name, inner, raw, nil
-		}
+	raw, err := json.Marshal(inner)
+	if err != nil {
+		return "", nil, nil, errLite
 	}
-	return "", nil, nil, errLite
+	return name, inner, raw, nil
 }
