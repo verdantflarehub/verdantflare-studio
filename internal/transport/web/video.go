@@ -26,7 +26,8 @@ var videoTask = regexp.MustCompile(`^/dashboard/tasks/[a-zA-Z0-9_-]+$`)
 var videoFrontendAsset = regexp.MustCompile(`^/dashboard/frontend/assets/[a-zA-Z0-9_-]+\.(js|css)$`)
 var videoMemberRead = regexp.MustCompile(`^/api/higgsfield/(projects|capabilities|assets|assets/vfa1_[a-f0-9-]{36}/thumbnail|tasks|tasks/[a-zA-Z0-9_-]+(/(thumbnail|content))?)$`)
 var videoMemberWrite = regexp.MustCompile(`^/api/higgsfield/(preflight|tasks|attempt|assets/bind|imports/(prepare|chunk|status|commit)|tasks/[a-zA-Z0-9_-]+/result)$`)
-var videoImmutableMedia = regexp.MustCompile(`^/(api/tasks/[a-zA-Z0-9_-]+/(thumbnail|content)|artifacts/[a-zA-Z0-9_-]+/content)$`)
+var videoFilmPath = regexp.MustCompile(`^/api/(higgsfield/)?tasks/[a-zA-Z0-9_-]+/content$`)
+var videoImmutableMedia = regexp.MustCompile(`^/(api/tasks/[a-zA-Z0-9_-]+/thumbnail|artifacts/[a-zA-Z0-9_-]+/content)$`)
 
 func videoStatic(path string) bool {
 	if path == "/dashboard" || videoTask.MatchString(path) || videoFrontendAsset.MatchString(path) {
@@ -50,9 +51,10 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 	path := c.Param("path")
 	static := c.Request.Method == "GET" && videoStatic(path)
 	isReadMethod := c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead
+	film := isReadMethod && videoFilmPath.MatchString(path)
 	immutableMedia := isReadMethod && videoImmutableMedia.MatchString(path)
 	member := (isReadMethod && videoMemberRead.MatchString(path)) || (c.Request.Method == "POST" && videoMemberWrite.MatchString(path))
-	if !static && !member && !immutableMedia && !(c.Request.Method == "GET" && videoRead.MatchString(path)) && !(c.Request.Method == "POST" && videoWrite.MatchString(path)) {
+	if !static && !member && !film && !immutableMedia && !(c.Request.Method == "GET" && videoRead.MatchString(path)) && !(c.Request.Method == "POST" && videoWrite.MatchString(path)) {
 		c.Status(404)
 		return
 	}
@@ -68,7 +70,7 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 		}
 		// Never fall back to a browser session for a credentialed API client.
 		if len(c.Request.Header.Values("Authorization")) != 0 {
-			if immutableMedia || member && strings.HasSuffix(path, "/content") {
+			if immutableMedia || film {
 				c.Status(http.StatusGone)
 			} else {
 				c.Status(http.StatusBadRequest)
@@ -149,7 +151,7 @@ func (s *Server) video(c *gin.Context, cfg VideoConfig) {
 			req.Header.Set("X-VF-Include-NSFW", "1")
 		}
 	}
-	if member && strings.HasSuffix(path, "/content") {
+	if film {
 		if s.mcpGateway == nil {
 			c.Status(503)
 			return

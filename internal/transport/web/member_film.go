@@ -25,7 +25,10 @@ func (s *Server) memberFilm(c *gin.Context, req *http.Request, p project.Princip
 		c.Status(400)
 		return
 	}
-	task := strings.TrimSuffix(strings.TrimPrefix(c.Param("path"), "/api/higgsfield/tasks/"), "/content")
+	member := strings.HasPrefix(c.Param("path"), "/api/higgsfield/")
+	// videoFilmPath has already checked the complete route.
+	path := strings.TrimSuffix(c.Param("path"), "/content")
+	task := path[strings.LastIndexByte(path, '/')+1:]
 	ctx := c.Request.Context()
 	req.URL.Path = strings.TrimSuffix(req.URL.Path, "/content") + "/receipt"
 	req.Method, req.Body, req.ContentLength = http.MethodGet, nil, 0
@@ -82,8 +85,8 @@ func (s *Server) memberFilm(c *gin.Context, req *http.Request, p project.Princip
 		c.Status(401)
 		return
 	}
-	actor, status := s.station.Principal(ctx, token, uuid.Must(uuid.NewV7()).String())
-	if status != 200 || actor.SubjectID != p.SubjectID || actor.OrganizationID != p.OrganizationID || current != film {
+	actor, admin, status := s.station.PrincipalWithAdmin(ctx, token, uuid.Must(uuid.NewV7()).String())
+	if status != 200 || (!member && !admin) || actor.SubjectID != p.SubjectID || actor.OrganizationID != p.OrganizationID || current != film {
 		c.Status(403)
 		return
 	}

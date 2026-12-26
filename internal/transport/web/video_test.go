@@ -147,8 +147,8 @@ func TestVideoIsolation(t *testing.T) {
 	if call("GET", "/apps/video/api/capabilities", "", cookie).Code != 200 {
 		t.Fatal("authorized capabilities read failed")
 	}
-	if w := call("GET", "/apps/video/api/tasks/task_1/content", "", cookie); w.Code != 200 || w.Header().Get("Cache-Control") != "private, max-age=2592000, immutable" {
-		t.Fatalf("content read denied or missing immutable cache header: code=%d cc=%q", w.Code, w.Header().Get("Cache-Control"))
+	if w := call("GET", "/apps/video/api/tasks/task_1/content", "", cookie); w.Code != 503 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("missing Artifact gateway must fail closed: code=%d cc=%q", w.Code, w.Header().Get("Cache-Control"))
 	}
 	if w := call("GET", "/apps/video/api/tasks/task_1/thumbnail", "", cookie); w.Code != 200 || w.Header().Get("Cache-Control") != "private, max-age=2592000, immutable" {
 		t.Fatalf("thumbnail read denied or missing immutable cache header: code=%d cc=%q", w.Code, w.Header().Get("Cache-Control"))
@@ -187,6 +187,9 @@ func TestVideoIsolation(t *testing.T) {
 		t.Fatal("CSRF")
 	}
 	role = "viewer"
+	if call("GET", "/apps/video/api/tasks/task_1/content", "", cookie).Code != 403 {
+		t.Fatal("admin required for management film")
+	}
 	for _, path := range []string{"projects", "capabilities", "assets", "tasks", "tasks/task_1", "tasks/task_1/thumbnail"} {
 		if call("GET", "/apps/video/api/higgsfield/"+path, "", cookie).Code != 200 {
 			t.Fatal("member read denied", path)

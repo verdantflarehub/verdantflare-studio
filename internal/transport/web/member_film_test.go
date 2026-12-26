@@ -29,6 +29,7 @@ func TestMemberFilmRelease(t *testing.T) {
 	user, org := id(), id()
 	task := "video_task_" + strings.Repeat("a", 32)
 	path := "/api/higgsfield/tasks/" + task + "/content"
+	role := "viewer"
 	mode := ""
 	calls := 0
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -53,13 +54,19 @@ func TestMemberFilmRelease(t *testing.T) {
 			w.WriteHeader(401)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"station_id": id(), "session_id": id(), "user_id": user, "organization_id": org, "organization_name": "fixture", "username": "fixture", "roles": []string{"viewer"}, "scopes": []string{"identity:read"}, "issued_at": time.Now().Add(-time.Minute), "expires_at": time.Now().Add(time.Hour), "policy_version": 1, "revocation_version": 0, "request_id": "fixture"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"station_id": id(), "session_id": id(), "user_id": user, "organization_id": org, "organization_name": "fixture", "username": "fixture", "roles": []string{role}, "scopes": []string{"identity:read"}, "issued_at": time.Now().Add(-time.Minute), "expires_at": time.Now().Add(time.Hour), "policy_version": 1, "revocation_version": 0, "request_id": "fixture"})
 	}))
 	defer peer.Close()
 	station, _ := application.NewStation(peer.URL)
 	s := &Server{station: station, sessions: map[string]session{}}
 	s.saveSession(t.Context(), "sid", "token")
-	for _, mode = range []string{"ok", "changed", "denied", "logout"} {
+	for _, mode = range []string{"ok", "changed", "denied", "logout", "demoted", "admin"} {
+		if mode == "demoted" || mode == "admin" {
+			path = "/api/tasks/" + task + "/content"
+		}
+		if mode == "admin" {
+			role = "admin"
+		}
 		calls = 0
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
@@ -70,7 +77,7 @@ func TestMemberFilmRelease(t *testing.T) {
 		req, _ := http.NewRequest("GET", peer.URL+path, nil)
 		s.memberFilm(c, req, project.Principal{SubjectID: user, OrganizationID: org, RequestID: id()}, filmFixture{})
 		c.Writer.WriteHeaderNow()
-		if mode == "ok" {
+		if mode == "ok" || mode == "admin" {
 			if w.Code != 206 || w.Body.String() != "ovi" {
 				t.Fatal(w.Code, w.Body.String())
 			}
