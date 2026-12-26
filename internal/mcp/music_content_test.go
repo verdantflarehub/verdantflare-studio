@@ -11,6 +11,40 @@ import (
 	"time"
 )
 
+func TestMusicBindingFilename(t *testing.T) {
+	fixed := "vfa1_" + desktopArtifactID()
+	args := map[string]any{"artifact_id": fixed}
+	quote := map[string]any{"tool": "music.audio.bind", "arguments": args}
+	check := func(want bool) {
+		t.Helper()
+		if validMusicArguments("music.audio.bind", args) != want || validMusicArguments("music.budget", quote) != want {
+			t.Fatal("binding and quote must apply the same filename policy")
+		}
+	}
+	check(false)
+	for _, bad := range []any{nil, 1, ".wav", "track.mp3", "../a.wav", `..\a.wav`, "c:a.wav", "https://example.invalid/a.wav", "data:audio/wav;base64,AA.wav", "a\x00.wav", strings.Repeat("音", 125) + ".wav"} {
+		args["filename"] = bad
+		check(false)
+	}
+	filename := strings.Repeat("音", 124) + ".WAV"
+	args["filename"] = filename
+	check(true)
+	if args["filename"] != filename || validMusicArguments("music.generate", args) {
+		t.Fatal("filename modified or accepted by unrelated tool")
+	}
+	args["source"] = map[string]any{"filename": filename}
+	check(false)
+	args["source"] = map[string]any{"kind": "speech_output", "output_name": "voice.wav"}
+	check(true)
+	args["source"] = map[string]any{"kind": "speech_output", "output_name": "../voice.wav"}
+	check(false)
+	delete(args, "source")
+	quote["filename"] = filename
+	if validMusicArguments("music.budget", quote) {
+		t.Fatal("unexpected outer filename")
+	}
+}
+
 func TestMusicGenerateKeepsLongCallAndCancellation(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {

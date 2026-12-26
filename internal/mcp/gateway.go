@@ -610,6 +610,9 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		if err != nil {
 			return nil, status, err
 		}
+		if headers == nil {
+			return nil, 403, project.ErrForbidden
+		}
 		headers["X-Project-Id"] = pid
 	} else if mediaBudgetTool(name) {
 		if name == "project.budget" && len(args) == 2 {
@@ -620,6 +623,9 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		pid, status, err := mediaBudgetProject(routes, route, name, args, headers["X-Project-Id"])
 		if err != nil {
 			return nil, status, err
+		}
+		if headers == nil {
+			return nil, 403, project.ErrForbidden
 		}
 		if operatorBudgetTool(name) && pid != "" {
 			target, _ := args["tool"].(string)

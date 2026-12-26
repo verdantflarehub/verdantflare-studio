@@ -71,6 +71,9 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 			if _, status, _ := g.CallTool(t.Context(), name, nil, nil); status != 403 {
 				t.Fatal(status)
 			}
+			if _, status, _ := g.call(t.Context(), name, map[string]any{"tool": target, "arguments": map[string]any{"project_id": pid}}, nil); status != 403 {
+				t.Fatal("missing dispatch headers", status)
+			}
 			for _, tc := range []struct {
 				tool   string
 				values map[string]any

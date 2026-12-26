@@ -3,10 +3,13 @@ package mcp
 import (
 	"context"
 	"errors"
+	"maps"
 	"mime"
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const MusicGenerateTimeout = 65 * time.Minute
@@ -30,15 +33,34 @@ func musicTool(name string) bool {
 	return !strings.HasPrefix(name, "speech.") && audioToolAllowed(name)
 }
 
+func musicWAVLabel(value any) bool {
+	filename, ok := value.(string)
+	return ok && utf8.ValidString(filename) && utf8.RuneCountInString(filename) <= 128 &&
+		len(filename) > 4 && strings.EqualFold(filename[len(filename)-4:], ".wav") &&
+		strings.TrimSpace(filename) == filename && !strings.ContainsAny(filename, "/\\:") &&
+		strings.IndexFunc(filename, unicode.IsControl) < 0
+}
+
 func validMusicArguments(name string, args map[string]any) bool {
 	if !musicTool(name) {
 		return true
 	}
+	if name == "music.budget" && args["tool"] == "music.audio.bind" {
+		inner, ok := args["arguments"].(map[string]any)
+		return ok && len(args) == 2 && validMusicArguments("music.audio.bind", inner)
+	}
 	if name == "music.audio.bind" {
 		id, _ := args["artifact_id"].(string)
-		if !validMediaID(id) {
+		if !validMediaID(id) || !musicWAVLabel(args["filename"]) {
 			return false
 		}
+		if source, ok := args["source"].(map[string]any); ok && source["kind"] == "speech_output" && !musicWAVLabel(source["output_name"]) {
+			return false
+		}
+		// The binding schema requires a WAV basename. Only exempt this exact
+		// top-level label from the transport filter, never a nested filename.
+		args = maps.Clone(args)
+		delete(args, "filename")
 	}
 	return validBusinessMedia(args, "music")
 }
