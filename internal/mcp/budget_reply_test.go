@@ -54,3 +54,25 @@ func budgetTestResult(tool any) map[string]any {
 		"status": "free", "items": []any{}, "points": nil, "reason": nil,
 	}}
 }
+
+func TestDirectOperatorBudgetReply(t *testing.T) {
+	const target = "music3.generate"
+	direct := budgetTestResult(target)["structuredContent"].(map[string]any)
+	check := func(value any, want bool) {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]any{"result": value})
+		if BudgetReplyFor(raw, target) != want {
+			t.Error("unexpected operator quote validation")
+		}
+	}
+	check(direct, true)
+	check(map[string]any{"data": direct}, true)
+	check(map[string]any{"data": direct, "structuredContent": direct}, false)
+	check(budgetTestResult("acestep.generate")["structuredContent"], false)
+	direct["content"] = []any{}
+	check(direct, false)
+	delete(direct, "points")
+	check(direct, false)
+	delete(direct, "content")
+	check(direct, false)
+}

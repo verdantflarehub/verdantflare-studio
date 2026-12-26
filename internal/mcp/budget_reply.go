@@ -47,10 +47,28 @@ func budgetResultFor(result map[string]any, target string) bool {
 		return false
 	}
 	var quote map[string]any
-	if value, present := result["structuredContent"]; present {
-		quote, _ = value.(map[string]any)
-		if quote["tool"] != target {
+	// Independent operators return the seven quote fields directly in
+	// JSON-RPC result. Never treat a mixed envelope as a direct quote.
+	if _, direct := result["tool"]; direct {
+		if result["tool"] != target || len(result) != 7 {
 			return false
+		}
+		for _, key := range []string{"estimated_at", "basis", "status", "items", "reason", "points"} {
+			if _, present := result[key]; !present {
+				return false
+			}
+		}
+		return true
+	}
+	for _, key := range []string{"structuredContent", "data"} {
+		if value, present := result[key]; present {
+			if quote != nil {
+				return false
+			}
+			quote, _ = value.(map[string]any)
+			if quote["tool"] != target {
+				return false
+			}
 		}
 	}
 	if value, present := result["content"]; present {
@@ -124,4 +142,24 @@ func publicBudgetFields(value any, inspectText bool) bool {
 		}
 	}
 	return true
+}
+
+// Independent operator controls use JSON-RPC directly. Convert their checked
+// quote to a tools/call result before domain-specific projection. Preserve
+// the original JSON number tokens and decimal strings in both views.
+func operatorBudgetResult(raw json.RawMessage) json.RawMessage {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || string(fields["isError"]) == "true" {
+		return raw
+	}
+	quote := fields["data"]
+	if fields["tool"] != nil {
+		quote = raw
+	}
+	if quote == nil {
+		return raw
+	}
+	out, _ := json.Marshal(map[string]any{"structuredContent": quote, "isError": false,
+		"content": []map[string]string{{"type": "text", "text": string(quote)}}})
+	return out
 }

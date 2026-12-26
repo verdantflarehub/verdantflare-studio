@@ -631,6 +631,13 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		}
 		headers["X-Project-Id"] = pid
 	} else if mediaBudgetTool(name) {
+		if name == "music.budget" && len(args) == 2 {
+			// The Music service quotes the registered public name, including
+			// when a caller supplied a legacy operation name.
+			if target, ok := args["tool"].(string); ok && musicRenames[target] != "" {
+				args = map[string]any{"tool": musicRenames[target], "arguments": args["arguments"]}
+			}
+		}
 		if name == "project.budget" && len(args) == 2 {
 			if target, ok := args["tool"].(string); ok && args["arguments"] != nil {
 				args = map[string]any{"tool": registeredBusinessName(target), "arguments": args["arguments"]}
@@ -797,6 +804,9 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	if result, ok := envelope["result"]; ok {
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			result = g.projectOperatorCapabilities(name, result)
+			if operatorBudgetTool(name) {
+				result = operatorBudgetResult(result)
+			}
 		}
 		if Managed(name) || expectedVersion != "" || photoDomainTool(name) {
 			var version, id string

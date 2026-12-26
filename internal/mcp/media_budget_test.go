@@ -60,6 +60,9 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 				if !ok || rpc.Params.Name != name || len(rpc.Params.Arguments) != 2 || r.Header.Get("X-Project-Id") != expected || r.Header.Get("X-User-Id") != p.SubjectID || r.Header.Get("Authorization") != "Bearer "+token {
 					t.Error("incorrect budget dispatch")
 				}
+				if domain == "music" && rpc.Params.Arguments["tool"] == "voice.train" {
+					t.Error("legacy name reached Music")
+				}
 				result := budgetTestResult(rpc.Params.Arguments["tool"])
 				if domain == "photocraft" || domain == "tryon" {
 					quoted := rpc.Params.Arguments["tool"].(string)
@@ -191,7 +194,7 @@ func TestOperatorBudgetNestedScope(t *testing.T) {
 }
 
 func TestOperatorBudgetChecksGrantBeforeDispatch(t *testing.T) {
-	for _, target := range []string{"videoh3.generate", "world3dgs.reconstruct", "worldcapture.reconstruct", "worldmirror.reconstruct", "worlddlss5.enhance"} {
+	for _, target := range []string{"music3.generate", "acestep.generate", "yue2.generate", "uvr5.separate", "rvc.convert", "indextts2.synthesize", "cosyvoice3.synthesize", "videoh3.generate", "world3dgs.reconstruct", "worldcapture.reconstruct", "worldmirror.reconstruct", "worlddlss5.enhance"} {
 		t.Run(target, func(t *testing.T) {
 			checkOperatorBudgetDispatch(t, target)
 		})
@@ -238,7 +241,11 @@ func checkOperatorBudgetDispatch(t *testing.T, target string) {
 		if json.NewDecoder(r.Body).Decode(&rpc) != nil || rpc.Params.Name != quote || rpc.Params.Arguments.Tool != target || r.Header.Get("X-Project-Id") != snapshot.ProjectID {
 			t.Error("unexpected operator dispatch")
 		}
-		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": budgetTestResult(target)})
+		data := budgetTestResult(target)["structuredContent"].(map[string]any)
+		data["status"] = "unknown"
+		data["items"] = []any{map[string]any{"source": domain, "unit": nil, "amount": nil}}
+		data["reason"] = "metering_unavailable"
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": data})
 	}))
 	defer srv.Close()
 	g := NewGatewayWithClient(nil)
@@ -262,8 +269,13 @@ func checkOperatorBudgetDispatch(t *testing.T, target string) {
 	if _, status, _ := g.CallVerified(t.Context(), quote, args, p, uuid.Must(uuid.NewV7()).String()); status != 400 {
 		t.Fatal("conflicting project header", status)
 	}
+	wantInvalid := http.StatusNotFound
+	if domain == "indextts2" || domain == "cosyvoice3" {
+		// Speech validates the fixed synthesize target before route resolution.
+		wantInvalid = http.StatusBadRequest
+	}
 	for _, bad := range []string{quote, "image.create", "studio.invoke_tool"} {
-		if _, status, _ := g.CallVerified(t.Context(), quote, map[string]any{"tool": bad, "arguments": args["arguments"]}, p, ""); status != 404 {
+		if _, status, _ := g.CallVerified(t.Context(), quote, map[string]any{"tool": bad, "arguments": args["arguments"]}, p, ""); status != wantInvalid {
 			t.Fatal("invalid target", bad, status)
 		}
 	}
@@ -272,8 +284,24 @@ func checkOperatorBudgetDispatch(t *testing.T, target string) {
 	}
 	for _, want := range []int{403, 200} {
 		allow.Store(want == 200)
-		if _, status, err := g.CallVerified(t.Context(), quote, args, p, ""); status != want {
+		out, status, err := g.CallVerified(t.Context(), quote, args, p, "")
+		if status != want {
 			t.Fatalf("want %d got %d: %v", want, status, err)
+		}
+		if want == 200 {
+			raw, _ := json.Marshal(out)
+			var reply struct {
+				StructuredContent map[string]any
+				Content           []struct{ Text string }
+			}
+			if json.Unmarshal(raw, &reply) != nil || len(reply.Content) != 1 || reply.StructuredContent["tool"] != target || reply.StructuredContent["status"] != "unknown" {
+				t.Fatal("missing operator quote")
+			}
+			points, present := reply.StructuredContent["points"]
+			envelope, _ := json.Marshal(map[string]any{"result": out})
+			if !present || points != nil || !BudgetReplyFor(envelope, target) {
+				t.Fatal("inconsistent operator quote")
+			}
 		}
 	}
 	if sent.Load() != 1 || opens.Load() != 2 {
