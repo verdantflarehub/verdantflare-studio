@@ -35,7 +35,7 @@ function imageReference(input: unknown): ImageReference {
   throw Error('INVALID_REFERENCE')
 }
 
-export function creationInput(medium: Medium, input: Row, catalog: CreationCandidate[]) {
+export function creationInput(medium: Medium, input: Row, catalog: CreationCandidate[], projectReference?:string) {
   const image = medium === 'image'
   const candidates = catalog.filter(c => c.path === input.path && c.model === input.model)
   const options = candidates.filter(c => c.revision === input.revision)
@@ -79,6 +79,11 @@ export function creationInput(medium: Medium, input: Row, catalog: CreationCandi
       if (!option.fixedResolution) args.resolution = resolution
     }
     args.mode = option.mode
+  }
+  if(projectReference){
+    if(input.reference!==undefined||input.references!==undefined||editing||
+      (image ? !(option.maxImages || option.acceptsUpload) : option.mode==='text_to_video'||option.referenceCount!==1)) throw Error('INVALID_REFERENCE')
+    return {args,channel:option.channel}
   }
   if (!image && option.mode === 'text_to_video') {
     if (input.reference !== undefined) throw new Error('INVALID_REFERENCE')

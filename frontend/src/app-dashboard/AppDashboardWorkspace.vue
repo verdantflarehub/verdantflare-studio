@@ -24,7 +24,8 @@ import { nativeTaskLocation, nativeTaskTarget } from '../navigation/native-task-
 import { createAppCenterTransport } from '../app-center/transport'
 import { decodeView } from '../app-center/controller'
 import { createFileAccess, pickCreationImages, pickCreationReference } from './files'
-import { callDashboardCreation } from '../platform/mcp'
+import { callDashboardCreation, callTool, listWebMCPTools, uuidv7 } from '../platform/mcp'
+import { projectCreation } from '../platform/project-creation'
 
 const props = defineProps<{
   returnLocation?: RouteLocationRaw;
@@ -240,6 +241,14 @@ function createDashboardBinding(opened: OpenedDashboard) {
     requestApp: (input, signal) => recovery.runRequest(sid => client!.request(sid, input, signal), signal),
     async callCapability(name, input, signal) {
       if (name === 'files.read') return files.read(input, signal)
+      if(name==='project.creation'){
+        if(new URLSearchParams(location.search).get('host')==='desktop') throw Error('WEB_REQUIRED')
+        return projectCreation(input,opened.context,{
+          authorize:()=>authorizeCapability(name,signal), list:listWebMCPTools, uuid:uuidv7,
+          call:(tool,args,project)=>callTool(tool,args,project,signal),storage:localStorage,
+          async lock<T>(key:string,run:()=>Promise<T>):Promise<T>{return navigator.locks.request(key,async()=>run())}
+        })
+      }
       if (name === 'image.creation' || name === 'video.creation' || name === 'speech.creation' || name === 'music.creation') {
         if (input && typeof input === 'object' && !Array.isArray(input) && input.action === 'drop') {
           const ticket = String(input.ticket)

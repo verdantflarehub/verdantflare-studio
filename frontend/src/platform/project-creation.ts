@@ -1,0 +1,321 @@
+import type { AppContext, Json } from '../app-dashboard/types'
+import { record, type Row } from './creation-request.ts'
+import { readCreationCatalog } from './creation-catalog.ts'
+import { receipt, resultSummary, validTask } from './creation-receipt.ts'
+import { runCreation } from './creation-flow.ts'
+import { runMusicCreation } from './creation-music.ts'
+
+// Same order and labels as Project's workbench preview. Rebuild from the
+// authorized revision so an embedded page cannot substitute a different brief.
+const sections: Record<string, Record<string, string>> = {
+  ai_short_drama: {
+    scene: '剧本与场次',
+    cast: '人物与造型',
+    board: '分镜与动作',
+    camera: '机位与运镜',
+    lighting: '灯光',
+    sound: '对白与声音',
+    retake: '补拍要求',
+  },
+  creative_video: {
+    brief: '创意要求',
+    cast: '出镜人物',
+    board: '关键分镜',
+    camera: '机位与运镜',
+    lighting: '灯光',
+    sound: '音乐与节奏',
+    retake: '补拍要求',
+  },
+  image: { subject: '主体与人物', composition: '构图与光线', style: '美术风格', region: '局部修改范围' },
+  music: { structure: '段落与节奏', voice: '人声与演唱', mix: '混音要求' },
+}
+function currentPrompt(category: string, row: Row) {
+  const prompt = record(row.prompt).value
+  if (typeof prompt !== 'string' || !prompt.trim()) return denied()
+  const parts = [prompt]
+  for (const [key, label] of Object.entries(sections[category === 'video' ? 'creative_video' : category])) {
+    if (!Object.hasOwn(row, key)) continue
+    const text = record(row[key]).value
+    if (typeof text !== 'string') return denied()
+    if (text.trim()) parts.push(label + ' · ' + text)
+  }
+  return parts.join('\n')
+}
+
+interface Host {
+  authorize(): Promise<void>
+  list(): Promise<unknown[]>
+  call(tool: string, args: Row, project?: string): Promise<unknown>
+  uuid(): string
+  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+  lock<T>(key: string, run: () => Promise<T>): Promise<T>
+}
+const id = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const denied = (): never => {
+  throw Error('PROJECT_CREATION_DENIED')
+}
+
+// The app selects an object and an action. Only the host chooses MCP tools,
+// project scope, preflight checks and the task's idempotency key.
+export async function projectCreation(value: Json, context: AppContext, host: Host): Promise<Json> {
+  const { action, intentId } = record(value)
+  let sent = false
+  try {
+    return await execute(value, context, host, () => {
+      sent = true
+    })
+  } catch (error) {
+    // Only the host knows whether the request crossed the dispatch boundary.
+    // Never infer non-delivery from a timeout, a provider message or a missing receipt.
+    if (
+      action === 'submit' &&
+      !sent &&
+      context.appId === 'project' &&
+      typeof intentId === 'string' &&
+      id.test(intentId) &&
+      error instanceof Error &&
+      !['INTENT_ALREADY_SUBMITTED', 'SONG_PENDING'].includes(error.message)
+    )
+      return { intentId, status: 'not_sent' }
+    throw error
+  }
+}
+
+async function execute(value: Json, context: AppContext, host: Host, dispatch: () => void): Promise<Json> {
+  const { projectId, revisionId, medium, object, ...input } = record(value)
+  if (
+    context.appId !== 'project' ||
+    typeof projectId !== 'string' ||
+    !id.test(projectId) ||
+    typeof revisionId !== 'string' ||
+    !id.test(revisionId) ||
+    typeof object !== 'string' ||
+    !/^[A-Za-z0-9_-]{1,128}(\/[A-Za-z0-9_-]{1,128}){0,4}$/.test(object) ||
+    (medium !== 'image' && medium !== 'video' && medium !== 'music') ||
+    !['plan', 'catalog', 'submit', 'status', 'result', 'recover'].includes(String(input.action)) ||
+    'reference' in input ||
+    'references' in input ||
+    'edit' in input
+  )
+    return denied()
+  const project = projectId
+  const write = input.action === 'submit'
+  async function check() {
+    await host.authorize()
+    const current = record(await host.call('project.open', { project_id: project }, project))
+    const m = record(current.manifest)
+    if (
+      current.project_id !== project ||
+      current.revision_id !== current.head_revision_id ||
+      current.can_write !== true ||
+      ((write || input.action === 'plan') && current.revision_id !== revisionId) ||
+      !Array.isArray(m.domain_documents) ||
+      (medium === 'video'
+        ? !['video', 'creative_video', 'ai_short_drama'].includes(String(m.category))
+        : m.category !== medium)
+    )
+      return denied()
+    // An existing production document uses its own reviewed shot workflow.
+    if (
+      write &&
+      medium === 'video' &&
+      (current.production_phase ||
+        m.domain_documents.some((d) => record(d).document_type === 'project-content') ||
+        !/^(main|draft\/[a-z0-9_-]+)$/.test(String(object)))
+    )
+      return denied()
+    return m
+  }
+  const manifest = await check()
+  if (input.action === 'plan') {
+    if (medium !== 'video' || Object.keys(input).length !== 1) return denied()
+    const row = record(record(record(manifest.extensions)['studio.workbench'])[object])
+    const problem = record(row.requirement).value
+    if (typeof problem !== 'string' || problem.trim().length < 2 || Array.from(problem).length > 240)
+      return denied()
+    const locked = Object.entries(row)
+      .flatMap(([k, item]) => {
+        const field = record(item)
+        return field.human && ['camera', 'board', 'lighting', 'cast', 'retake', 'sound'].includes(k)
+          ? [k + '=' + field.value]
+          : []
+      })
+      .join('；')
+    if (Array.from(locked).length > 240) throw Error('SCOPE_TOO_LARGE')
+    const result = record(
+      await host.call(
+        'project.skill_guide',
+        { project_id: project, revision: revisionId, stage: 'plan', problem, ...(locked ? { locked } : {}) },
+        project,
+      ),
+    )
+    await host.authorize()
+    if (!Array.isArray(result.tasks) || typeof result.director !== 'string') return denied()
+    const tasks = result.tasks.map((task) => {
+      const { role, stage, question, field } = record(task)
+      if (
+        typeof role !== 'string' ||
+        typeof stage !== 'string' ||
+        typeof question !== 'string' ||
+        typeof field !== 'string'
+      )
+        return denied()
+      return { role, stage, question, field }
+    })
+    return { director: result.director, tasks }
+  }
+  let referenceVersion: string | undefined
+  if (write) {
+    const board = record(record(manifest.extensions)['studio.workbench'])
+    const row = record(board[String(object)])
+    const prompt = currentPrompt(String(manifest.category), row)
+    if ((medium === 'music' ? input.style : input.prompt) !== prompt) return denied()
+    if (medium === 'music' && input.lyrics !== record(row.lyrics).value) return denied()
+    if (row.reference) {
+      const reference = record(row.reference)
+      if (reference.value) {
+        if (medium === 'music' || !Array.isArray(manifest.files)) return denied()
+        const file = manifest.files.map(record).find((f) => f.file_id === reference.value)
+        const version = record(file?.content_ref).version_id
+        if (
+          typeof file?.path !== 'string' ||
+          !/[.](png|jpe?g|webp)$/i.test(file.path) ||
+          typeof version !== 'string' ||
+          !id.test(version) ||
+          version !== reference.file_version
+        )
+          return denied()
+        referenceVersion = version
+      }
+    }
+  }
+  const list = async () => {
+    await host.authorize()
+    return host.list()
+  }
+  const call = async (tool: string, args: Row, scope?: string) => {
+    if (
+      !tool.startsWith(medium + '.') ||
+      (scope !== undefined && scope !== project) ||
+      (args.project_id !== undefined && args.project_id !== project)
+    )
+      return denied()
+    if (tool.endsWith('.create')) {
+      await check()
+      dispatch()
+    } else await host.authorize()
+    return host.call(tool, args, scope)
+  }
+  const space = {
+    async lookup() {
+      await check()
+      return { state: 'ready' as const, projectID: project }
+    },
+    async beginWrite() {
+      await check()
+      return project
+    },
+    async history() {
+      return denied()
+    },
+    async importMossReference() {
+      return denied()
+    },
+  }
+  const original = () => {
+    const row = record(record(record(manifest.extensions)['studio.workbench'])[object as string])
+    if (!row.generation) throw Error('NO_CREATION_RECEIPT')
+    const raw = record(row.generation).value
+    if (typeof raw !== 'string') return denied()
+    const saved = record(JSON.parse(raw))
+    if (!id.test(String(input.intentId)) || saved.intentId !== input.intentId) return denied()
+    return saved
+  }
+  async function readSaved(kind: 'image' | 'video') {
+    const { taskId } = original()
+    if (!validTask(kind, taskId) || !['status', 'recover', 'result'].includes(String(input.action)))
+      return denied()
+    const action = input.action === 'result' ? 'result' : 'status'
+    const data = record(await call(kind + '.' + action, { task_id: taskId }, project))
+    if (data.project_id !== project) return denied()
+    return action === 'result'
+      ? resultSummary(kind, data, project, taskId)
+      : receipt(kind, data, project, taskId)
+  }
+  let result: unknown
+  if (medium === 'music') {
+    const { intentId, ...musicInput } = input
+    if (
+      ['submit', 'status'].includes(String(input.action)) &&
+      (typeof intentId !== 'string' || !id.test(intentId))
+    )
+      return denied()
+    const scope =
+      'vf.project.song:' +
+      JSON.stringify([
+        context.stationId,
+        context.organizationId,
+        context.userId,
+        context.installationId,
+        project,
+        object,
+      ])
+    const key = scope + ':' + project
+    // The dashboard's original intent is also Music's request_id. Across
+    // devices, only restore the operation bound to this object in Project.
+    if (input.action === 'status' && host.storage.getItem(key) !== intentId) {
+      if (host.storage.getItem(key) !== null) return denied()
+      original()
+    }
+    const storage = {
+      getItem(k: string) {
+        return k === key && input.action === 'status' ? String(intentId) : host.storage.getItem(k)
+      },
+      setItem(k: string, v: string) {
+        host.storage.setItem(k, v)
+      },
+      removeItem(k: string) {
+        if (host.storage.getItem(k) === intentId) host.storage.removeItem(k)
+      },
+    }
+    result = await runMusicCreation(musicInput, {
+      ...host,
+      async call(tool, args, scope) {
+        if (tool !== 'music.generate') return call(tool, args, scope)
+        // The song journal was reserved under the same lock. Release only
+        // this request if the last permission/revision check prevented dispatch.
+        if (scope !== project || args.project_id !== project || args.request_id !== intentId) return denied()
+        try {
+          await check()
+        } catch (error) {
+          storage.removeItem(key)
+          throw error
+        }
+        dispatch()
+        return host.call(tool, args, scope)
+      },
+      list,
+      space,
+      scope,
+      storage,
+      uuid: () => String(intentId),
+    })
+  } else {
+    try {
+      result = await runCreation(medium, input, {
+        ...host,
+        context,
+        space,
+        call,
+        project: { id: project, object, referenceVersion },
+        pick: async () => denied(),
+        catalog: (kind) => readCreationCatalog(kind, list, call, true, true),
+      })
+    } catch (error) {
+      if (write || !(error instanceof Error) || error.message !== 'NO_CREATION_RECEIPT') throw error
+      result = await readSaved(medium)
+    }
+  }
+  await host.authorize()
+  return JSON.parse(JSON.stringify(result)) as Json
+}

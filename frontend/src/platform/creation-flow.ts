@@ -6,6 +6,7 @@ import { fixedID, mossOutput, receipt, resultSummary, validTask } from './creati
 
 type Context = { stationId: string; organizationId: string; userId: string; installationId: string; appId: string }
 interface Dependencies {
+  project?: { id:string; object:string; referenceVersion?:string }
   writeReference?: ReferenceWriter
   context: Context
   storage: Pick<Storage, 'getItem' | 'setItem'>
@@ -98,7 +99,8 @@ function checkCapacity(store: Map<string, File>, files: readonly File[]) {
 export async function runCreation(medium: Medium, value: unknown, deps: Dependencies) {
   const { context, space, call } = deps
   const parts = [context.stationId, context.organizationId, context.userId, context.appId, context.installationId]
-  if (context.appId !== medium + '-mcp' || parts.some(part => !part)) throw new Error('CAPABILITY_DENIED')
+  if ((deps.project ? context.appId!=='project'||!uuid.test(deps.project.id) : context.appId !== medium + '-mcp') || parts.some(part => !part)) throw new Error('CAPABILITY_DENIED')
+  if(deps.project) parts.push(medium,deps.project.object)
   const scope = 'vf.creation.v1:' + JSON.stringify(parts)
   const input = record(value)
   const action = input.action
@@ -238,7 +240,7 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       return receipt(medium, detail, project, taskId)
     }
     if (action !== 'submit') throw new Error('NO_CREATION_RECEIPT')
-    const request = creationInput(medium, input, await deps.catalog(medium))
+    const request = creationInput(medium, input, await deps.catalog(medium), deps.project?.referenceVersion)
     let picked
     if (request.picked) {
       const staged = deps.pickedImages?.get(request.picked)
@@ -250,7 +252,10 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     const ledger = journal(deps, medium, scope, project)
     if (ledger.read().some(r => r.intentId === intentId)) throw new Error('INTENT_ALREADY_SUBMITTED')
     let reference
-    if (picked || (request.upload && file)) {
+    if (deps.project?.referenceVersion) {
+      if(project!==deps.project.id || !fixedID.test('vfa1_'+deps.project.referenceVersion)) throw Error('REFERENCE_MISMATCH')
+      reference={artifactID:'vfa1_'+deps.project.referenceVersion,sha256:undefined}
+    } else if (picked || (request.upload && file)) {
       reference = await uploadReference(deps, project, picked ?? file!)
     } else if (request.moss) {
       reference = await space.importMossReference({

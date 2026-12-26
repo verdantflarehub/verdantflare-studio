@@ -67,7 +67,7 @@ export function uuidv7(): string {
 }
 
 /** Full discovery is a Web operation. Do not leak mock or desktop calls to Web. */
-async function listWebMCPTools(): Promise<unknown[]> {
+export async function listWebMCPTools(): Promise<unknown[]> {
   if (isMockEnabled() || new URLSearchParams(location.search).get('host') === 'desktop') {
     throw new MCPRequestError('Full Studio tool catalog is unavailable on this host', 503)
   }

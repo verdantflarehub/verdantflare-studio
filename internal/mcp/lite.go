@@ -30,7 +30,7 @@ func LiteCatalog(tools []ToolDefinition, siteReview bool) []ToolDefinition {
 				case "project.list":
 					t.Description += " 新建先传 include_creation_groups=true，查看归属和 create_hint。"
 				case "project.create":
-					t.Description += " 新建用 project.list 的 create_hint.commit_id（小写 UUIDv7），同一请求重试复用。entry_path 限 .md 或 .txt，创意视频用 category=creative_video。"
+					t.Description += " 新建用 project.list 的 create_hint.commit_id（小写 UUIDv7），同一请求重试复用。entry_path 限 .md 或 .txt，剧本用 script，影视用 ai_short_drama，创意视频用 creative_video，音乐用 music，图像用 image。按工具架构填写 production_format。"
 				}
 				out = append(out, t)
 				break

@@ -77,7 +77,7 @@ export async function readCreationCatalog(
   medium: Medium,
   list: () => Promise<unknown[]>,
   call: (name: string, args: Row) => Promise<unknown>,
-  includeDirectory = false
+  includeDirectory = false, projectScoped = false
 ): Promise<CreationCandidate[]> {
   const tools = new Map<string, Row>()
   for (const entry of (await list()).map(row)) {
@@ -95,7 +95,7 @@ export async function readCreationCatalog(
 
   const operation = medium + '.create'
   const defaultMode = image ? 'generate' : 'reference_to_video'
-  const required = ['project.creation_space', operation, ...['status', 'result', 'list', 'cancel'].map(op => medium + '.' + op)]
+  const required = [...(projectScoped ? [] : ['project.creation_space']), operation, ...['status', 'result', 'list', 'cancel'].map(op => medium + '.' + op)]
   if (!image) required.push('video.preflight')
   const blockers = required.flatMap(name => {
     const schema = tools.get(name)
