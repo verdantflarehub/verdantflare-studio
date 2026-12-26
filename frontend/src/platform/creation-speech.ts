@@ -4,6 +4,7 @@ import { fields, record, selected, type Row } from './creation-request.ts'
 import type { creationSpaceClient } from './creation-space'
 import type { AppContext } from '../app-dashboard/types'
 
+export type SpeechPreview = { revision_id: string; voice_id: string } | { name: string }
 type Host = {
   space: ReturnType<typeof creationSpaceClient>
   context: AppContext
@@ -14,7 +15,7 @@ type Host = {
   pickedAudio?: Map<string, File>
   writeReference?: ReferenceWriter
   lock: <T>(name: string, operation: () => Promise<T>) => Promise<T>
-  transfer: (path: string) => Promise<ArrayBuffer>
+  preview: (project: string, task: string, fixed: string, sha: string, speech: SpeechPreview) => Promise<Blob>
 }
 function engineId(value: unknown) {
   if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(value)) throw Error('INVALID_SPEECH_MODEL')
@@ -45,17 +46,16 @@ function rows(v: unknown): Row[] {
   return v.map(record)
 }
 
-async function audio(host: Host, entry: Row) {
-  const content_ref = ref(entry.content_ref)
-  const response = record(await host.call('artifact.read', { mode: 'download', content_ref }))
-  const v = record(response.version)
-  const { store_id, artifact_id, version_id } = content_ref
-  const path = '/v2/artifacts/' + version_id + '/content?store_id=' + store_id + '&artifact_id=' + artifact_id
-  if (response.content_path !== path || JSON.stringify(ref(v)) !== JSON.stringify(content_ref) ||
-      v.mime !== 'audio/wav' || typeof v.size !== 'number' || v.size <= 0 || v.size > 32 * 1024 * 1024 ||
-      v.sha256 !== entry.sha256 || (entry.size !== undefined && v.size !== entry.size)) throw new Error('INVALID_SPEECH_AUDIO')
-  const data = await host.transfer(path)
-  if (data.byteLength !== v.size || await digest(data) !== entry.sha256) throw new Error('INVALID_SPEECH_AUDIO')
+async function audio(host: Host, project: string, task: string, entry: Row, speech: SpeechPreview) {
+  const fixed = entry.artifact_id
+  if (typeof fixed !== 'string' || !fixedID.test(fixed) || typeof entry.sha256 !== 'string' ||
+      !sha.test(entry.sha256) || ('name' in speech && (entry.mime !== 'audio/wav' || !Number.isSafeInteger(entry.size))))
+    throw new Error('INVALID_SPEECH_AUDIO')
+  const blob = await host.preview(project, task, fixed, entry.sha256, speech)
+  if (blob.type !== 'audio/wav' || blob.size < 44 || blob.size > (task ? 32 : 2) * 1024 * 1024 ||
+      (entry.size !== undefined && blob.size !== entry.size)) throw new Error('INVALID_SPEECH_AUDIO')
+  const data = await blob.arrayBuffer()
+  if (await digest(data) !== entry.sha256) throw new Error('INVALID_SPEECH_AUDIO')
   let raw = ''
   const bytes = new Uint8Array(data)
   for (let i = 0; i < bytes.length; i += 8192) raw += String.fromCharCode(...bytes.subarray(i, i + 8192))
@@ -187,9 +187,10 @@ export async function runSpeechCreation(value: unknown, host: Host) {
   }
   if (action === 'preview') {
     fields(input, ['action', 'voiceId'])
-    const voice = (await openSpace(host, project_id, false)).voices.find(v => v.voice_id === input.voiceId)
-    if (!voice) throw new Error('SPEECH_VOICE_REQUIRED')
-    return audio(host, record(voice.reference))
+    const { scope, voices } = await openSpace(host, project_id, false)
+    const voice = voices.find(v => v.voice_id === input.voiceId)
+    if (!voice || typeof voice.voice_id !== 'string') throw new Error('SPEECH_VOICE_REQUIRED')
+    return audio(host, project_id, '', record(voice.reference), { revision_id: scope.revision_id, voice_id: voice.voice_id })
   }
   if (action === 'result') {
     fields(input, ['action', 'taskId', 'version'])
@@ -199,7 +200,7 @@ export async function runSpeechCreation(value: unknown, host: Host) {
     const entry = rows(output.outputs).find(o => o.name === name)
     if (summary(output, project_id).taskId !== task_id || output.status !== 'succeeded' || !entry)
       throw new Error('INVALID_SPEECH_AUDIO')
-    return audio(host, entry)
+    return audio(host, project_id, task_id, entry, { name })
   }
 
 if (action === 'status' && input.taskId) {

@@ -8,6 +8,10 @@ import (
 	"github.com/verdantflarehub/verdantflare-studio/internal/strictjson"
 )
 
+type speechPreviewReader interface {
+	SpeechPreview(ctx context.Context, p project.Principal, pid, task, revision, voice, name, fixed, sha string) ([]byte, string, error)
+}
+
 type videoReferenceReader interface {
 	VideoReferencePreview(context.Context, project.Principal, string, string, string, string, int) ([]byte, string, error)
 }
@@ -18,6 +22,11 @@ type mossPreviewReader interface {
 
 func (d *Dashboards) PreviewReference(ctx context.Context, token, session string, body io.Reader, g DashboardContentGateway) ([]byte, string, Result) {
 	var in struct {
+		Speech *struct {
+			Revision string `json:"revision_id,omitempty"`
+			Voice    string `json:"voice_id,omitempty"`
+			Name     string `json:"name,omitempty"`
+		} `json:"speech,omitempty"`
 		Index   *int   `json:"video_index,omitempty"`
 		Project string `json:"project_id"`
 		Task    string `json:"task_id"`
@@ -28,7 +37,12 @@ func (d *Dashboards) PreviewReference(ctx context.Context, token, session string
 		return nil, "", Error(400, "INVALID_CONTENT_REQUEST")
 	}
 	expected := "video-mcp"
-	if in.Index != nil {
+	if in.Speech != nil {
+		if in.Index != nil {
+			return nil, "", Error(400, "INVALID_CONTENT_REQUEST")
+		}
+		expected = "speech-mcp"
+	} else if in.Index != nil {
 		expected = "image-mcp"
 	}
 	ctx, actor, launch, out := d.contentBeginCapability(ctx, token, session, mediaCapability(expected))
@@ -43,7 +57,13 @@ func (d *Dashboards) PreviewReference(ctx context.Context, token, session string
 	var data []byte
 	var mime string
 	var err error
-	if in.Index != nil {
+	if in.Speech != nil {
+		reader, ok := g.(speechPreviewReader)
+		if !ok {
+			return nil, "", contentFailure(503, out.RequestID)
+		}
+		data, mime, err = reader.SpeechPreview(ctx, p, in.Project, in.Task, in.Speech.Revision, in.Speech.Voice, in.Speech.Name, in.ID, in.SHA)
+	} else if in.Index != nil {
 		reader, ok := g.(videoReferenceReader)
 		if !ok {
 			return nil, "", contentFailure(503, out.RequestID)

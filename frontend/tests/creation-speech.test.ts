@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { digest } from '../src/platform/creation-reference.ts'
 import assert from 'node:assert/strict'
 import { runSpeechCreation } from '../src/platform/creation-speech.ts'
 
@@ -119,4 +120,34 @@ test('speech WAV retries the original Artifact write and registers only the veri
   assert.equal(audio.artifact_id, profileID)
   assert.deepEqual(Object.keys(audio).sort(), ['artifact_id','commit_id','expected_revision_id','kind','sha256'])
   assert.ok(!calls.some(([name]) => name === 'artifact.write'))
+})
+
+test('speech preview binds revision or output name and rejects corrupted Artifact bytes', async () => {
+  const { host, run } = fixture()
+  const bytes = new Uint8Array(48)
+  const reference = { artifact_id: profileID, sha256: await digest(bytes.buffer) }
+  const voice = 'v-' + intent
+  const original = host.call
+  host.call = async (name, args, pid) => {
+    if (name === 'speech.voices') return { ...args, voices: [{
+      voice_source: 'project_candidate', compatible: true, voice_id: voice,
+      path: 'speech/voices/' + voice + '/profile.json', reference
+    }] }
+    if (name === 'speech.result') return { ...args, status:'succeeded',
+      outputs:[{ ...reference, name:'editing.wav', mime:'audio/wav', size:bytes.length }] }
+    return original(name, args, pid)
+  }
+  host.preview = async (pid, selected, fixed, sha, selector) => {
+    assert.deepEqual([pid, fixed, sha], [project, profileID, reference.sha256])
+    assert.deepEqual([selected, selector], selected ? [task, { name:'editing.wav' }] :
+      ['', { revision_id:task, voice_id:voice }])
+    return new Blob([bytes], {type:'audio/wav'})
+  }
+  const result = { action:'result', taskId:task, version:'editing' }
+  const expected = { url:'data:audio/wav;base64,' + 'A'.repeat(64) }
+  assert.deepEqual(await run({ action:'preview', voiceId:voice }), expected)
+  assert.deepEqual(await run(result), expected)
+  bytes[0]++
+  await assert.rejects(run(result), /INVALID_SPEECH_AUDIO/)
+  await assert.rejects(run({ ...result, version:'original' }), /INVALID_SPEECH_AUDIO/)
 })

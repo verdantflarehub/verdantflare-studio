@@ -32,7 +32,16 @@ func (f *previewFixture) VideoReferencePreview(ctx context.Context, p project.Pr
 	return f.MossPreview(ctx, p, pid, "imgtask-0123456789abcdef", id, sha)
 }
 
+func (f *previewFixture) SpeechPreview(ctx context.Context, p project.Principal, pid, task, revision, voice, name, id, sha string) ([]byte, string, error) {
+	if name != "original.wav" || !project.ValidID(task) || revision != "" || voice != "" {
+		f.t.Fatal("wrong speech selection")
+	}
+	_, _, err := f.MossPreview(ctx, p, pid, "imgtask-0123456789abcdef", id, sha)
+	return []byte("wave"), "audio/wav", err
+}
+
 func TestDashboardMossPreview(t *testing.T) {
+	t.Run("speech", func(t *testing.T) { checkPreview(t, "speech-mcp", "image-mcp", "speech.creation") })
 	t.Run("moss", func(t *testing.T) { checkPreview(t, "video-mcp", "image-mcp", "video.creation") })
 	t.Run("video", func(t *testing.T) { checkPreview(t, "image-mcp", "video-mcp", "image.creation") })
 }
@@ -70,13 +79,19 @@ func checkPreview(t *testing.T, expected, other, capability string) {
 				req["task_id"] = "vec-20261201000000-0012"
 				req["video_index"] = 0
 			}
+			wantData, wantType := "image", "image/png"
+			if expected == "speech-mcp" {
+				req["task_id"] = uuid.Must(uuid.NewV7()).String()
+				req["speech"] = map[string]any{"name": "original.wav"}
+				wantData, wantType = "wave", "audio/wav"
+			}
 			if state == "extra" {
 				req["url"] = "other"
 			}
 			raw, _ := json.Marshal(req)
 			data, mime, out := f.service.PreviewReference(ctx, "test-session", launch.DashboardSessionID, bytes.NewReader(raw), g)
 			if state == "valid" {
-				if out.Status != 200 || string(data) != "image" || mime != "image/png" || g.calls != 1 {
+				if out.Status != 200 || string(data) != wantData || mime != wantType || g.calls != 1 {
 					t.Fatal(out.Status, g.calls)
 				}
 			} else if out.Status == 200 || data != nil || mime != "" || ((state == "revoked" || state == "changedSpace") != (g.calls == 1)) {

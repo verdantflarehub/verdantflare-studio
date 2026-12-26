@@ -8,7 +8,7 @@ import { digest, referenceThumbnail } from './creation-reference'
 import { imageTransfer } from './creation-transfer'
 import { record } from './creation-request'
 import { runMusicCreation } from './creation-music'
-import { runSpeechCreation } from './creation-speech'
+import { runSpeechCreation, type SpeechPreview } from './creation-speech'
 import type { AppContext, Json } from '../app-dashboard/types'
 
 interface MCPError {
@@ -93,7 +93,7 @@ const transfer = imageTransfer()
 export async function callDashboardCreation(name: 'image.creation' | 'video.creation' | 'speech.creation' | 'music.creation', input: Json,
   context: AppContext, signal: AbortSignal, authorize: () => Promise<void>, pick: () => Promise<File>,
   pickedImages?: Map<string, File>, pickImages?: () => Promise<readonly File[]>, writeReference?: ReferenceWriter,
-  previewReference?: (project: string, task: string, fixed: string, sha: string, index?: number) => Promise<Blob>): Promise<Json> {
+  previewReference?: (project: string, task: string, fixed: string, sha: string, index?: number, speech?: SpeechPreview) => Promise<Blob>): Promise<Json> {
   const medium = name === 'image.creation' ? 'image' : name === 'video.creation' ? 'video' : name === 'music.creation' ? 'music' : 'speech'
   function active() {
     if (signal.aborted || isMockEnabled() || context.appId !== medium + '-mcp' ||
@@ -163,14 +163,10 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
       async lock<T>(name: string, op: () => Promise<T>): Promise<T> {
         return navigator.locks.request(name, async () => op())
       },
-      async transfer(path) {
-        await authorize()
+      async preview(project, task, fixed, sha, speech) {
         active()
-        const response = await fetch(path, {
-          credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal,
-        })
-        if (!response.ok) throw new Error('SPEECH_TRANSFER_FAILED')
-        return response.arrayBuffer()
+        if (!previewReference) throw Error('CAPABILITY_DENIED')
+        return previewReference(project, task, fixed, sha, undefined, speech)
       }
     })
     await authorize()

@@ -213,17 +213,17 @@ export function createDashboardWebClient(
       const extraHeaders = resolveIncludeNsfw() ? { 'X-VF-Include-NSFW': '1' } : undefined
       return call(sessionPath(sessionId) + '/requests', 'POST', input, signal, extraHeaders)
     },
-    async referencePreview(sid: string, project: string, task: string, fixed: string, sha: string, signal: AbortSignal, index?: number) {
+    async referencePreview(sid: string, project: string, task: string, fixed: string, sha: string, signal: AbortSignal, index?: number, speech?: import('../platform/creation-speech').SpeechPreview) {
       const path = sessionPath(sid) + '/artifacts/reference-preview'
       const res = await fetcher(new URL(path, base).href, {
         method:'POST', credentials:'same-origin', cache:'no-store', redirect:'error', signal,
         headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({project_id:project,task_id:task,artifact_id:fixed,sha256:sha,video_index:index})
+        body:JSON.stringify({project_id:project,task_id:task,artifact_id:fixed,sha256:sha,video_index:index,speech})
       })
       const size = Number(res.headers.get('Content-Length'))
       const type = res.headers.get('Content-Type')
-      if (res.status !== 200 || !Number.isSafeInteger(size) || size < 1 || size > 20*1024*1024 ||
-          !type || !['image/png','image/jpeg','image/webp'].includes(type)) return failure('INVALID_REFERENCE')
+      if (res.status !== 200 || !Number.isSafeInteger(size) || size < 1 || size > (speech ? (task ? 32 : 2) : 20)*1024*1024 ||
+          !type || (speech ? type !== 'audio/wav' : !['image/png','image/jpeg','image/webp'].includes(type))) return failure('INVALID_REFERENCE')
       const blob = await res.blob()
       if (blob.size !== size || blob.type !== type) return failure('REFERENCE_MISMATCH')
       return blob
