@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"mime"
+	"net/http"
 	"net/url"
 	"strings"
 	"unicode/utf8"
@@ -212,16 +213,34 @@ func (d *DesktopArtifact) Metadata(ctx context.Context, a *desktopconnection.Cre
 	return v, nil
 }
 
+// Desktop credentials have their own completed-upload registry and transfer
+// authorities. Keep the authorization adjacent to the GET and preserve its
+// exact scope instead of reinterpreting it as a dashboard request.
+func (d *DesktopArtifact) openAuthorizedContent(ctx context.Context, a *desktopconnection.CredentialAuthorization, ref project.ContentRef, access project.Access) (*http.Response, int, error) {
+	if err := d.authorizeRead(ctx, a, ref, access); err != nil {
+		return nil, 0, err
+	}
+	var resp *http.Response
+	var status int
+	var err error
+	if access == (project.Access{}) {
+		resp, status, err = d.gateway.readCompletedUpload(ctx, a.Principal(), ref)
+	} else {
+		resp, status, err = d.gateway.transfer(ctx, a.Principal(), "GET", "/v2/artifacts/"+ref.VersionID+"/content", desktopArtifactQuery(ref, access).Encode(), nil, 0, "", "")
+	}
+	if err != nil {
+		return nil, status, project.ErrDependency
+	}
+	return resp, status, nil
+}
+
 func (d *DesktopArtifact) readText(ctx context.Context, a *desktopconnection.CredentialAuthorization, v project.ContentVersion, access project.Access) ([]byte, error) {
 	if v.Size > desktopArtifactTextLimit || !desktopArtifactTextMIME(v.MIME) {
 		return nil, project.ErrInvalid
 	}
-	if e := d.authorizeRead(ctx, a, v.ContentRef, access); e != nil {
-		return nil, e
-	}
-	resp, status, e := d.gateway.Transfer(ctx, a.Principal(), "GET", "/v2/artifacts/"+v.VersionID+"/content", desktopArtifactQuery(v.ContentRef, access).Encode(), nil, 0)
+	resp, status, e := d.openAuthorizedContent(ctx, a, v.ContentRef, access)
 	if e != nil {
-		return nil, project.ErrDependency
+		return nil, e
 	}
 	defer resp.Body.Close()
 	if status != 200 || resp.ContentLength != v.Size || resp.Uncompressed || len(resp.Header.Values("Content-Encoding")) != 0 {

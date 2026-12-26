@@ -159,7 +159,7 @@ func TestDesktopBlenderTLSOneConnectionScopesAndPinnedCalls(t *testing.T) {
 			}
 			t.Setenv("STUDIO_BLENDER_SERVICE_TOKEN", strings.Repeat("b", 32))
 			tools, err := d.Tools(t.Context(), f.resolve)
-			want := map[string]int{desktopconnection.WorkBuddyImageScope: 27, desktopconnection.WorkBuddyVideoScope: 71, desktopconnection.WorkBuddyMediaScope: 117}[scope]
+			want := map[string]int{desktopconnection.WorkBuddyImageScope: 27, desktopconnection.WorkBuddyVideoScope: 27 + 39, desktopconnection.WorkBuddyMediaScope: 27 + 39 + 33 + 12}[scope]
 			if err != nil || len(tools) != want {
 				t.Fatal("scope directory", len(tools), err)
 			}

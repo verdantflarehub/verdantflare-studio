@@ -189,13 +189,23 @@ func TestDesktopAudioTLSProfilesCredentialsAndRevocation(t *testing.T) {
 			tools, err := d.Tools(t.Context(), f.resolve)
 			want := 27
 			if scope == desktopconnection.WorkBuddyVideoScope {
-				want = 71
+				want = 27 + 39
 			}
 			if scope == desktopconnection.WorkBuddyMediaScope {
-				want = 105
+				want = 27 + 39 + 33
 			}
 			if err != nil || len(tools) != want {
 				t.Fatal("exact scope directory", len(tools), err)
+			}
+			for _, tool := range tools {
+				if legacyVideoImport(tool.Name) || legacyMusicImport(tool.Name) {
+					t.Fatal("retired import advertised", tool.Name)
+				}
+			}
+			for _, name := range []string{"asset.import", "music.asset.import", "video.import", "video.import_prepare", "video.import_chunk", "video.import_commit", "video.import_status"} {
+				if _, _, err = d.Call(t.Context(), f.resolve, name, []byte(`{}`)); err == nil || calls.Load() != 0 {
+					t.Fatal("retired import dispatched", name)
+				}
 			}
 			if scope != desktopconnection.WorkBuddyMediaScope {
 				if _, _, err = d.Call(t.Context(), f.resolve, "workflow.preflight", []byte(`{"workflow":"generate"}`)); err == nil || calls.Load() != 0 {
@@ -204,7 +214,11 @@ func TestDesktopAudioTLSProfilesCredentialsAndRevocation(t *testing.T) {
 				return
 			}
 			for _, domain := range desktopMusicDomains {
-				// Every registered prefix uses the dedicated Music credential.
+				// The old asset prefix contained only the retired import, checked above.
+				if domain == "asset" {
+					continue
+				}
+				// Every active prefix uses the dedicated Music credential.
 				var name string
 				for _, tool := range g.services[domain].Tools {
 					if tool.Name != "workflow.preflight" && tool.Name != "music.production_capabilities" {

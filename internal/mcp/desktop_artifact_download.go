@@ -71,12 +71,9 @@ func (d *DesktopArtifact) OpenDownload(parent context.Context, resolve DesktopAr
 	if e != nil {
 		return nil, e
 	}
-	if e = d.authorizeRead(ctx, b, ref, access); e != nil {
-		return nil, e
-	}
-	resp, status, e := d.gateway.Transfer(ctx, b.Principal(), "GET", "/v2/artifacts/"+ref.VersionID+"/content", desktopArtifactQuery(ref, access).Encode(), nil, 0)
+	resp, status, e := d.openAuthorizedContent(ctx, b, ref, access)
 	if e != nil {
-		return nil, project.ErrDependency
+		return nil, e
 	}
 	if !validDesktopDownloadHeaders(resp, status, v) {
 		resp.Body.Close()
