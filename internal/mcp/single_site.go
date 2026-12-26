@@ -24,7 +24,7 @@ func siteBusinessTool(name string) bool {
 	}
 	switch domain {
 	case "tela":
-		return operation == "render" || operation == "status"
+		return operation == "render" || operation == "status" || operation == "budget"
 	case "project", "artifact", "world", "speech", "photocraft", "tryon", "image", "imagegen", "imageedit", "imagemoss", "imagesr", "facefusion", "video", "videoh3", "h3charswap", "h3motion", "videolipsync", "music", "music3", "acestep", "uvr5", "rvc", "yue2", "indextts2", "cosyvoice3", "worldmirror", "world3dgs", "worlddlss5", "blender", "audio", "resources", "chatgpt", "google", "googleflow", "grok", "higgsfield", "midjourney", "apimart", "fal", "comfyui":
 		return true
 	}

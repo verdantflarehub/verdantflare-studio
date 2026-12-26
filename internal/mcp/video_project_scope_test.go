@@ -11,7 +11,7 @@ import (
 )
 
 func TestTelaSiteTools(t *testing.T) {
-	if !siteBusinessTool("tela.render") || !siteBusinessTool("tela.status") || siteBusinessTool("tela.admin") || siteBusinessTool("tela.render.extra") {
+	if !siteBusinessTool("tela.render") || !siteBusinessTool("tela.status") || !siteBusinessTool("tela.budget") || siteBusinessTool("tela.admin") || siteBusinessTool("tela.render.extra") {
 		t.Fatal("unexpected Tela tool visibility")
 	}
 	if operatorMediaDomain("", "tela", []string{"tela.render", "tela.status"}) != "video" {
