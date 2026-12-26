@@ -2,6 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useHostStore } from '../platform/hostStore'
+import { useNavigationStore } from '../platform/navigationStore'
+import { registeredEntry, openRegisteredDashboard } from './navigation'
 import { useAppCenterStore } from './store'
 import { selectCards } from './controller'
 import { directoryLocation, directoryView } from './directory-route'
@@ -31,6 +33,7 @@ import {
 } from './open-ux'
 import type { NoticeOriginView, RuntimeNoticeMessage } from './open-ux'
 
+const navigation = useNavigationStore()
 const host = useHostStore(), store = useAppCenterStore(), route = useRoute(), router = useRouter()
 store.setVisible('directory', true)
 const query = ref(typeof route.query.q === 'string' ? route.query.q : ''), group = ref('all'), filter = ref(directoryView(route.query.view)), menuKey = ref('')
@@ -135,6 +138,7 @@ const legacy = computed(() => {
 const businessRoute = computed(() => ['app-dashboard', 'app-dashboard-legacy', 'app-instance'].includes(String(route.name)) && !legacy.value.target && !legacy.value.error)
 const installationId = computed(() => typeof route.params.appId === 'string' ? route.params.appId : typeof route.params.installationId === 'string' ? route.params.installationId : '')
 
+const registered = computed(() => businessRoute.value ? registeredEntry(navigation.state.value, installationId.value) : undefined)
 const runtimeCard = computed(() => {
   const view = store.state.value
   if (!view || store.state.status === 'error') return null
@@ -148,7 +152,7 @@ const runtimeCard = computed(() => {
 const pendingStartOpenAppId = ref('')
 const startingStoppedApp = ref(false)
 const stoppedInterstitialVisible = computed(() => {
-  if (!businessRoute.value) return false
+  if (!businessRoute.value || registered.value) return false
   const card = runtimeCard.value
   if (!card) return false
   if (card.state === 'stopped') return true
@@ -157,7 +161,7 @@ const stoppedInterstitialVisible = computed(() => {
 })
 const dashboardActive = computed(() =>
   businessRoute.value
-  && (store.state.status === 'error' || (store.state.value !== null && !stoppedInterstitialVisible.value)),
+  && (registered.value !== undefined || store.state.status === 'error' || (store.state.value !== null && !stoppedInterstitialVisible.value)),
 )
 
 watch([businessRoute, () => host.connected], ([active, connected]) => {
@@ -230,11 +234,15 @@ const dashboardAccess = {
 }
 
 async function authorizeDashboard(target: string, signal: AbortSignal): Promise<string> {
+  if (registered.value && target === installationId.value) return registered.value.installationId
   await store.ensureView()
   return resolveDashboardTarget(target, dashboardAccess, signal)
 }
 
 async function openDashboard(id: string, signal?: AbortSignal) {
+  if (registered.value) {
+    return openRegisteredDashboard(id, () => navigation.state.value, dashboardClient, signal)
+  }
   return openDashboardWithSingleBindingRetry(id, {
     ...dashboardAccess,
     openAppCenterV2: (input, targetInstallationId, reqSignal) =>
@@ -455,11 +463,11 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
     />
   </div></main>
   <AppDashboardWorkspace :active="dashboardActive" :installation-id="installationId" :titles="titles"
-    :authorization-epoch="store.state.value?.scope.authorizationEpoch ?? ''"
+    :authorization-epoch="(registered ? navigation.state.value?.projection.scope.authorizationEpoch : store.state.value?.scope.authorizationEpoch) ?? ''"
     :open-dashboard="openDashboard" :authorize-dashboard="authorizeDashboard" :return-location="returnLocation">
     <template #notice>
       <p v-if="activeRuntimeMessage" class="panel appcenter-message" role="alert">{{ activeRuntimeMessage }}</p>
-      <AppRuntimeNotice :card="runtimeCard" @start="kind => runtimeCard && perform(runtimeCard, kind, 'runtime')" />
+      <AppRuntimeNotice v-if="!registered" :card="runtimeCard" @start="kind => runtimeCard && perform(runtimeCard, kind, 'runtime')" />
     </template>
   </AppDashboardWorkspace>
   <LegacyWorkspace :target="legacy.target" :route-error="legacy.error" :return-location="returnLocation">

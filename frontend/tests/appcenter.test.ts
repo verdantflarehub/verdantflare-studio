@@ -6,7 +6,7 @@ import { createScopedNoticeController, openDashboardWithSingleBindingRetry, reso
 import { createAppCenterTransport } from '../src/app-center/transport.ts'
 import { validAppCenterView } from '../src/app-center/schema.generated.ts'
 import type { AppCenterCard, AppCenterView, V2CommandRequest } from '../src/app-center/schema.generated.ts'
-import { appCenterNavigationEntries } from '../src/app-center/navigation.ts'
+import { registeredEntry, openRegisteredDashboard } from '../src/app-center/navigation.ts'
 import { managementActions, versionLabel } from '../src/app-center/card-actions.ts'
 import { publisherLabel } from '../src/app-center/presentation.ts'
 import { directoryLocation, directoryView } from '../src/app-center/directory-route.ts'
@@ -202,7 +202,7 @@ test('display arrays preserve missing versus declared empty and reject malformed
   }
 })
 
-test('menus use the shared v2 snapshot while preserving title, pin and order', () => {
+test('registered menus open without a runtime snapshot and revoke changed bindings', async () => {
   const v = view()
   const navigation: NavigationEnvelope = {
     mode: 'preinstalled', preferenceRevision: '7', projection: {
@@ -212,41 +212,29 @@ test('menus use the shared v2 snapshot while preserving title, pin and order', (
       }],
     },
   }
-  const state = { status: 'ready' as const, value: v, stale: false, error: '', refreshing: false }
-  const entry = appCenterNavigationEntries(navigation, state, now)[0]
-  assert.equal(entry.availability, 'ready')
-  assert.equal(entry.title, 'My title')
-  assert.equal(entry.order, 17)
-  assert.equal(entry.pinned, false)
-  assert.equal(entry.bindingRevision, v.items[0].openBinding?.bindingRevision)
-  assert.equal(entry.entryId, 'main', 'navigation entry is not the Dashboard entry')
-  assert.equal(appCenterNavigationEntries(navigation, state, now + 86400000)[0].availability, 'ready')
-  assert.equal(appCenterNavigationEntries(navigation, { ...state, stale: true }, now)[0].availability, 'ready', 'background stale flag does not flash sidebar entries to unknown')
-  for (const scenario of ['failed', 'suspended', 'scope', 'version', 'reinstalled', 'blocked', 'no-binding', 'removed']) {
-    const next = structuredClone(state) as any, nav = structuredClone(navigation)
-    switch (scenario) {
-      case 'failed': next.status = 'error'; next.stale = true; next.error = 'SOURCE_UNAVAILABLE'; break
-      case 'suspended': next.status = 'idle'; next.stale = true; break
-      case 'scope': next.value.scope.authorizationEpoch = 'changed'; break
-      case 'version': next.value.items[0].installedVersion = '1.1.0'; break
-      case 'reinstalled': next.value.items[0].openBinding.installationId = id(9); break
-      case 'blocked': next.value.items[0].actions[0].enabled = false; next.value.items[0].actions[0].reasonCode = 'OPERATION_IN_PROGRESS'; break
-      case 'no-binding': next.value.items[0].openBinding = null; break
-      case 'removed': next.value.items = []; break
-    }
-    const closed = appCenterNavigationEntries(nav, next, now)[0]
-    assert.notEqual(closed.availability, 'ready', scenario)
-    assert.equal(closed.bindingRevision, undefined, scenario)
-    assert.equal(closed.title, 'My title')
-    assert.equal(closed.pinned, false)
+  const entry = navigation.projection.entries[0]
+  delete entry.availability
+  assert.equal(registeredEntry(navigation, 'sample'), entry)
+  const opened = {
+    context: { ...v.scope, contextRevision: v.scope.authorizationEpoch },
+    launch: { ...entry, dashboardSessionId: 'session' },
   }
-  state.value.items[0].state = 'stopped'
-  state.value.items[0].desiredState = 'stopped'
-  state.value.items[0].actions[0].enabled = false
-  state.value.items[0].actions[0].reasonCode = 'SERVICE_NOT_READY'
-  assert.equal(appCenterNavigationEntries(navigation, state, now)[0].availability, 'offline')
-  assert.equal(appCenterNavigationEntries(navigation, state, now)[0].openReason, 'SERVICE_NOT_READY')
-  assert.equal(navigation.projection.entries[0].availability, 'unknown', 'source preferences not mutated')
+  let closed = 0
+  const client = { open: async () => opened as any, close: async () => { closed++ } }
+  assert.equal(await openRegisteredDashboard(id(4), () => navigation, client), opened)
+  for (const change of ['removed', 'scope', 'version']) {
+    const next = structuredClone(navigation)
+    if (change === 'removed') next.projection.entries = []
+    if (change === 'scope') next.projection.scope.authorizationEpoch = 'revoked'
+    if (change === 'version') next.projection.entries[0].appVersion = '9.0.0'
+    let initial = true
+    await assert.rejects(openRegisteredDashboard(id(4), () => {
+      if (!initial) return next
+      initial = false
+      return navigation
+    }, client), /BINDING_CHANGED/)
+  }
+  assert.equal(closed, 3)
 })
 
 test('generated v2 schema rejects malformed values and retired v1 fields', () => {
@@ -469,7 +457,7 @@ test('join reuses a running view read while refresh still supersedes it', async 
   controller.dispose()
 })
 
-test('stopped dashboard App routes to StoppedAppInterstitial while uninstalled App blocks opening', () => {
+test('stopped app retains navigation and directory start action while uninstalled app blocks opening', () => {
   const value = view()
   const card = value.items[0]
   assert.equal(openIntentV2(card, false), 'open')
@@ -486,10 +474,7 @@ test('stopped dashboard App routes to StoppedAppInterstitial while uninstalled A
       }],
     },
   } as NavigationEnvelope
-  const [entry] = appCenterNavigationEntries(envelope, { status: 'ready', value, refreshing: false, stale: false, error: '' })
-  assert.equal(entry.availability, 'offline')
-  assert.equal(entry.cardKey, card.cardKey)
-  assert.equal(entry.bindingRevision, card.openBinding!.bindingRevision)
+  assert.equal(registeredEntry(envelope, card.appId)?.installationId, card.openBinding!.installationId)
 
   card.state = 'not_installed'
   card.installedVersion = null

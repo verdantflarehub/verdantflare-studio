@@ -93,12 +93,14 @@ func testMemberReadOnlyBinding(t *testing.T, app string) {
 	denied()
 	item.AppID = app
 	item.Installation.DesiredState = "stopped"
-	list(0)
-	denied()
+	list(1)
 	item.Installation.DesiredState = "running"
 	old := now.Add(-time.Minute)
 	item.Service.ObservedAt = &old
-	denied()
+	list(1)
+	if _, err := f.service.readInstallation(ctx, actor, id); err != nil {
+		t.Fatal("heartbeat affected registered access", err)
+	}
 	item.Service.ObservedAt = &now
 	facts.GeneratedAt = old
 	denied()

@@ -129,14 +129,6 @@ func TestNavigationConsumesAppCenterAndKeepsPreferences(t *testing.T) {
 			}
 			entry := v.Projection.Entries[0]
 			want := "unknown"
-			// Availability reports the observed service; a pending operation no
-			// longer hides a ready service or blocks entry.
-			if scenario == "ready" || scenario == "unpin" || scenario == "blocking" {
-				want = "ready"
-			}
-			if scenario == "stopped" {
-				want = "offline"
-			}
 			if entry.Availability != want || !entry.Pinned || entry.InstallationID != facts.Items[0].Installation.InstallationID {
 				t.Fatal("menu and card differ", entry)
 			}
@@ -147,7 +139,7 @@ func TestNavigationConsumesAppCenterAndKeepsPreferences(t *testing.T) {
 				}
 				facts.Items[0].Service.State = "stopped"
 				v = navigationView(t, n.Get(context.Background(), "test-session"))
-				if v.Projection.Entries[0].Pinned || v.Projection.Entries[0].Availability != "offline" {
+				if v.Projection.Entries[0].Pinned || v.Projection.Entries[0].Availability != "unknown" {
 					t.Fatal("offline reset preference")
 				}
 			}

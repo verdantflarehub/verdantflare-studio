@@ -12,8 +12,6 @@ import { isSettingsPath } from '../platform/settingsRoutes'
 import NavigationRow from './NavigationRow.vue'
 import type { NavigationEntry } from '../navigation/controller'
 import { useAppCenterStore } from '../app-center/store'
-import { appCenterNavigationEntries } from '../app-center/navigation'
-import { reasonLabel } from '../app-center/labels'
 import { directoryLocation, directoryView, isDirectoryRoute } from '../app-center/directory-route'
 import { selectCards } from '../app-center/controller'
 import { hostTheme } from '../theme/hostTheme'
@@ -57,22 +55,18 @@ watch(() => [route.fullPath, navigation.pinned] as const, () => {
   }
 }, { immediate: true })
 const entryLocation = (entry: NavigationEntry, path = entry.route) => dashboardLocation(entry.appId, path)
-function entryReason(entry: NavigationEntry) { return appcenter ? reasonLabel('openReason' in entry ? entry.openReason as string : null) : entry.availability === 'offline' ? '应用离线' : '应用状态待确认' }
 const feedback = ref('')
 async function openEntry(entry: NavigationEntry, target = entry.route) {
   feedback.value = ''
   if (!target || !(target === entry.route || entry.children?.some(child => child.route === target))) return
   try {
-    if (appcenter) {
-      const value = navigation.state.value
-      if (!value) return
-      const current = appCenterNavigationEntries(value, appcenter.state).find(item => item.installationId === entry.installationId && item.entryId === entry.entryId && item.appVersion === entry.appVersion)
-      if (!current?.cardKey || !current.bindingRevision) { feedback.value = entryReason(entry); return }
-      if (!(target === current.route || current.children?.some(child => child.route === target))) return
-      appcenter.pinOpen(entry.installationId, current.bindingRevision)
-      const failed = await router.push(entryLocation(current, target))
-      if (failed) appcenter.takeOpenBinding(entry.installationId)
-    } else await router.push(entryLocation(entry, target))
+    const current = navigation.entries.find(item => item.installationId === entry.installationId
+      && item.appId === entry.appId && item.entryId === entry.entryId && item.appVersion === entry.appVersion)
+    if (!current || !(target === current.route || current.children?.some(child => child.route === target))) {
+      feedback.value = '应用入口已变更，请刷新菜单。'
+      return
+    }
+    await router.push(entryLocation(current, target))
   } catch { feedback.value = '应用暂时无法打开，请刷新后重试。' }
 }
 function refreshNavigation() { if (host.connected) { void navigation.refresh() } }
@@ -171,8 +165,7 @@ onBeforeUnmount(() => {
           <NavigationRow :label="entry.title" :icon="entry.iconRef" :children="entryMenu(entry).hasChildren"
             :href="entryMenu(entry).navigable ? router.resolve(entryLocation(entry)).href : undefined"
             :current="entryMenu(entry).parentCurrent" :parent-current="entrySelected(entry)" :expanded="expanded.has(branchKey(entry))"
-            :controls="'children-' + entry.installationId" :badge="entry.availability !== 'ready' ? (entry.availability === 'offline' ? '离线' : '待确认') : undefined"
-            :badge-title="entry.availability !== 'ready' ? entryReason(entry) : undefined"
+            :controls="'children-' + entry.installationId"
             @activate="openEntry(entry)" @toggle="toggleBranch(branchKey(entry))" />
           <div v-if="entry.children?.length" :hidden="!expanded.has(branchKey(entry))" :inert="!expanded.has(branchKey(entry))" :id="'children-' + entry.installationId" class="children">
             <NavigationRow v-for="child in entry.children" :key="child.entryId" child :label="child.title" :href="router.resolve(entryLocation(entry, child.route)).href"
