@@ -175,6 +175,7 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
     }
   }
 
+  const draftMedia = launch.appId === 'world' && grants.has('artifact.write') ? { draftMediaMode: 'prepare_media' as const } : {}
   const sdk: AppSDK = Object.freeze({
     version,
     media: Object.freeze({
@@ -224,7 +225,7 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
         })))
       }, true, undefined, 120_000)
     } }),
-    capabilities: Object.freeze({ call: async (name: string, input: Json, options?: { signal?: AbortSignal }) => {
+    capabilities: Object.freeze({ ...draftMedia, call: async (name: string, input: Json, options?: { signal?: AbortSignal }) => {
       const body = jsonCopy(input)
       // Viewing already published results requires the installed dashboard,
       // not the personal generation grant. Never forward an extra argument.

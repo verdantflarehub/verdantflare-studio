@@ -48,6 +48,19 @@ function fixture(overrides: Partial<SDKAdapters> = {}, grants = ['app.request', 
   return { ...createAppSDK(launch, {...initial, appId}, adapters), calls, launch }
 }
 
+test('draft media preparation is advertised only to World with Artifact write access', t => {
+  for (const [app, grant, expected] of [
+    ['world', 'artifact.write', 'prepare_media'],
+    ['world', 'artifact.read', undefined],
+    ['project', 'artifact.write', undefined],
+  ] as const) {
+    const session = fixture({}, [grant], app)
+    t.after(session.dispose)
+    assert.equal(session.sdk.capabilities.draftMediaMode, expected)
+    assert(Object.isFrozen(session.sdk.capabilities))
+  }
+})
+
 test('Artifact reads cancel on hide; writes survive hide but never session revocation', async t => {
   const pending: Array<{ name: string; signal: AbortSignal; finish: (v: null) => void }> = []
   const session = fixture({ callCapability: (name, _input, signal) => new Promise(finish => {

@@ -66,7 +66,10 @@ export interface AppSDK {
     request(input: Navigation): Promise<void>
   }
   readonly files: { select(input: FileSelection): Promise<readonly SelectedFile[]> }
-  readonly capabilities: { call(name: string, input: Json, options?: RequestOptions): Promise<Json> }
+  readonly capabilities: {
+    readonly draftMediaMode?: 'prepare_media'
+    call(name: string, input: Json, options?: RequestOptions): Promise<Json>
+  }
   readonly app: { request(input: AppRequest, options?: RequestOptions): Promise<AppResponse> }
   readonly instances: { open(input: InstanceEntry): Promise<void> }
   readonly media: { preview(input: MediaPreviewInput): Promise<void>; close(): void; subscribeGallery(listener: (event: { id: string; index: number }) => Promise<void>): Unsubscribe }
