@@ -33,8 +33,40 @@ func musicTool(name string) bool {
 	return !strings.HasPrefix(name, "speech.") && audioToolAllowed(name)
 }
 
-// Older registrations returned a native track even for a fixed WAV input.
+// An old Music3 operator can return inline WAV data. Reject its registration
+// even when the caller omits the flag, including alternate schema branches.
+func music3SchemaSafe(node any, depth int) bool {
+	if depth > 64 {
+		return false
+	}
+	switch v := node.(type) {
+	case map[string]any:
+		props, _ := v["properties"].(map[string]any)
+		for field := range props {
+			if transportField(strings.ToLower(field)) {
+				return false
+			}
+		}
+		for _, child := range v {
+			if !music3SchemaSafe(child, depth+1) {
+				return false
+			}
+		}
+	case []any:
+		for _, child := range v {
+			if !music3SchemaSafe(child, depth+1) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func fixedMusicDefinition(tool ToolDefinition) bool {
+	if tool.Name == "music3.generate" {
+		return music3SchemaSafe(tool.InputSchema, 0)
+	}
+	// Older registrations returned a native track even for a fixed WAV input.
 	if tool.Name != "music.audio.bind" {
 		return true
 	}

@@ -19,6 +19,54 @@ func worldMediaTestEnv(t *testing.T) {
 	t.Setenv("STUDIO_WORLD_SERVICE_TOKEN", strings.Repeat("w", 32))
 }
 
+func TestMusic3LegacyRegistration(t *testing.T) {
+	var hits atomic.Int32
+	peer := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer peer.Close()
+	g := NewGatewayWithClient(nil)
+	p := project.Principal{SubjectID: desktopArtifactID(), OrganizationID: desktopArtifactID(), RequestID: desktopArtifactID()}
+	args := map[string]any{"project_id": desktopArtifactID(), "instructions": "test", "lyrics": "test"}
+	const name = "music3.generate"
+	const quote = "music3.budget"
+	old := map[string]any{"properties": map[string]any{"return_wav_base64": map[string]any{"type": "boolean"}}}
+	for _, tc := range []struct {
+		schema map[string]any
+		safe   bool
+	}{
+		{old, false},
+		{map[string]any{"oneOf": []any{old}}, false},
+		{map[string]any{"properties": map[string]any{"lyrics": map[string]any{"type": "string"}}}, true},
+	} {
+		tools := []ToolDefinition{{Name: name, InputSchema: tc.schema}, budgetFixture("music3")}
+		g.services["music3"] = ServiceRegistration{Domain: "music3", Endpoint: peer.URL, Tools: tools}
+		if (len(g.ListTools()) == 2) != tc.safe || (len(SiteTools(g.ListTools())) == 2) != tc.safe {
+			t.Fatal("route discovery", tc.safe)
+		}
+		found, err := Discover(tools, map[string]any{"name": name})
+		if err != nil || (found.(map[string]any)["structuredContent"].(map[string]any)["total"] == 1) != tc.safe {
+			t.Fatal("dynamic discovery", tc.safe, err)
+		}
+		for _, op := range []string{name, quote} {
+			values := args
+			if op == quote {
+				values = map[string]any{"tool": name, "arguments": args}
+			}
+			_, _, _, err := UnwrapInvocation(tools, map[string]any{"name": op, "arguments": values})
+			if (err == nil) != tc.safe {
+				t.Fatal("dynamic invocation", op, tc.safe, err)
+			}
+			if !tc.safe {
+				if _, status, _ := g.CallVerified(t.Context(), op, values, p, ""); status != 404 {
+					t.Fatal("old definition", op, status)
+				}
+			}
+		}
+	}
+	if hits.Load() != 0 {
+		t.Fatal("legacy operator contacted")
+	}
+}
+
 func TestBusinessMediaAdmission(t *testing.T) {
 	worldMediaTestEnv(t)
 	var hits atomic.Int32

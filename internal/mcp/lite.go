@@ -197,10 +197,11 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 	if !validWorldMediaArguments(name, inner) || !validSpeechArguments(name, inner) || !validImageArguments(name, inner) || !validVideoArguments(name, inner) || !validMusicArguments(name, inner) || publicTelaTool(name) && !validTelaArguments(name, inner) {
 		return "", nil, nil, errLite
 	}
-	if name == "music.budget" && inner["tool"] == "music.audio.bind" {
+	if name == "music.budget" && inner["tool"] == "music.audio.bind" ||
+		name == "music3.budget" && inner["tool"] == "music3.generate" {
 		available := false
 		for _, tool := range tools {
-			if tool.Name == "music.audio.bind" && fixedMusicDefinition(tool) {
+			if tool.Name == inner["tool"] && fixedMusicDefinition(tool) {
 				available = true
 				break
 			}
