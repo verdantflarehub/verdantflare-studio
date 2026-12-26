@@ -42,6 +42,43 @@ func TransferScope(method, path, query string) (string, error) {
 	return q.Get("project_id"), nil
 }
 
+// PutClientUpload handles the public Studio binary route. The path contains
+// only a reservation ID. Resolve it as the verified owner before streaming.
+func (g *Gateway) PutClientUpload(ctx context.Context, p project.Principal, path string, body io.Reader, length int64) (*http.Response, int, error) {
+	if !p.Valid() {
+		return nil, 403, project.ErrForbidden
+	}
+	if _, err := TransferScope(http.MethodPut, path, ""); err != nil || body == nil || length < 0 {
+		return nil, 400, project.ErrInvalid
+	}
+	id := strings.Split(path, "/")[4]
+	var scope struct {
+		UploadID  string `json:"upload_id"`
+		ProjectID string `json:"project_id,omitempty"`
+		DraftID   string `json:"world_draft_id,omitempty"`
+		Size      int64  `json:"size"`
+	}
+	if err := g.scopedJSON(ctx, p, "artifact", http.MethodGet, "/v2/artifacts/uploads/"+id+"/scope", "", "", nil, &scope); err != nil {
+		status, _ := desktopArtifactHTTPError(err)
+		return nil, status, err
+	}
+	if scope.UploadID != id || scope.Size < 0 || (scope.ProjectID == "") == (scope.DraftID == "") ||
+		scope.ProjectID != "" && !project.ValidID(scope.ProjectID) || scope.DraftID != "" && !project.ValidID(scope.DraftID) {
+		return nil, 502, project.ErrDependency
+	}
+	if scope.Size != length {
+		return nil, 400, project.ErrInvalid
+	}
+	if scope.DraftID != "" {
+		if status, err := g.checkDraftMedia(ctx, p, project.Access{WorldDraftID: scope.DraftID}, nil); err != nil {
+			return nil, status, err
+		}
+	} else if _, status, err := g.writableProject(ctx, p, scope.ProjectID); err != nil {
+		return nil, status, err
+	}
+	return g.transfer(ctx, p, http.MethodPut, path, "", body, length, scope.ProjectID, scope.DraftID)
+}
+
 func (g *Gateway) Transfer(ctx context.Context, p project.Principal, method, path, query string, body io.Reader, length int64) (*http.Response, int, error) {
 	if method == "GET" {
 		if !p.Valid() {

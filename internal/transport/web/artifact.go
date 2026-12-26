@@ -29,7 +29,7 @@ func (s *Server) artifactTransfer(c *gin.Context) {
 	}
 	r := c.Request
 	scope, err := mcp.TransferScope(r.Method, r.URL.Path, r.URL.RawQuery)
-	if err != nil || r.URL.RawPath != "" || r.Header.Get("Content-Encoding") != "" || r.Header.Get("Range") != "" || (r.Header.Get("X-Project-Id") != "" && r.Header.Get("X-Project-Id") != scope) || (r.Method == "GET" && r.ContentLength != 0) {
+	if err != nil || r.URL.RawPath != "" || r.URL.ForceQuery || r.Header.Get("Content-Encoding") != "" || r.Header.Get("Range") != "" || (r.Header.Get("X-Project-Id") != "" && r.Header.Get("X-Project-Id") != scope) || (r.Method == "GET" && r.ContentLength != 0) || (r.Method == "PUT" && len(r.Header.Values("X-World-Draft-Id")) != 0) {
 		fail(400, "INVALID_ARGUMENT")
 		return
 	}
@@ -57,17 +57,17 @@ func (s *Server) artifactTransfer(c *gin.Context) {
 		fail(503, "DEPENDENCY_UNAVAILABLE")
 		return
 	}
-	var body io.Reader
+	var response *http.Response
+	var status int
 	if r.Method == "PUT" {
-		body = http.MaxBytesReader(c.Writer, r.Body, maxSize)
+		response, status, err = gateway.PutClientUpload(r.Context(), p, r.URL.Path, http.MaxBytesReader(c.Writer, r.Body, maxSize), r.ContentLength)
+	} else {
+		response, status, err = gateway.Transfer(r.Context(), p, r.Method, r.URL.Path, r.URL.RawQuery, nil, 0)
 	}
-	response, status, err := gateway.Transfer(r.Context(), p, r.Method, r.URL.Path, r.URL.RawQuery, body, r.ContentLength)
-	if err != nil {
-		fail(status, "DEPENDENCY_UNAVAILABLE")
-		return
+	if response != nil {
+		defer response.Body.Close()
 	}
-	defer response.Body.Close()
-	if status != 200 {
+	if err != nil || response == nil || status != 200 {
 		// Do not forward arbitrary downstream bodies or headers on rejection.
 		code := "DEPENDENCY_UNAVAILABLE"
 		switch status {
@@ -79,6 +79,8 @@ func (s *Server) artifactTransfer(c *gin.Context) {
 			code = "NOT_FOUND"
 		case 409:
 			code = "CONTENT_NOT_READY"
+		case 503:
+			code = "DEPENDENCY_UNAVAILABLE"
 		default:
 			status = 502
 		}

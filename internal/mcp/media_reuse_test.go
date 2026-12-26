@@ -241,7 +241,20 @@ func TestMediaDesktopAndGateway(t *testing.T) {
 	if staleErr == nil || st != 503 || unread.Len() != len(webData) {
 		t.Fatal("missing directory consumed data", st, staleErr)
 	}
-	resp, code, err := g.PutProjectMedia(ctx, auth().Principal(), snap.ProjectID, web.UploadID, strings.NewReader(webData), int64(len(webData)))
+	denied.Store(true)
+	if _, status, err := g.PutClientUpload(ctx, auth().Principal(), web.ContentPath, unread, int64(len(webData))); status != 403 || err == nil || unread.Len() != len(webData) {
+		t.Fatal("revoked project PUT", status, err)
+	}
+	denied.Store(false)
+	if _, status, err := g.PutClientUpload(ctx, auth().Principal(), web.ContentPath, unread, int64(len(webData)+1)); status != 400 || err == nil || unread.Len() != len(webData) {
+		t.Fatal("wrong upload length", status, err)
+	}
+	otherOwner := auth().Principal()
+	otherOwner.SubjectID = desktopArtifactID()
+	if _, status, err := g.PutClientUpload(ctx, otherOwner, web.ContentPath, unread, int64(len(webData))); status != 404 || err == nil || unread.Len() != len(webData) {
+		t.Fatal("wrong owner", status, err)
+	}
+	resp, code, err := g.PutClientUpload(ctx, auth().Principal(), web.ContentPath, unread, int64(len(webData)))
 	if resp != nil {
 		resp.Body.Close()
 	}
@@ -410,8 +423,11 @@ func TestDraftMediaGateway(t *testing.T) {
 		}
 		t.Fatal("unscoped upload replay", status)
 	}
+	if _, status, err := g.PutClientUpload(ctx, p, u.ContentPath, body, int64(len(data))); status != 403 || err == nil || body.Len() != len(data) {
+		t.Fatal("revoked draft PUT", status, err)
+	}
 	denied.Store(false)
-	resp, status, err := g.PutDraftMedia(ctx, p, draft, u.UploadID, body, int64(len(data)))
+	resp, status, err := g.PutClientUpload(ctx, p, u.ContentPath, body, int64(len(data)))
 	if resp != nil {
 		resp.Body.Close()
 	}
