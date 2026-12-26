@@ -333,3 +333,17 @@ func (g *Gateway) bindVoiceDraft(ctx context.Context, p project.Principal, deskt
 	}
 	return string(b), nil
 }
+
+func validCreationAudio(audio map[string]any) bool {
+	value := func(key string) string { v, _ := audio[key].(string); return v }
+	if !validMediaID(value("artifact_id")) || !project.ValidID(value("commit_id")) || !project.ValidID(value("expected_revision_id")) || !projectTransferSHA(value("sha256")) {
+		return false
+	}
+	switch value("kind") {
+	case "emotion":
+		return len(audio) == 5
+	case "voice":
+		return len(audio) == 8 && strings.TrimSpace(value("label")) != "" && (value("engine") == "indextts2" || value("engine") == "cosyvoice3") && projectTransferSHA(value("model_manifest_sha256"))
+	}
+	return false
+}

@@ -159,15 +159,18 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
   if (medium === 'speech') {
     const result = await runSpeechCreation(input, {
       space, call, pick, pickedAudio: pickedImages, context, uuid: uuidv7, storage: localStorage,
-      async transfer(path, body) {
+      writeReference,
+      async lock<T>(name: string, op: () => Promise<T>): Promise<T> {
+        return navigator.locks.request(name, async () => op())
+      },
+      async transfer(path) {
         await authorize()
         active()
         const response = await fetch(path, {
           credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal,
-          ...(body ? { method: 'PUT', body, headers: { 'Content-Type': 'audio/wav' } } : {})
         })
         if (!response.ok) throw new Error('SPEECH_TRANSFER_FAILED')
-        return body ? new ArrayBuffer(0) : response.arrayBuffer()
+        return response.arrayBuffer()
       }
     })
     await authorize()

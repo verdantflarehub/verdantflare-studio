@@ -58,6 +58,8 @@ func mediaCapability(app string) string {
 	switch app {
 	case "image-mcp":
 		return "image.creation"
+	case "speech-mcp":
+		return "speech.creation"
 	case "video-mcp":
 		return "video.creation"
 	}
@@ -89,7 +91,11 @@ func (d *Dashboards) mediaUpload(ctx context.Context, token, session string, in 
 	}
 	creation := mediaCapability(launch.AppID) != "artifact.write"
 	if creation {
-		if in.Source.Kind != "user_import" || !project.ValidID(in.Source.ProjectID) || in.Size <= 0 || in.Size > 20<<20 || (in.MIME != "image/png" && in.MIME != "image/jpeg" && in.MIME != "image/webp") {
+		allowed := in.Size <= 20<<20 && (in.MIME == "image/png" || in.MIME == "image/jpeg" || in.MIME == "image/webp")
+		if launch.AppID == "speech-mcp" {
+			allowed = in.Size <= 2<<20 && in.MIME == "audio/wav"
+		}
+		if in.Source.Kind != "user_import" || !project.ValidID(in.Source.ProjectID) || in.Size <= 0 || !allowed {
 			return contentFailure(403, out.RequestID)
 		}
 	} else if launch.AppID == "tela" {

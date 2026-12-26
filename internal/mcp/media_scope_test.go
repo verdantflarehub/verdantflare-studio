@@ -32,7 +32,15 @@ func TestCreationSpaceGateway(t *testing.T) {
 	for _, action := range []string{"lookup", "ensure", "register_audio"} {
 		args := map[string]any{"action": action}
 		if action == "register_audio" {
-			args["audio"] = map[string]any{"kind": "voice"}
+			audio := map[string]any{"kind": "voice", "engine": "indextts2", "label": "test", "model_manifest_sha256": strings.Repeat("1", 64), "commit_id": id(), "expected_revision_id": id(), "sha256": strings.Repeat("a", 64), "artifact_id": "vfa1_" + id()}
+			args["audio"] = audio
+			for _, key := range []string{"content_ref", "url", "bytes", "project_id"} {
+				audio[key] = "invalid"
+				if _, status, _ := g.CallVerified(t.Context(), name, args, p, ""); status != 400 {
+					t.Fatal("unexpected registration field", key)
+				}
+				delete(audio, key)
+			}
 		}
 		if _, status, err := g.CallVerified(t.Context(), name, args, p, ""); status != 200 || err != nil {
 			t.Fatalf("verified space request: %d %v", status, err)

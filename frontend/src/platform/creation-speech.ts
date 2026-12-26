@@ -1,5 +1,5 @@
 import { fixedID } from './creation-receipt.ts'
-import { digest } from './creation-reference.ts'
+import { digest, uploadReference, type ReferenceWriter } from './creation-reference.ts'
 import { fields, record, selected, type Row } from './creation-request.ts'
 import type { creationSpaceClient } from './creation-space'
 import type { AppContext } from '../app-dashboard/types'
@@ -12,7 +12,9 @@ type Host = {
   call: (name: string, args: Row, project?: string) => Promise<unknown>
   pick: () => Promise<File>
   pickedAudio?: Map<string, File>
-  transfer: (path: string, bytes?: ArrayBuffer) => Promise<ArrayBuffer>
+  writeReference?: ReferenceWriter
+  lock: <T>(name: string, operation: () => Promise<T>) => Promise<T>
+  transfer: (path: string) => Promise<ArrayBuffer>
 }
 function engineId(value: unknown) {
   if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(value)) throw Error('INVALID_SPEECH_MODEL')
@@ -117,28 +119,22 @@ async function importAudio(input: Row, host: Host) {
   const model = (await models(host)).find(m => m.engine === engine)
   if (!model || (kind === 'emotion' && !model.emotion)) throw new Error('INVALID_SPEECH_MODEL')
   const project_id = await host.space.beginWrite()
-  const { scope, voices } = await openSpace(host, project_id, true)
+  const { scope, voices, files } = await openSpace(host, project_id, true)
   if (kind === 'voice') {
     const existing = voices.find(v => v.engine === engine && record(v.reference).sha256 === sha256)
     if (existing) return { voiceId: existing.voice_id }
     if (voices.length >= 64) throw new Error('SPEECH_VOICE_LIMIT')
   }
-  const prepared = record(await host.call('artifact.write', {
-    mode: 'prepare', write_id: host.uuid(), source: { kind: 'user_import', project_id },
-    mime: 'audio/wav', size: data.byteLength, sha256
-  }))
-  const upload = record(prepared.upload)
-  const upload_id = id(upload.upload_id)
-  const path = '/v2/artifacts/uploads/' + upload_id + '/content'
-  if (upload.content_path !== path) throw new Error('INVALID_UPLOAD_PATH')
-  await host.transfer(path, data)
-  const version = record(record(await host.call('artifact.write', { mode: 'commit', upload_id })).version)
-  if (version.mime !== 'audio/wav' || version.sha256 !== sha256 || version.size !== data.byteLength)
-    throw new Error('INVALID_SPEECH_AUDIO')
+  const { artifactID } = await uploadReference(host, project_id, { bytes: data, mime: 'audio/wav', sha256 })
+  if (kind === 'emotion') {
+    const existing = files.find(f => typeof f.path === 'string' &&
+      /^speech\/emotions\/[a-f0-9-]+\.wav$/.test(f.path) && revisionArtifact(files, f.path) === artifactID)
+    if (existing) return { emotionId: id(String(existing.path).slice('speech/emotions/'.length, -4)) }
+  }
   const commit_id = host.uuid()
   const registered = record(await host.call('project.creation_space', {
     action: 'register_audio',
-    audio: { kind, content_ref: ref(version), expected_revision_id: scope.revision_id, commit_id, sha256,
+    audio: { kind, artifact_id: artifactID, expected_revision_id: scope.revision_id, commit_id, sha256,
       ...(kind === 'voice' ? { label, engine, model_manifest_sha256: model.model } : {}) }
   }))
   if (registered.state !== 'ready' || registered.project_id !== project_id) throw new Error('INVALID_SPEECH_SPACE')

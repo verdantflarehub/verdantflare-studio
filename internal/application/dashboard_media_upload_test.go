@@ -69,13 +69,13 @@ func (g *mediaUploadGateway) CallVerified(_ context.Context, name string, args m
 }
 
 func TestDashboardMediaUploadRecovery(t *testing.T) {
-	for _, app := range []string{"project", "tela", "image-mcp", "video-mcp"} {
+	for _, app := range []string{"project", "tela", "image-mcp", "video-mcp", "speech-mcp"} {
 		t.Run(app, func(t *testing.T) { checkDashboardMediaUploadRecovery(t, app) })
 	}
 }
 func checkDashboardMediaUploadRecovery(t *testing.T, app string) {
 	states := []string{"hit", "pending", "ambiguous", "ready", "prepared", "badPath", "revoked", "wrongApp"}
-	creation := app == "image-mcp" || app == "video-mcp"
+	creation := app == "image-mcp" || app == "video-mcp" || app == "speech-mcp"
 	if creation {
 		states = append(states, "wrongSpace", "wrongType", "tooLarge", "wrongGrant")
 	}
@@ -101,12 +101,21 @@ func checkDashboardMediaUploadRecovery(t *testing.T, app string) {
 			g := &mediaUploadGateway{stub, state}
 			g.in.Mode = "prepare_media"
 			g.in.MIME = "image/png"
+			if app == "speech-mcp" {
+				g.in.MIME = "audio/wav"
+			}
 			g.in.Source = project.Source{Kind: "user_import", ProjectID: uuid.Must(uuid.NewV7()).String()}
 			if state == "wrongType" {
-				g.in.MIME = "video/mp4"
+				g.in.MIME = "audio/wav"
+				if app == "speech-mcp" {
+					g.in.MIME = "image/png"
+				}
 			}
 			if state == "tooLarge" {
 				g.in.Size = 21 << 20
+				if app == "speech-mcp" {
+					g.in.Size = 2<<20 + 1
+				}
 			}
 			if state == "wrongSpace" || state == "wrongType" || state == "tooLarge" || state == "wrongGrant" {
 				out := f.service.PrepareContentUpload(ctx, "test-session", session, g.in, g)
