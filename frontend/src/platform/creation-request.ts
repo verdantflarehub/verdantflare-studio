@@ -93,8 +93,8 @@ export function creationInput(medium: Medium, input: Row, catalog: CreationCandi
     return { args, images, editing }
   }
   if (input.reference === undefined && image) return { args }
-  if (!option.acceptsUpload) throw new Error('INVALID_REFERENCE')
   const ref = record(input.reference)
+  if (!option.acceptsUpload && (image || ref.source !== 'moss' || option.referenceCount !== 1)) throw new Error('INVALID_REFERENCE')
   if (ref.source === 'upload' && option.acceptsUpload) {
     fields(ref, ['source'])
     return { args, upload: true, channel: option.channel }

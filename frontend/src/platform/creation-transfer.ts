@@ -14,8 +14,6 @@ type Deps = {
   thumbnail: (id: string, project: string, sha: string) => Promise<string>
 }
 
-export function mossImportKey(task: string, sha: string) { return 'vf-moss-' + task + '-' + sha }
-
 // One transient selection per tab. Neither the identifier nor the thumbnail
 // is authority to read a project or import an artifact.
 export function imageTransfer(now = Date.now) {
@@ -85,9 +83,7 @@ export function imageTransfer(now = Date.now) {
     if (action !== 'acceptImage' || item.receiver !== c.installationId ||
         pending !== item || item.until <= now()) throw Error('REFERENCE_EXPIRED')
     pending = undefined
-    // The existing Director path checks the exact archive version, actor, ACL
-    // and digest at both ends. A later explicit submit reuses this import key.
-    await space.importMossReference({projectID:project,taskID:taskId,sha256,importKey:mossImportKey(taskId,sha256)})
+    await space.importMossReference({projectID:project,taskID:taskId,sha256})
     if (back !== item || item.until <= now()) throw Error('REFERENCE_EXPIRED')
     return {source:'moss',taskId,sha256}
 

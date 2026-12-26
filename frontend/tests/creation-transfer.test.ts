@@ -18,7 +18,7 @@ function fixture() {
   const writes: unknown[] = []
   const deps = {
     context, space: {...creationSpaceClient(async()=>({project_id:project,state:'ready'}),async()=>[]),
-      async importMossReference(input: unknown) { writes.push(input); return {artifactID:'test',importID:'import',projectID:project,sha256} }},
+      async importMossReference(input: unknown) { writes.push(input); return {artifactID:'test',projectID:project,sha256} }},
     call:async()=>result, thumbnail:async()=> 'preview'
   }
   const video = {...deps, context:{...context,appId:'video-mcp',installationId:'v'}}
@@ -36,7 +36,7 @@ test('one explicit confirmation imports the exact MOSS original only once',async
   const submit=()=>f.video({action:'acceptImage',id})
   const results=await Promise.allSettled([submit(),submit()])
   assert.equal(results.filter(r=>r.status==='fulfilled').length,1)
-  assert.deepEqual(f.writes,[{taskID:taskId,projectID:project,sha256,importKey:'vf-moss-'+taskId+'-'+sha256}])
+  assert.deepEqual(f.writes,[{taskID:taskId,projectID:project,sha256}])
 })
 
 test('cancel restores the selected work and filter without importing',async()=>{

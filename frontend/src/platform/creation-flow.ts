@@ -1,4 +1,3 @@
-import { mossImportKey } from './creation-transfer.ts'
 import type { CreationCandidate } from './creation-catalog'
 import type { creationSpaceClient } from './creation-space'
 import { digest, readReference, uploadReference, referencePreview } from './creation-reference.ts'
@@ -238,7 +237,7 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       reference = await uploadReference(medium, call, project, picked ?? file!)
     } else if (request.moss) {
       reference = await space.importMossReference({
-        ...request.moss, projectID: project, importKey: mossImportKey(request.moss.taskID, request.moss.sha256)
+        ...request.moss, projectID: project
       })
     }
     const args: Row = { ...request.args, project_id: project }

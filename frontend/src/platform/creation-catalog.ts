@@ -96,8 +96,7 @@ export async function readCreationCatalog(
   const operation = medium + '.create'
   const defaultMode = image ? 'generate' : 'reference_to_video'
   const required = ['project.creation_space', operation, ...['status', 'result', 'list', 'cancel'].map(op => medium + '.' + op)]
-  if (!image) required.push('video.preflight', 'video.import_prepare', 'video.import_chunk',
-    'video.import_status', 'video.import_commit')
+  if (!image) required.push('video.preflight')
   const blockers = required.flatMap(name => {
     const schema = tools.get(name)
     if (!schema) return ['缺少工具：' + name]
@@ -108,8 +107,7 @@ export async function readCreationCatalog(
         strings(schema.required).every(key => key === 'action') ? [] : ['创作项目契约不兼容']
     }
     if (strings(schema.required).includes('scope')) return ['要求额外作用域：' + name]
-    if ((name === operation || name === 'video.preflight' || name.endsWith('.list') ||
-      name.startsWith('video.import_')) && !acceptsString(props.project_id)) return ['缺少项目参数：' + name]
+    if ((name === operation || name === 'video.preflight' || name.endsWith('.list')) && !acceptsString(props.project_id)) return ['缺少项目参数：' + name]
     if ((name === operation || name.endsWith('.status')) &&
       (!acceptsString(props.idempotency_key) || !acceptsString(props.project_id) || (name.endsWith('.status') &&
         strings(schema.required).some(key => key !== 'project_id' && key !== 'idempotency_key')))) {

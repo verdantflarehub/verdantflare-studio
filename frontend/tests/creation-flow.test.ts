@@ -260,11 +260,21 @@ test('video: host-selected reference, preflight and create use identical inputs;
   assert.equal(JSON.stringify(calls).includes('private.png'), false)
   assert.equal(calls.filter(([name]) => name === 'video.import_chunk').length, 2)
   overrides['video.result'] = () => ({
-    project_id: project, task_id: videoId, video_task_id: videoId, artifact_id: videoArtifact,
-    status: 'succeeded', output_sha256: hash, media: { duration_seconds: 5.167 }
+    project_id: project, task_id: videoId, video_task_id: videoId, artifact_id: 'vfa1_' + intentId,
+    status: 'succeeded', media: { duration_ms: 5167, mime: 'video/mp4', size: 128, sha256: hash }
   })
   assert.deepEqual(await op({ action: 'result', intentId }),
-    { taskId: videoId, outputs: [{ artifactId: videoArtifact, sha256: hash, duration: 5.167 }] })
+    { taskId: videoId, outputs: [{ artifactId: 'vfa1_' + intentId, sha256: hash, duration: 5.167 }] })
+  const final = {project_id: project, task_id: videoId, status:'succeeded', artifact_id:'vfa1_' + intentId,
+    media:{mime:'video/mp4', size:128, sha256:hash}}
+  overrides['video.result'] = () => final
+  assert.deepEqual(await op({action:'result', intentId}),
+    {taskId:videoId, outputs:[{artifactId:final.artifact_id,sha256:hash}]})
+  for (const change of [{artifact_id:videoArtifact}, {output_artifact_id:'vfa1_' + project},
+    {media:{...final.media, size:0}}, {media:{...final.media, mime:'image/png'}}, {video_task_id:'other'}]) {
+    overrides['video.result'] = () => ({...final, ...change})
+    await assert.rejects(op({action:'result',intentId}), /RESULT_MISMATCH|UNVERIFIED_ARTIFACT/)
+  }
   overrides['video.result'] = () => ({ task_id: videoId, project_id: 'other' })
   await assert.rejects(op({ action: 'result', intentId }), /RESULT_MISMATCH/)
 })
@@ -276,17 +286,18 @@ test('a verified MOSS handoff feeds H3 once; lost response recovery never import
   })
   deps.space = creationSpaceClient(deps.call, async () => [
     tool('image.archive_for_video', 'project_id task_id expected_sha256'),
-    tool('video.import_prepare', 'project_id idempotency_key filename size sha256 purpose image_task_id source_content_ref')
   ])
-  const source = { store_id: project, artifact_id: uuid(), version_id: intentId }
-  const archive = { project_id: project, image_task_id: imageId, image_artifact_id: imageArtifact,
-    filename: 'moss.png', size: 120, sha256: hash, source_content_ref: source }
-  overrides['image.archive_for_video'] = () => ({ ...archive, status: 'archived' })
-  overrides['video.import_prepare'] = args => {
-    assert.deepEqual(args.source_content_ref, source)
-    return { ...archive, purpose: 'reference', status: 'committed', source_verification: 'station_artifact',
-      import_id: 'imp_' + 'a'.repeat(32), artifact: { project_id: project, artifact_id: videoArtifact,
-        operation: 'video.import', size: 120, filename: 'moss.png', sha256: hash } }
+  const fixed = 'vfa1_' + intentId
+  overrides['image.archive_for_video'] = () => ({
+    status: 'archived', artifact_id: fixed, media_type: 'image/png', size: 120, sha256: hash
+  })
+  const catalog = deps.catalog
+  deps.catalog = async () => (await catalog()).map(row => ({ ...row, acceptsUpload: false, referenceCount: 1 }))
+  overrides['video.preflight'] = args => {
+    assert.equal(args.references.images[0].artifact_id, fixed)
+    return { status:'validated', operator_app_id:'video-engine-cluster', wake_on_task:true, submission_lookup:true,
+      prompt:prompt.trim(), input_digest:'sha256:'+hash, reference_mapping:[{tag:'<Picture 1>',role:'images',artifact_id:fixed}],
+      resolved_output:{requested_seconds:5, requested_aspect_ratio:'16:9', width:1344,height:768,frames:124,fps:24,video_duration_seconds:124/24} }
   }
   overrides['video.create'] = () => { throw new Error('network lost') }
   await assert.rejects(op({ ...video, reference: { source: 'moss', taskId: imageId, sha256: hash } }), /RECEIPT_UNKNOWN/)
@@ -299,7 +310,7 @@ test('a verified MOSS handoff feeds H3 once; lost response recovery never import
   assert.equal((await op({ action: 'recover', intentId })).taskId, videoId)
   assert.deepEqual(calls.slice(count).map(([name]) => name), ['project.creation_space', 'video.status'])
   assert.deepEqual(calls.filter(([name]) => !name.startsWith('project.')).map(([name]) => name),
-    ['image.archive_for_video', 'video.import_prepare', 'video.preflight', 'video.create', 'video.status'])
+    ['image.archive_for_video', 'video.preflight', 'video.create', 'video.status'])
 })
 
 test('schema, service readiness and preflight failures all prevent generation', async () => {

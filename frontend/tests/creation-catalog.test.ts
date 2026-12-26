@@ -55,6 +55,7 @@ test('H3 shows route limits, not a synthetic resolution or a fallback to video.g
   assert.deepEqual(video.qualityProfiles, ['fasth3-nvfp4'])
   assert.equal(video.readiness, 'scaled_to_zero')
   assert.equal(video.referenceCount, 1)
+  assert.ok(!video.personalBlockers.some(message => message.includes('video.import')))
   assert.ok(video.personalBlockers.includes('缺少项目参数：video.create'))
   assert.ok(!video.personalBlockers.some(message => message.includes('video.generate')))
 })
