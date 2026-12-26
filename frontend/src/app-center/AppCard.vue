@@ -8,7 +8,7 @@ import { managementActions, versionLabel } from './card-actions'
 import { blockedStatus, upgradeBlocked } from './force-upgrade'
 import { openIntentV2 } from './v2-client'
 
-const props = defineProps<{ card: AppCenterCard; stale: boolean; menuOpen: boolean }>()
+const props = defineProps<{ card: AppCenterCard; stale: boolean; menuOpen: boolean; submitting?: boolean }>()
 const emit = defineEmits<{ action: [card: AppCenterCard, actionKind: string]; menu: [key: string] }>()
 const menuId = useId(), root = ref<HTMLElement>(), trigger = ref<HTMLButtonElement>(), menu = ref<HTMLElement>()
 const management = computed(() => managementActions(props.card, props.stale))
@@ -85,7 +85,8 @@ const installRestriction = computed(() => props.card.state === 'not_installed' &
     <div class="card-foot">
       <span v-if="blocked" class="status blocked" :title="`目标版本 ${blocked.appVersion}`"><i class="dot" />{{ blockedStatus(blocked) }}</span>
       <span v-else class="status" :class="{ running: card.state === 'running' }"><i class="dot" :class="{ on: card.state === 'running' }" />{{ statusText }}</span>
-      <div ref="root" class="card-actions">
+      <span v-if="submitting" role="status">提交中…</span>
+      <div v-else ref="root" class="card-actions">
         <button v-for="inline in inlineActions" :key="inline.kind" class="btn upgrade-btn" :disabled="!inline.enabled" :title="reasonLabel(inline.reasonCode)" @click="emit('action', card, inline.kind)">{{ actionButtonLabel(inline, Boolean(blocked)) }}</button>
         <button v-if="primary" class="btn" :disabled="disabled" :title="hint" @click="emit('action', card, primary.kind)">{{ actionButtonLabel(primary, Boolean(blocked)) }}</button>
         <button v-if="management.length" ref="trigger" class="btn menu-trigger" :aria-label="`${card.display.name} 管理操作`" aria-haspopup="menu" :aria-expanded="menuOpen" :aria-controls="menuId" @click="menuOpen ? close(true) : open()" @keydown.down.prevent="open()" @keydown.up.prevent="open(true)" @keydown.esc.prevent="close(true)">▾</button>

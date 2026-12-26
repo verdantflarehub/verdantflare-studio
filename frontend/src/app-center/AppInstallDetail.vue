@@ -9,7 +9,7 @@ import { forceUpgradeTarget, inFlightLabel, upgradeBlocked } from './force-upgra
 import { openIntentV2 } from './v2-client'
 import { useNavigationStore } from '../platform/navigationStore'
 
-const props = defineProps<{ card: AppCenterCard; stale: boolean; groupLabel: string }>()
+const props = defineProps<{ card: AppCenterCard; stale: boolean; groupLabel: string; submitting?: boolean }>()
 const navigation = useNavigationStore()
 const hasNavigation = computed(() =>
   props.card.state !== 'not_installed'
@@ -23,11 +23,12 @@ const forceAvailable = computed(() => Boolean(forceUpgradeTarget(props.card, fal
 const rowActions = computed(() => props.card.actions.filter(item => !(blocked.value && item.kind === 'upgrade')))
 
 function actionDisabled(action: V2CommonAction) {
-  if (!action.enabled || props.stale) return true
+  if (props.submitting || !action.enabled || props.stale) return true
   if (action.kind === 'open') return openIntentV2(props.card, props.stale) === 'unavailable'
   return false
 }
 function actionTip(action: V2CommonAction) {
+  if (props.submitting) return '提交中…'
   if (!actionDisabled(action)) return ''
   if (props.stale) return '当前信息已过期，请刷新'
   if (!action.enabled) return reasonLabel(action.reasonCode)
@@ -58,7 +59,7 @@ const entryStatusLabel = computed(() => {
     <header class="panel detail-summary">
       <div class="detail-title"><AppIcon :icon-ref="card.display.iconRef" /><div><h2>{{ card.display.name }}</h2><p class="muted">{{ publisherLabel(card.display.publisherId) }} · {{ groupLabel }}</p></div></div>
       <p class="detail-description">{{ card.display.description || '应用说明待补充' }}</p>
-      <p class="detail-state">{{ stale ? '信息已过期 · 请刷新' : displayStatusLabel(card.state) }}<span v-if="card.state === 'abnormal' && card.stateMessage"> · {{ card.stateMessage }}</span></p>
+      <p class="detail-state">{{ submitting ? '提交中…' : stale ? '信息已过期 · 请刷新' : displayStatusLabel(card.state) }}<span v-if="card.state === 'abnormal' && card.stateMessage"> · {{ card.stateMessage }}</span></p>
       <div class="action-row"><span v-for="action in rowActions" :key="action.kind" class="detail-action" :tabindex="actionTip(action) ? 0 : undefined">
         <button class="btn" :disabled="actionDisabled(action)" @click="emit('action', card, action.kind)">{{ actionButtonLabel(action, Boolean(blocked)) }}</button>
         <span v-if="actionTip(action)" class="action-tip" role="tooltip">{{ actionTip(action) }}</span>

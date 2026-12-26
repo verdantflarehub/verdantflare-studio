@@ -78,7 +78,7 @@ export const reasonLabels: Record<string, string> = {
   APPCENTER_RECOVERY_SCOPE_CHANGED: '登录状态已变化，请重新登录后检查原操作。',
   APPCENTER_RECOVERY_LIMIT: '待确认操作过多，请先恢复已有操作。',
   APPCENTER_RECOVERY_PENDING: '此应用已有待确认请求，请先恢复原请求。',
-  APPCENTER_SUBMISSION_UNKNOWN: '尚无法确认提交结果，请恢复原请求。',
+  APPCENTER_SUBMISSION_UNKNOWN: '尚无法确认提交结果，请刷新查看应用状态，避免重复提交。',
   CONFLICT: '请求与已有操作冲突，请检查原操作和应用状态。',
   RELEASE_UNVERIFIED: '此版本尚未完成发行校验。',
   FORCE_BASIS_STALE: '应用状态已变化或已有另一次强制升级，请刷新后重试。',

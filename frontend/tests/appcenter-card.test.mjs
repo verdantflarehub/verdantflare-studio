@@ -100,14 +100,21 @@ test('card menu dispatches v2 actions, supports focus navigation, denies stale a
     },
     actions: [action('open', 'primary'), action('stop', 'menu'), action('remove', 'menu', false)],
   })
-  const stale = ref(false), menuOpen = ref(false), emitted = []
+  const submitting = ref(false), stale = ref(false), menuOpen = ref(false), emitted = []
   const root = new Element('root')
-  const app = renderer.createApp({ setup: () => () => h(AppCard, { card: card.value, stale: stale.value, menuOpen: menuOpen.value,
+  const app = renderer.createApp({ setup: () => () => h(AppCard, { card: card.value, stale: stale.value, submitting: submitting.value, menuOpen: menuOpen.value,
     onMenu: key => { menuOpen.value = key === card.value.cardKey }, onAction: (target, kind) => emitted.push([target.cardKey, kind]) }) })
   try {
     app.mount(root)
     const trigger = () => find(root, node => node.props['aria-haspopup'] === 'menu')
     const menu = () => find(root, node => node.props.role === 'menu')
+    submitting.value = true
+    await nextTick()
+    assert.equal(trigger(), undefined)
+    assert.equal(find(root, node => node.props.role === 'status').textContent, '提交中…')
+    assert.ok(find(root, node => node.props.class === 'app-title'))
+    submitting.value = false
+    await nextTick()
     await trigger().props.onClick(); await nextTick()
     assert.equal(menuOpen.value, true)
     assert.equal(document.activeElement, menu().querySelectorAll()[0])

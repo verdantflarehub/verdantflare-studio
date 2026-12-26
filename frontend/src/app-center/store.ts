@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { onScopeDispose, shallowRef, watch } from 'vue'
+import { onScopeDispose, shallowReactive, shallowRef, watch } from 'vue'
 import { useHostStore } from '../platform/hostStore'
 import { AppCenterError, createAppCenterController } from './controller'
 import { createAppCenterTransport, prefetchView } from './transport'
@@ -40,10 +40,14 @@ export const useAppCenterStore = defineStore('appcenter', () => {
     else if (visible()) schedule()
   }
 
+  const submissions = shallowReactive(new Map<string, string>())
+  const isSubmitting = (cardKey: string) => submissions.has(cardKey)
+
   async function execute(card: AppCenterCard, actionInput: string, options?: { purgeData?: boolean; force?: boolean }) {
     const isForceUpgrade = actionInput === 'force_upgrade'
     const normalized = (isForceUpgrade ? 'upgrade' : actionInput === 'delete' ? 'remove' : actionInput) as V2CommonLifecycleAction
     if (!LIFECYCLE_ACTIONS.has(normalized)) throw new AppCenterError(400, 'ACTION_UNSUPPORTED')
+    if (isSubmitting(card.cardKey)) throw new AppCenterError(409, 'OPERATION_IN_PROGRESS')
     if (!controller.canExecute(card.cardKey, normalized, card.revision)) {
       throw new AppCenterError(409, 'STALE_REVISION')
     }
@@ -70,13 +74,28 @@ export const useAppCenterStore = defineStore('appcenter', () => {
       targetVersion,
       ...(reqOptions ? { options: reqOptions } : {}),
     }
+    submissions.set(card.cardKey, req.requestId)
     commandState.value = { ...commandState.value, preparing: true, error: '' }
     try {
-      await baseTransport.submitCommand!(req)
+      // Bound the acknowledgement wait. A timeout does not cancel the server operation.
+      const signal = AbortSignal.timeout(30_000)
+      let unknown = false
+      try {
+        await baseTransport.submitCommand!(req, signal)
+      } catch (error) {
+        if (!signal.aborted && error instanceof AppCenterError && error.code !== 'APPCENTER_SUBMISSION_UNKNOWN') throw error
+        unknown = true
+      }
+      if (submissions.get(card.cardKey) !== req.requestId) return
       await sharedRefresh.refreshLatest()
-      schedule()
+      if (unknown) throw new AppCenterError(504, 'APPCENTER_SUBMISSION_UNKNOWN')
     } finally {
-      commandState.value = { ...commandState.value, preparing: false }
+      // A session change can give the same card to a newer request.
+      if (submissions.get(card.cardKey) === req.requestId) {
+        submissions.delete(card.cardKey)
+        commandState.value = { ...commandState.value, preparing: submissions.size > 0 }
+        schedule()
+      }
     }
   }
 
@@ -185,6 +204,7 @@ export const useAppCenterStore = defineStore('appcenter', () => {
     timer !== undefined && clearTimeout(timer)
     timer = undefined
     sharedRefresh.invalidate()
+    submissions.clear()
     commandState.value = { items: [], loading: false, error: '', preparing: false }
     operationState.value = { value: null, busy: false, stale: false, error: '' }
     openBindings.clear()
@@ -195,6 +215,7 @@ export const useAppCenterStore = defineStore('appcenter', () => {
     const who = host.identity
     sharedRefresh.invalidate()
     openBindings.clear()
+    submissions.clear()
     commandState.value = { items: [], loading: false, error: '', preparing: false }
     const identity = who.user_id && who.organization_id && who.station_id
       ? { userId: who.user_id, organizationId: who.organization_id, stationId: who.station_id } : null
@@ -223,7 +244,7 @@ export const useAppCenterStore = defineStore('appcenter', () => {
 
   return {
     state, commandState, operationState, ensureView, setDetail, setProgressVisible,
-    execute, resumeCommand, dismissCommand, refresh, clear, setVisible, onNavigationHint,
+    execute, isSubmitting, resumeCommand, dismissCommand, refresh, clear, setVisible, onNavigationHint,
     pinOpen, takeOpenBinding, takeOpenEntry, canExecute: controller.canExecute, currentTime: controller.currentTime,
   }
 })
