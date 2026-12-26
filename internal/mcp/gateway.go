@@ -782,7 +782,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			result = g.projectOperatorCapabilities(name, result)
 		}
-		if Managed(name) || expectedVersion != "" {
+		if Managed(name) || expectedVersion != "" || domain == "photocraft" {
 			var version, id string
 			if json.Unmarshal(envelope["jsonrpc"], &version) != nil || version != "2.0" || json.Unmarshal(envelope["id"], &id) != nil || id != headers["X-Request-Id"] {
 				return fail("downstream response identity mismatch", "protocol", "identity_mismatch", resp.StatusCode)
@@ -811,6 +811,9 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		}
 		if mediaTool {
 			projected, ok := businessMediaReply(result, name, args)
+			if domain == "photocraft" && ok {
+				ok = photoScopeMatches(projected, headers["X-Project-Id"], resp.StatusCode)
+			}
 			if !ok || operatorTaskTool(name) && !operatorReceiptMatches(projected, args, headers["X-Project-Id"], resp.StatusCode) ||
 				musicTaskRead(name) && !musicReadMatches(name, projected, args, headers["X-Project-Id"]) {
 				return fail("invalid media response", "protocol", "invalid_receipt", resp.StatusCode)

@@ -18,7 +18,7 @@ func businessMediaTool(name string) bool {
 	}
 	domain, _, _ := strings.Cut(name, ".")
 	switch domain {
-	case "image", "imagegen", "imageedit", "imagemoss", "imagesr", "facefusion",
+	case "photocraft", "image", "imagegen", "imageedit", "imagemoss", "imagesr", "facefusion",
 		"video", "videoh3", "h3charswap", "h3motion", "videolipsync":
 		return true
 	}
@@ -31,6 +31,9 @@ func businessMediaReply(raw json.RawMessage, name string, args map[string]any) (
 	var envelope map[string]any
 	if dec.Decode(&envelope) != nil || envelope == nil {
 		return nil, false
+	}
+	if strings.HasPrefix(name, "photocraft.") {
+		return photoReply(name, args, envelope)
 	}
 	failed, present := envelope["isError"]
 	if _, ok := failed.(bool); present && !ok {

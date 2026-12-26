@@ -59,7 +59,16 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 				if !ok || rpc.Params.Name != name || len(rpc.Params.Arguments) != 2 || r.Header.Get("X-Project-Id") != expected || r.Header.Get("X-User-Id") != p.SubjectID || r.Header.Get("Authorization") != "Bearer "+token {
 					t.Error("incorrect budget dispatch")
 				}
-				json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": false}})
+				result := map[string]any{"isError": false}
+				if domain == "photocraft" {
+					quoted := rpc.Params.Arguments["tool"].(string)
+					result["structuredContent"] = map[string]any{
+						"tool": quoted, "status": "free", "estimated_at": "2026-12-27T01:00:00Z",
+						"basis": map[string]any{"operation": strings.TrimPrefix(quoted, "photocraft."), "count": 1},
+						"items": []any{}, "points": nil, "reason": nil,
+					}
+				}
+				json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": result})
 			}))
 			defer provider.Close()
 			g := NewGatewayWithClient(nil)
