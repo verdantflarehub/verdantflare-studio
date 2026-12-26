@@ -372,7 +372,6 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	if publicTelaTool(name) && !validTelaArguments(name, args) {
 		return nil, 400, errors.New("invalid Tela arguments")
 	}
-	draftID := ""
 	projectID := projectHeader
 	if name == "artifact.budget" {
 		return g.callArtifactBudget(ctx, p, args, projectHeader)
@@ -456,10 +455,7 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 						if projectHeader != "" || projectID != "" {
 							return nil, 400, project.ErrInvalid
 						}
-						if status, err := g.checkDraftMedia(ctx, p, project.Access{WorldDraftID: draft}, nil); err != nil {
-							return nil, status, err
-						}
-						draftID = draft
+						return g.callDraftArtifact(ctx, p, project.Access{WorldDraftID: draft}, nil, name, args, "", "")
 					}
 				}
 			}
@@ -471,6 +467,9 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 				}
 				if decodeReadScope(args["access"], &access) != nil || decodeReadScope(args["content_ref"], &ref) != nil || (projectHeader != "" && projectHeader != access.ProjectID) {
 					return nil, 400, project.ErrInvalid
+				}
+				if access.WorldDraftID != "" && access.ProjectID == "" {
+					return g.callDraftArtifact(ctx, p, access, &ref, name, args, "", "")
 				}
 				if status, err := g.checkReadAccess(ctx, p, access, ref); err != nil {
 					return nil, status, err
@@ -541,7 +540,7 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	} else if projectID == "" && ctx.Value(siteOAuthKey{}) == nil {
 		projectID = "prj_studio_default"
 	}
-	headers := map[string]string{"X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID, "X-Project-Id": projectID, "X-World-Draft-Id": draftID}
+	headers := map[string]string{"X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID, "X-Project-Id": projectID}
 	if needsProjectAuthority(name) && ctx.Value(projectAdminKey{}) == p {
 		headers["X-VF-Group-Admin"] = "1"
 	}

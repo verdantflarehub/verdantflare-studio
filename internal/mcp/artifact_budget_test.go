@@ -123,7 +123,11 @@ func TestArtifactBudgetProjectPreflight(t *testing.T) {
 
 func TestMediaBudgetRevision(t *testing.T) {
 	for _, scope := range []string{"project", "world_draft"} {
-		for _, scenario := range []string{"ok", "wrong-version", "denied", "old", "wrong-request"} {
+		scenarios := []string{"ok", "wrong-version", "denied", "old", "wrong-request"}
+		if scope == "world_draft" {
+			scenarios = append(scenarios, "revoked-during-quote")
+		}
+		for _, scenario := range scenarios {
 			t.Run(scope+"/"+scenario, func(t *testing.T) {
 				worldMediaTestEnv(t)
 				t.Setenv("STUDIO_ARTIFACT_SERVICE_TOKEN", strings.Repeat("a", 32))
@@ -171,7 +175,7 @@ func TestMediaBudgetRevision(t *testing.T) {
 								t.Error("missing revision binding")
 							}
 						}
-						if scenario == "denied" {
+						if scenario == "denied" || scenario == "revoked-during-quote" && quotes.Load() > 0 {
 							w.WriteHeader(403)
 							json.NewEncoder(w).Encode(map[string]any{"code": "PERMISSION_DENIED", "message": "denied", "request_id": p.RequestID})
 							return
@@ -203,13 +207,22 @@ func TestMediaBudgetRevision(t *testing.T) {
 					g.services[domain] = ServiceRegistration{Domain: domain, Endpoint: peer.URL + "/mcp", Tools: []ToolDefinition{{Name: "artifact.budget"}, {Name: "artifact.read"}}}
 				}
 				args := map[string]any{scope + "_id": sid, revision: rev, "artifact_id": media, "mode": "metadata"}
-				_, status, err := g.CallVerified(t.Context(), "artifact.budget", map[string]any{"tool": "artifact.read", "arguments": args}, p, "")
+				result, status, err := g.CallVerified(t.Context(), "artifact.budget", map[string]any{"tool": "artifact.read", "arguments": args}, p, "")
 				want, wantAuth, wantQuote := 503, int32(0), int32(0)
 				if scenario == "old" || scenario == "wrong-request" {
 					want = 502
 				}
 				if scenario == "ok" {
 					want, wantAuth, wantQuote = 200, 1, 1
+					if scope == "world_draft" {
+						wantAuth = 2
+					}
+				}
+				if scenario == "revoked-during-quote" {
+					want, wantAuth, wantQuote = 403, 2, 1
+					if result != nil || err != project.ErrForbidden {
+						t.Fatal("revoked quote was not withheld")
+					}
 				}
 				if scenario == "denied" {
 					want, wantAuth = 403, 1

@@ -100,19 +100,28 @@ func (g *Gateway) callMediaArtifactPinned(ctx context.Context, p project.Princip
 			return nil, 400, project.ErrInvalid
 		}
 		a := project.Access{WorldDraftID: did}
+		var ref *project.ContentRef
 		if name == "artifact.read" {
 			id, _ := args["artifact_id"].(string)
 			a.WorldDraftRevisionID, _ = args["world_draft_revision_id"].(string)
-			if len(args) != 4 || (args["mode"] != "metadata" && args["mode"] != "download") {
+			if !project.ValidID(a.WorldDraftRevisionID) || len(args) != 4 || (args["mode"] != "metadata" && args["mode"] != "download") {
 				return nil, 400, project.ErrInvalid
 			}
-			if status, err := g.authorizeMediaRead(ctx, p, a, id, quote != nil); err != nil {
-				return nil, status, err
+			if quote != nil {
+				r, status, err := g.mediaBudgetRef(ctx, p, a, id)
+				if err != nil {
+					return nil, status, err
+				}
+				ref = &r
+			} else {
+				v, status, err := g.resolveDraftVersion(ctx, p, did, id)
+				if err != nil {
+					return nil, status, err
+				}
+				ref = &v.ContentRef
 			}
-		} else if status, err := g.checkDraftMedia(ctx, p, a, nil); err != nil {
-			return nil, status, err
 		}
-		return g.callPinned(ctx, rpcName, rpcArgs, map[string]string{"X-World-Draft-Id": did, "X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID}, version, digest)
+		return g.callDraftArtifact(ctx, p, a, ref, rpcName, rpcArgs, version, digest)
 	}
 	pid, _ := args["project_id"].(string)
 	if !project.ValidID(pid) || header != "" && header != pid {
@@ -124,7 +133,16 @@ func (g *Gateway) callMediaArtifactPinned(ctx context.Context, p project.Princip
 		if !validMediaID(id) || !project.ValidID(rev) || len(args) != 4 || (args["mode"] != "metadata" && args["mode"] != "download") {
 			return nil, 400, project.ErrInvalid
 		}
-		if status, err := g.authorizeMediaRead(ctx, p, project.Access{ProjectID: pid, RevisionID: rev}, id, quote != nil); err != nil {
+		a := project.Access{ProjectID: pid, RevisionID: rev}
+		if quote != nil {
+			ref, status, err := g.mediaBudgetRef(ctx, p, a, id)
+			if err != nil {
+				return nil, status, err
+			}
+			if status, err := g.checkPublishedContent(ctx, p, a, ref); err != nil {
+				return nil, status, err
+			}
+		} else if _, status, err := g.PublishedMedia(ctx, p, a, id); err != nil {
 			return nil, status, err
 		}
 	} else if quote != nil {

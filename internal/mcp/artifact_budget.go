@@ -37,6 +37,9 @@ func (g *Gateway) callArtifactBudgetPinned(ctx context.Context, p project.Princi
 		if decodeReadScope(a["access"], &access) != nil || decodeReadScope(a["content_ref"], &ref) != nil || header != "" && header != access.ProjectID {
 			return nil, 400, project.ErrInvalid
 		}
+		if access.WorldDraftID != "" && access.ProjectID == "" {
+			return g.callDraftArtifact(ctx, p, access, &ref, "artifact.budget", envelope, version, digest)
+		}
 		if status, err := g.checkReadAccess(ctx, p, access, ref); err != nil {
 			return nil, status, err
 		}
@@ -51,9 +54,7 @@ func (g *Gateway) callArtifactBudgetPinned(ctx context.Context, p project.Princi
 				if header != "" || pid != "" || a["mode"] != "prepare" {
 					return nil, 400, project.ErrInvalid
 				}
-				if status, err := g.checkDraftMedia(ctx, p, project.Access{WorldDraftID: draft}, nil); err != nil {
-					return nil, status, err
-				}
+				return g.callDraftArtifact(ctx, p, project.Access{WorldDraftID: draft}, nil, "artifact.budget", envelope, version, digest)
 			} else {
 				if !project.ValidID(pid) || header != "" && pid != header {
 					return nil, 400, project.ErrInvalid
@@ -79,23 +80,19 @@ func (g *Gateway) callArtifactBudgetPinned(ctx context.Context, p project.Princi
 const mediaBudgetRefPath = "/v2/artifacts/media/budget-ref"
 
 // A quote must check exact revision membership without recording a version read.
-func (g *Gateway) authorizeMediaRead(ctx context.Context, p project.Principal, a project.Access, id string, quote bool) (int, error) {
-	if !quote {
-		_, status, err := g.PublishedMedia(ctx, p, a, id)
-		return status, err
-	}
+func (g *Gateway) mediaBudgetRef(ctx context.Context, p project.Principal, a project.Access, id string) (project.ContentRef, int, error) {
 	if !validMediaID(id) {
-		return 400, project.ErrInvalid
+		return project.ContentRef{}, 400, project.ErrInvalid
 	}
 	args := map[string]string{"artifact_id": id}
 	if a.WorldDraftID != "" {
 		if !project.ValidID(a.WorldDraftID) || !project.ValidID(a.WorldDraftRevisionID) || a.ProjectID != "" || a.RevisionID != "" {
-			return 400, project.ErrInvalid
+			return project.ContentRef{}, 400, project.ErrInvalid
 		}
 		args["world_draft_id"] = a.WorldDraftID
 	} else {
 		if !project.ValidID(a.ProjectID) || !project.ValidID(a.RevisionID) || a.WorldDraftRevisionID != "" {
-			return 400, project.ErrInvalid
+			return project.ContentRef{}, 400, project.ErrInvalid
 		}
 		args["project_id"] = a.ProjectID
 	}
@@ -104,13 +101,10 @@ func (g *Gateway) authorizeMediaRead(ctx context.Context, p project.Principal, a
 	}
 	if err := g.scopedJSON(ctx, p, "artifact", "POST", mediaBudgetRefPath, a.ProjectID, a.WorldDraftID, args, &out); err != nil {
 		status, _ := desktopArtifactHTTPError(err)
-		return status, err
+		return project.ContentRef{}, status, err
 	}
 	if !out.Ref.Valid() || "vfa1_"+out.Ref.VersionID != id {
-		return 503, project.ErrDependency
+		return project.ContentRef{}, 503, project.ErrDependency
 	}
-	if a.WorldDraftID != "" {
-		return g.checkDraftMedia(ctx, p, a, &out.Ref)
-	}
-	return g.checkPublishedContent(ctx, p, a, out.Ref)
+	return out.Ref, 200, nil
 }

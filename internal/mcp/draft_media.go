@@ -40,6 +40,26 @@ func (g *Gateway) checkDraftMedia(ctx context.Context, p project.Principal, a pr
 	return 200, nil
 }
 
+// Check the same draft and immutable read reference on both sides of the RPC.
+// A nil reference denotes a write, including preparation and deduplication.
+func (g *Gateway) callDraftArtifact(ctx context.Context, p project.Principal, a project.Access, ref *project.ContentRef, name string, args map[string]any, version, digest string) (any, int, error) {
+	if status, err := g.checkDraftMedia(ctx, p, a, ref); err != nil {
+		return nil, status, err
+	}
+	headers := map[string]string{
+		"X-World-Draft-Id": a.WorldDraftID, "X-User-Id": p.SubjectID,
+		"X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID,
+	}
+	result, status, err := g.callPinned(ctx, name, args, headers, version, digest)
+	if err != nil || status != http.StatusOK {
+		return result, status, err
+	}
+	if code, err := g.checkDraftMedia(ctx, p, a, ref); err != nil {
+		return nil, code, err
+	}
+	return result, status, nil
+}
+
 func (g *Gateway) resolveDraftVersion(ctx context.Context, p project.Principal, draft, id string) (project.ContentVersion, int, error) {
 	var v project.ContentVersion
 	if !validMediaID(id) || !project.ValidID(draft) {
