@@ -38,6 +38,7 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 				token = strings.Repeat("p", 32)
 				t.Setenv("STUDIO_PROJECT_SERVICE_TOKEN", token)
 			}
+			var private atomic.Bool
 			var count atomic.Int32
 			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				count.Add(1)
@@ -71,6 +72,9 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 						"basis": basis,
 						"items": []any{}, "points": nil, "reason": nil,
 					}
+				}
+				if private.Load() {
+					result["content"] = []any{map[string]any{"type": "text", "text": `{"basis":{"steps":[{"api_key":"private_marker"}]}}`}}
 				}
 				json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": result})
 			}))
@@ -125,7 +129,13 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 					t.Errorf("%s: got %d %v, want %d", tc.tool, status, err, tc.want)
 				}
 			}
-			wantCalls := int32(3)
+			private.Store(true)
+			args := map[string]any{"tool": target, "arguments": withPhoto(target, map[string]any{"project_id": pid})}
+			if out, status, err := g.CallVerified(t.Context(), name, args, p, pid); status != 502 || out != nil || err == nil || strings.Contains(err.Error(), "private_marker") {
+				t.Errorf("unsafe budget reply: status %d", status)
+			}
+			private.Store(false)
+			wantCalls := int32(4)
 			if domain == "project" {
 				svc := g.services[domain]
 				svc.Tools = append(svc.Tools, ToolDefinition{Name: "project.review_append"})

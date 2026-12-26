@@ -179,5 +179,9 @@ func (s *Server) blenderForward(c *gin.Context, p project.Principal, path string
 			return
 		}
 	}
+	if strings.HasPrefix(path, "/internal/mcp/") && !validInstanceReply(body, data) {
+		c.Status(502)
+		return
+	}
 	c.Data(resp.StatusCode, "application/json", data)
 }

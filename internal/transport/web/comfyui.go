@@ -125,6 +125,10 @@ func (s *Server) comfyuiMCPForward(c *gin.Context, p project.Principal, orgAdmin
 		c.Status(502)
 		return
 	}
+	if strings.HasPrefix(path, "/internal/mcp/") && !validInstanceReply(body, data) {
+		c.Status(502)
+		return
+	}
 	c.Data(resp.StatusCode, "application/json", data)
 }
 

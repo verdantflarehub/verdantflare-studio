@@ -765,6 +765,9 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	if len(b) > responseLimit {
 		return fail("invalid downstream response", "read", "response_too_large", resp.StatusCode)
 	}
+	if strings.HasSuffix(name, ".budget") && !PublicBudgetReply(b) {
+		return fail("invalid budget response", "protocol", "invalid_receipt", resp.StatusCode)
+	}
 	if publicTelaTool(name) {
 		out, ok := telaResult(b, args, headers["X-Project-Id"], headers["X-Request-Id"], resp.StatusCode)
 		if !ok {
@@ -776,7 +779,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		return fail("invalid TryOn response", "protocol", "invalid_status", resp.StatusCode)
 	}
 	mediaTool := businessMediaTool(name)
-	if expectedDefinition != "" || domain == "speech" || mediaTool {
+	if !strings.HasSuffix(name, ".budget") && (expectedDefinition != "" || domain == "speech" || mediaTool) {
 		if _, err := strictjson.ReadValue(bytes.NewReader(b), int64(responseLimit)); err != nil {
 			return fail("invalid downstream response", "protocol", "invalid_json", resp.StatusCode)
 		}
