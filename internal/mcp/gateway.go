@@ -741,7 +741,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		}
 		return out, resp.StatusCode, nil
 	}
-	if expectedDefinition != "" {
+	if expectedDefinition != "" || name == "video.result" {
 		if _, err := strictjson.ReadValue(bytes.NewReader(b), int64(responseLimit)); err != nil {
 			return fail("invalid downstream response", "protocol", "invalid_json", resp.StatusCode)
 		}
@@ -767,7 +767,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 			}
 		}
 		if videoReadTool(name) {
-			projected, ok := videoReadResult(result)
+			projected, ok := videoReadResult(name, args, headers["X-Project-Id"], result)
 			if !ok {
 				return fail("invalid Video response", "protocol", "invalid_receipt", resp.StatusCode)
 			}

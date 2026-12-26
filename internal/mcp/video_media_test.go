@@ -95,3 +95,48 @@ func TestVideoMediaBoundaries(t *testing.T) {
 		t.Fatal(string(raw), err)
 	}
 }
+
+func TestVideoFixedResult(t *testing.T) {
+	fixed := "vfa1_019b1234-4321-7123-8123-123456789abc"
+	project := "019ac000-1111-7000-8000-000000000004"
+	args := map[string]any{"task_id": "shot"}
+	media := map[string]any{"size": 120, "sha256": strings.Repeat("a", 64), "mime": "video/mp4", "download_path": "private"}
+	data := map[string]any{"status": "succeeded", "task_id": "shot", "video_task_id": "shot", "project_id": project,
+		"artifact_id": fixed, "output_artifact_id": fixed, "media": media, "outputs": []any{map[string]any{"title": "private"}}}
+	read := func(want bool) string {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]any{"structuredContent": data, "content": "private"})
+		out, ok := videoReadResult("video.result", args, project, raw)
+		if ok != want || strings.Contains(string(out), "private") {
+			t.Fatalf("accepted=%v want=%v", ok, want)
+		}
+		return string(out)
+	}
+	if strings.Count(read(true), fixed) != 4 {
+		t.Fatal("missing fixed ID in text or structured result")
+	}
+	for key, bad := range map[string]any{"task_id": "other", "video_task_id": "other", "project_id": "other",
+		"artifact_id": "art_old", "output_artifact_id": fixed[:len(fixed)-1] + "d", "media": nil, "status": "completed"} {
+		old := data[key]
+		data[key] = bad
+		read(false)
+		data[key] = old
+	}
+	for key, bad := range map[string]any{"size": 1.5, "mime": "image/png", "sha256": "broken"} {
+		old := media[key]
+		media[key] = bad
+		read(false)
+		media[key] = old
+	}
+	delete(data, "output_artifact_id")
+	read(true)
+	data["artifact_id"] = "art_old"
+	read(false)
+	data["status"] = "running"
+	read(true)
+	args["execution_proof_only"] = true
+	data["execution_proof"] = map[string]any{"task_id": "shot"}
+	if strings.Contains(read(true), "media") {
+		t.Fatal("proof leaked media")
+	}
+}

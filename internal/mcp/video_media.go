@@ -74,7 +74,7 @@ func videoReadTool(name string) bool {
 
 // Older peers can duplicate private transport data in the text reply.
 // Rebuild both representations from the same public task or proof.
-func videoReadResult(raw json.RawMessage) (json.RawMessage, bool) {
+func videoReadResult(name string, args map[string]any, projectID string, raw json.RawMessage) (json.RawMessage, bool) {
 	var reply struct {
 		Structured map[string]any `json:"structuredContent"`
 		IsError    bool           `json:"isError"`
@@ -88,12 +88,71 @@ func videoReadResult(raw json.RawMessage) (json.RawMessage, bool) {
 		return nil, false
 	}
 	data := videoSummary(reply.Structured)
+	if name == "video.result" {
+		switch {
+		case reply.IsError:
+			data = map[string]any{"error": data["error"]}
+		case args["execution_proof_only"] == true:
+			proof, ok := data["execution_proof"].(map[string]any)
+			if !ok {
+				return nil, false
+			}
+			data = map[string]any{"execution_proof": proof}
+		case data["status"] == "succeeded":
+			var ok bool
+			data, ok = fixedVideoResult(args, reply.Structured, projectID)
+			if !ok {
+				return nil, false
+			}
+		default:
+			switch data["status"] {
+			case "queued", "pending", "running", "processing", "failed", "cancelled":
+				data = videoFields(data, "status", "task_id", "video_task_id", "project_id", "error")
+			default:
+				return nil, false
+			}
+		}
+	}
 	if reply.IsError && data["error"] == nil {
 		data["error"] = map[string]any{"code": "video_error"}
 	}
 	text, _ := json.Marshal(data)
 	out, err := json.Marshal(map[string]any{"structuredContent": data, "content": []any{map[string]string{"type": "text", "text": string(text)}}, "isError": reply.IsError})
 	return out, err == nil
+}
+
+func videoFields(data map[string]any, keys ...string) map[string]any {
+	out := map[string]any{}
+	for _, key := range keys {
+		if value, ok := data[key]; ok {
+			out[key] = value
+		}
+	}
+	return out
+}
+
+func fixedVideoResult(args, data map[string]any, projectID string) (map[string]any, bool) {
+	fixed, _ := data["artifact_id"].(string)
+	project, _ := data["project_id"].(string)
+	requested, _ := args["project_id"].(string)
+	if directVideoTask(args, data) == "" || !validMediaID(fixed) || project == "" ||
+		(projectID != "" && project != projectID) || (requested != "" && requested != project) {
+		return nil, false
+	}
+	if output, present := data["output_artifact_id"]; present && output != fixed {
+		return nil, false
+	}
+	media, _ := data["media"].(map[string]any)
+	digest, _ := media["sha256"].(string)
+	mime, _ := media["mime"].(string)
+	size, _ := media["size"].(json.Number)
+	n, err := size.Int64()
+	if err != nil || n <= 0 || !telaDigest.MatchString(digest) || (mime != "video/mp4" && mime != "video/webm") {
+		return nil, false
+	}
+	out := videoSummary(videoFields(data, "task_id", "video_task_id", "project_id", "order_id", "service", "route", "status", "artifact_id", "output_artifact_id"))
+	out["media"] = videoSummary(videoFields(media, "sha256", "size", "mime", "width", "height", "duration_ms", "frames", "frame_rate", "video_codec"))
+	return out, true
 }
 
 func videoSummary(data map[string]any) map[string]any {

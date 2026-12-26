@@ -144,8 +144,15 @@ func testLegacyResultDownloadThroughStudio(t *testing.T, domain, tool, prefix st
 		} `json:"result"`
 	}
 	if domain == "video" {
-		if resp.StatusCode != 200 || json.Unmarshal(body, &result) != nil || result.Result.StructuredContent.DownloadPath != "" || strings.Contains(string(body), internalPath) {
-			t.Fatal("private path exposed", string(body))
+		var failure struct {
+			Error struct {
+				Code int `json:"code"`
+			} `json:"error"`
+			Result json.RawMessage `json:"result"`
+		}
+		if resp.StatusCode != http.StatusBadGateway || json.Unmarshal(body, &failure) != nil ||
+			failure.Error.Code != -32603 || failure.Result != nil || strings.Contains(string(body), internalPath) {
+			t.Fatal("legacy result not rejected safely", resp.StatusCode, string(body))
 		}
 		before := upstreamCalls
 		for _, header := range []string{"", "bytes=0-4", "bytes=500-"} {
