@@ -169,6 +169,50 @@ func TestWorldMediaDirectoryAndReceipts(t *testing.T) {
 	}
 }
 
+func TestVideoShotBindings(t *testing.T) {
+	var hits atomic.Int32
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": r.Header.Get("X-Request-Id"), "result": map[string]any{"structuredContent": map[string]any{"status": "ok"}}})
+	}))
+	defer peer.Close()
+	g := NewGatewayWithClient(nil)
+	tools := []ToolDefinition{{Name: "video.shot_preview"}, {Name: "video.shot_generate"}, {Name: "video.budget"}}
+	g.services["video"] = ServiceRegistration{Domain: "video", Endpoint: peer.URL, Tools: tools}
+	p := project.Principal{SubjectID: desktopArtifactID(), OrganizationID: desktopArtifactID(), RequestID: desktopArtifactID()}
+	fixed := "vfa1_" + desktopArtifactID()
+	var direct, proxy, dynamic int
+	for _, tool := range tools {
+		name := tool.Name
+		wrap := func(bindings any) map[string]any {
+			args := map[string]any{"bindings": bindings, "shot_yaml": "shot_id: scene"}
+			if name == "video.budget" {
+				return map[string]any{"tool": "video.shot_generate", "arguments": args}
+			}
+			return args
+		}
+		for _, bad := range []any{map[string]string{"actor": "art_" + strings.Repeat("a", 32)}, map[string]any{"actor": fixed, "room": "old"}, map[string]any{"room": map[string]any{"bytes": "private"}}, []string{fixed}, map[string]string{"actor": "vfa1_bad"}} {
+			args := wrap(bad)
+			if _, status, _ := g.CallVerified(t.Context(), name, args, p, ""); status != 400 {
+				direct++
+			}
+			if _, status, _ := g.call(t.Context(), name, args, nil); status != 400 {
+				proxy++
+			}
+			if _, _, _, err := UnwrapInvocation(tools, map[string]any{"name": name, "arguments": args}); err == nil {
+				dynamic++
+			}
+		}
+		if !validVideoArguments(name, wrap(map[string]string{"actor": fixed, "room": fixed})) || !validVideoArguments(name, wrap(nil)) {
+			t.Fatal("fixed or unbound preview", name)
+		}
+	}
+	t.Logf("non400=%d/%d accepted=%d upstream=%d", direct, proxy, dynamic, hits.Load())
+	if direct+proxy+dynamic != 0 || hits.Load() != 0 {
+		t.Fatal("bad shot bindings")
+	}
+}
+
 func TestBusinessMediaTypedValues(t *testing.T) {
 	fixed := "vfa1_" + desktopArtifactID()
 	for _, name := range []string{"video.create", "music.generate", "image.create", "videoh3.generate", "acestep.generate", "imagemoss.generate"} {

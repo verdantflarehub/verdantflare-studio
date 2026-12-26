@@ -15,6 +15,14 @@ func legacyVideoImport(name string) bool {
 }
 
 func validVideoArguments(name string, args map[string]any) bool {
+	switch name {
+	case "video.shot_preview", "video.shot_generate":
+		return validBusinessMedia(args, "video-shot")
+	case "video.budget":
+		if args["tool"] == "video.shot_generate" || args["tool"] == "video.shot_preview" {
+			return validBusinessMedia(args, "video-shot")
+		}
+	}
 	if name == "video.result" {
 		for key := range args {
 			switch key {

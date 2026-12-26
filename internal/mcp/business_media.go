@@ -47,6 +47,21 @@ func mediaIDFields(key string, music bool) (single, many bool) {
 }
 
 func validBusinessValue(value any, domain, field string) bool {
+	// Shot keys are user-chosen asset names. Each value must be one fixed
+	// image version, including in the arguments of a budget request.
+	if domain == "video-shot" && field == "bindings" {
+		bindings, ok := value.(map[string]any)
+		if !ok {
+			return false
+		}
+		for _, v := range bindings {
+			id, _ := v.(string)
+			if !validMediaID(id) {
+				return false
+			}
+		}
+		return true
+	}
 	switch node := value.(type) {
 	case string:
 		if inlineMedia.MatchString(node) {
