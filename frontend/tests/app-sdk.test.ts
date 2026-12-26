@@ -279,3 +279,51 @@ test('private styles are confined to the two management dashboards and four POST
   }
   assert.equal(fetch.mock.callCount(), 2)
 })
+
+test('Project workbench requires its installation grant and a user action to submit or plan', async t => {
+  const calls: unknown[] = []
+  let active = false
+  const adapters: Partial<SDKAdapters> = {
+    hasUserActivation: () => active,
+    callCapability: async (name, input) => { calls.push([name, input]); return null },
+  }
+  const name = 'project.creation'
+  const noGrant = fixture(adapters, ['app.request'], 'project')
+  const other = fixture(adapters, [name], 'image-mcp')
+  const project = fixture(adapters, [name], 'project')
+  for (const session of [noGrant, other, project]) t.after(session.dispose)
+  for (const session of [noGrant, other]) {
+    await assert.rejects(session.sdk.capabilities.call(name, { action: 'catalog' }), { code: 'CAPABILITY_DENIED' })
+  }
+  for (const action of ['plan', 'submit']) {
+    await assert.rejects(project.sdk.capabilities.call(name, { action }), { code: 'USER_ACTIVATION_REQUIRED' })
+  }
+  assert.deepEqual(calls, [])
+  const query = { action: 'status', object: 'shot/E01/S01/SH003' }
+  await project.sdk.capabilities.call(name, query)
+  active = true
+  await project.sdk.capabilities.call(name, { action: 'plan' })
+  project.setVisibility(false)
+  await assert.rejects(project.sdk.capabilities.call(name, { action: 'submit' }), { code: 'DASHBOARD_HIDDEN' })
+  assert.deepEqual(calls, [[name, query], [name, { action: 'plan' }]])
+})
+
+test('hiding a Project workbench cancels its pending lookup without resubmission', async t => {
+  let calls = 0
+  let pending: AbortSignal | undefined
+  const session = fixture({
+    callCapability: (_name, _input, signal) => new Promise(() => { pending = signal; calls++ }),
+  }, ['project.creation'], 'project')
+  t.after(session.dispose)
+  const request = assert.rejects(session.sdk.capabilities.call('project.creation', { action: 'status' }), { code: 'REQUEST_CANCELLED' })
+  session.setVisibility(false)
+  await request
+  assert.equal(pending?.aborted, true)
+  session.setVisibility(true)
+  assert.equal(calls, 1)
+  const next = assert.rejects(session.sdk.capabilities.call('project.creation', { action: 'catalog' }), { code: 'REQUEST_CANCELLED' })
+  session.dispose()
+  await next
+  assert.equal(pending?.aborted, true)
+  assert.equal(calls, 2)
+})

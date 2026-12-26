@@ -245,6 +245,53 @@ func TestProductionProjectSourceSchemas(t *testing.T) {
 	// Exercise the real Project declarations without sending requests or
 	// touching a user's project. Every pinned name needs an accepted payload.
 	projectID, revision, commit, task := desktopArtifactID(), desktopArtifactID(), desktopArtifactID(), desktopArtifactID()
+	t.Run("workbench", func(t *testing.T) {
+		check := func(t *testing.T, tool string, args map[string]any, allowed bool) {
+			t.Helper()
+			raw, err := json.Marshal(args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = d.arguments(tool, raw); (err == nil) != allowed {
+				t.Fatalf("%s expected valid=%t, got %v", tool, allowed, err)
+			}
+		}
+		forms := map[string][]string{
+			"ai_short_drama": {"film", "short_drama", "series", "short_film"},
+			"script":         {"original", "adapt", "batch", "polish"},
+			"creative_video": {"mv", "dance", "ad", "talk"},
+			"music":          {"song", "album", "score"},
+			"image":          {"poster", "art", "photo"},
+		}
+		for category, formats := range forms {
+			for _, format := range formats {
+				t.Run(format, func(t *testing.T) {
+					args := map[string]any{"commit_id": commit, "name": "Sample", "category": category, "production_format": format, "entry_path": "brief.md", "entry_text": "Brief"}
+					check(t, "project.create", args, true)
+					if format == "mv" || format == "film" {
+						source := map[string]any{"project_id": projectID, "revision_id": revision, "object": "draft/2"}
+						args["source_work"] = source
+						check(t, "project.create", args, true)
+						delete(source, "revision_id")
+						check(t, "project.create", args, false)
+					}
+				})
+			}
+		}
+		op := map[string]any{"object": "shot/E01/S01/SH003", "field": "lighting", "action": "draft", "value": "风灯保持亮着"}
+		save := map[string]any{"project_id": projectID, "expected_revision_id": revision, "commit_id": commit, "changes": map[string]any{"workbench": []any{op}}}
+		check(t, "project.commit", save, true)
+		op["action"], op["base"], op["reason"], op["impact"] = "suggest", revision, "提前灭灯", "核对下一镜光线"
+		check(t, "project.commit", save, true)
+		for _, action := range []string{"edit", "adopt", "keep", "attach"} {
+			op["action"] = action
+			check(t, "project.commit", save, false)
+		}
+		check(t, "project.drama_rewrite", map[string]any{
+			"project_id": projectID, "expected_revision_id": revision, "operation_id": commit,
+			"instruction": "只改选中对白", "target": map[string]any{"kind": "script_polish", "key": "draft/2", "excerpt": "等一等。"},
+		}, true)
+	})
 	locator := map[string]any{"kind": "project", "project_id": projectID, "content_revision_id": revision, "material_key": "hall", "state_key": "day", "version_key": "first"}
 	lifecycle := map[string]any{"project_id": projectID, "change_id": commit, "expected_revision_id": revision, "expected_lifecycle_version": 1}
 	status := map[string]any{"project_id": projectID, "commit_id": commit}
