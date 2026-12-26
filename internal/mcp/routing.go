@@ -393,7 +393,7 @@ func (g *Gateway) resolveToolTableLocked() map[string]resolvedToolRoute {
 	}
 	// Internal callbacks are never available via legacy or release discovery.
 	for name := range routes {
-		if privateTelaTool(name) || legacyMusicImport(name) || legacyVideoImport(name) || !fixedImageDefinition(routes[name].tool) || (name == "artifact.import" && routes[name].service.Domain != "artifact") {
+		if privateTelaTool(name) || legacyMusicImport(name) || legacyVideoImport(name) || !fixedSpeechDefinition(routes[name].tool) || !fixedImageDefinition(routes[name].tool) || (name == "artifact.import" && routes[name].service.Domain != "artifact") {
 			delete(routes, name)
 		}
 	}

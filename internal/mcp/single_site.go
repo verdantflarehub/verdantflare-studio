@@ -23,9 +23,12 @@ func siteBusinessTool(name string) bool {
 		return false
 	}
 	switch domain {
+	case "speech":
+		_, known := speechInputs[name]
+		return known
 	case "tela":
 		return operation == "render" || operation == "status" || operation == "budget"
-	case "project", "artifact", "world", "speech", "photocraft", "tryon", "image", "imagegen", "imageedit", "imagemoss", "imagesr", "facefusion", "video", "videoh3", "h3charswap", "h3motion", "videolipsync", "music", "music3", "acestep", "uvr5", "rvc", "yue2", "indextts2", "cosyvoice3", "worldmirror", "world3dgs", "worlddlss5", "blender", "audio", "resources", "chatgpt", "google", "googleflow", "grok", "higgsfield", "midjourney", "apimart", "fal", "comfyui":
+	case "project", "artifact", "world", "photocraft", "tryon", "image", "imagegen", "imageedit", "imagemoss", "imagesr", "facefusion", "video", "videoh3", "h3charswap", "h3motion", "videolipsync", "music", "music3", "acestep", "uvr5", "rvc", "yue2", "indextts2", "cosyvoice3", "worldmirror", "world3dgs", "worlddlss5", "blender", "audio", "resources", "chatgpt", "google", "googleflow", "grok", "higgsfield", "midjourney", "apimart", "fal", "comfyui":
 		return true
 	}
 	// Music also exposes operations under shared prefixes such as asset
@@ -36,7 +39,7 @@ func siteBusinessTool(name string) bool {
 func SiteTools(tools []ToolDefinition) []ToolDefinition {
 	selected := tools[:0]
 	for _, tool := range tools {
-		if siteBusinessTool(tool.Name) && fixedImageDefinition(tool) {
+		if siteBusinessTool(tool.Name) && fixedImageDefinition(tool) && fixedSpeechDefinition(tool) {
 			selected = append(selected, tool)
 		}
 	}

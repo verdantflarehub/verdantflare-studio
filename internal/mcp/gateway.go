@@ -347,6 +347,9 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	if privateTelaTool(name) {
 		return nil, 404, errors.New("tool not registered")
 	}
+	if !validSpeechArguments(name, args) {
+		return nil, 400, errors.New("invalid Speech media arguments")
+	}
 	if legacyMusicImport(name) || legacyVideoImport(name) || legacyImageImport(name) {
 		return nil, 404, errors.New("tool not registered")
 	}
@@ -417,15 +420,6 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 				// A header alone must not silently introduce a different filter.
 				if projectHeader != "" {
 					return nil, 400, errors.New("unexpected project scope")
-				}
-			} else if name == "speech.rate_content" && (!ok || value == "") {
-				if projectHeader != "" {
-					if !project.ValidID(projectHeader) {
-						return nil, 400, errors.New("project scope mismatch")
-					}
-					projectID = projectHeader
-				} else if ctx.Value(siteOAuthKey{}) == nil {
-					projectID = "prj_studio_default"
 				}
 			} else if !ok || !project.ValidID(value) || (projectHeader != "" && projectHeader != value) {
 				return nil, 400, errors.New("project scope mismatch")
@@ -549,6 +543,9 @@ func (g *Gateway) callPinned(ctx context.Context, name string, args map[string]a
 // credential is supplied only by the verified multi-domain Music consumer.
 // It is never taken from tool parameters or caller headers.
 func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args map[string]any, headers map[string]string, expectedVersion, expectedDefinition, credential string) (any, int, error) {
+	if !validSpeechArguments(name, args) {
+		return nil, 400, errors.New("invalid Speech media arguments")
+	}
 	if legacyMusicImport(name) || legacyVideoImport(name) || legacyImageImport(name) {
 		return nil, 404, errors.New("tool not registered")
 	}
@@ -747,7 +744,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		}
 		return out, resp.StatusCode, nil
 	}
-	if expectedDefinition != "" || name == "video.result" || imageReceiptTool(name) {
+	if expectedDefinition != "" || domain == "speech" || name == "video.result" || imageReceiptTool(name) {
 		if _, err := strictjson.ReadValue(bytes.NewReader(b), int64(responseLimit)); err != nil {
 			return fail("invalid downstream response", "protocol", "invalid_json", resp.StatusCode)
 		}
@@ -783,6 +780,13 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 			projected, ok := videoReadResult(name, args, headers["X-Project-Id"], result)
 			if !ok {
 				return fail("invalid Video response", "protocol", "invalid_receipt", resp.StatusCode)
+			}
+			return projected, resp.StatusCode, nil
+		}
+		if domain == "speech" {
+			projected, ok := speechResult(name, result)
+			if !ok {
+				return fail("invalid Speech response", "protocol", "invalid_receipt", resp.StatusCode)
 			}
 			return projected, resp.StatusCode, nil
 		}

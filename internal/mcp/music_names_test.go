@@ -33,7 +33,8 @@ func TestMusicMigrationPinnedDesktop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(d.definitions) != 33 {
+	// The legacy Speech snapshot also contains two retired triple-based inputs.
+	if len(d.definitions) != 31 || d.definitions["speech.create"].Name != "" || d.definitions["speech.rate_content"].Name != "" {
 		t.Fatal(len(d.definitions))
 	}
 	for old, public := range musicRenames {

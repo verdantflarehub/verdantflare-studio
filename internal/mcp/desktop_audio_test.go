@@ -78,7 +78,7 @@ func TestDesktopAudioBoundaryActualSchemasAndPinnedDomains(t *testing.T) {
 	p := desktopAudioFixturePolicy(t, registrations)
 	g := &Gateway{httpClient: &http.Client{}, services: registrations}
 	d, err := NewDesktopAudio(g, &desktopconnection.CredentialConsumer{}, p)
-	if err != nil || len(d.validators) != 33 || d.validators["asset.import"] != nil {
+	if err != nil || len(d.validators) != 31 || d.validators["asset.import"] != nil || d.validators["speech.create"] != nil || d.validators["speech.rate_content"] != nil {
 		t.Fatal("central Speech and actual Music schemas did not compile", err)
 	}
 	if !sort.StringsAreSorted(desktopMusicNames) || !sort.StringsAreSorted(desktopSpeechNames) {
@@ -161,6 +161,9 @@ func TestDesktopAudioTLSProfilesCredentialsAndRevocation(t *testing.T) {
 				}
 				w.Header().Set("Content-Type", "application/json")
 				var result any = json.RawMessage(`{"content":[{"type":"text","text":"original-result"}],"structuredContent":{"task_id":"original-task","extension":9007199254740993},"isError":false}`)
+				if rpc.Params.Name == "speech.list" {
+					result = json.RawMessage(`{"structuredContent":{"tasks":[],"total":9007199254740993},"isError":false}`)
+				}
 				if rpc.Params.Name == "speech.capabilities" || rpc.Params.Name == "music.production_capabilities" || rpc.Params.Name == "workflow.preflight" {
 					result = map[string]any{"content": []map[string]string{{"type": "text", "text": "PRIVATE_BACKEND"}}, "structuredContent": desktopAudioCapabilityExample(t, rpc.Params.Name), "isError": false}
 				}
@@ -192,7 +195,7 @@ func TestDesktopAudioTLSProfilesCredentialsAndRevocation(t *testing.T) {
 				want = 27 + 39
 			}
 			if scope == desktopconnection.WorkBuddyMediaScope {
-				want = 27 + 39 + 33
+				want = 27 + 39 + 31
 			}
 			if err != nil || len(tools) != want {
 				t.Fatal("exact scope directory", len(tools), err)

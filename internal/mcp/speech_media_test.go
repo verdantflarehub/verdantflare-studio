@@ -1,0 +1,183 @@
+package mcp
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/verdantflarehub/verdantflare-studio/internal/project"
+)
+
+func TestSpeechMediaBoundary(t *testing.T) {
+	p := project.Principal{SubjectID: desktopArtifactID(), OrganizationID: desktopArtifactID(), RequestID: desktopArtifactID()}
+	pid, task, fixed := desktopArtifactID(), desktopArtifactID(), "vfa1_"+desktopArtifactID()
+	t.Setenv("STUDIO_SPEECH_TOKEN", "internal")
+	var calls atomic.Int32
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var rpc struct {
+			Params struct {
+				Name      string
+				Arguments map[string]any
+			}
+		}
+		if json.NewDecoder(r.Body).Decode(&rpc) != nil {
+			t.Error("request")
+			return
+		}
+		data := map[string]any{"project_id": pid, "task_id": task, "status": "succeeded", "audio_url": "private"}
+		if rpc.Params.Name == "speech.result" {
+			data["outputs"] = []any{map[string]any{"name": "original.wav", "artifact_id": fixed, "size": 44, "mime": "audio/wav", "sha256": strings.Repeat("a", 64), "download_url": "private"}}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{
+			"isError": false, "content": []any{map[string]any{"type": "audio", "data": "private"}}, "structuredContent": data}})
+	}))
+	defer peer.Close()
+	g := NewGatewayWithClient(nil)
+	reg := ServiceRegistration{Domain: "speech", Endpoint: peer.URL}
+	for _, name := range append([]string{"speech.budget"}, desktopSpeechNames...) {
+		reg.Tools = append(reg.Tools, ToolDefinition{Name: name})
+	}
+	g.services["speech"] = reg
+	tools := g.ListTools()
+	if len(tools) != 8 {
+		t.Fatal("speech directory", len(tools))
+	}
+	for _, tool := range reg.Tools {
+		name := tool.Name
+		for _, key := range []string{"content_base64", "data_b64", "audio_url", "download_path", "return_wav_base64", "original", "chunk_index", "content_ref"} {
+			args := map[string]any{"project_id": pid, key: "private"}
+			if name == "speech.capabilities" {
+				delete(args, "project_id")
+			}
+			if name == "speech.budget" {
+				args = map[string]any{"tool": "speech.create", "arguments": args}
+			}
+			if _, status, _ := g.CallVerified(t.Context(), name, args, p, ""); status != 400 {
+				t.Errorf("%s %s verified: %d", name, key, status)
+			}
+			if _, status, _ := g.call(t.Context(), name, args, nil); status != 400 {
+				t.Errorf("%s %s proxy: %d", name, key, status)
+			}
+			if _, _, _, err := UnwrapInvocation(tools, map[string]any{"name": name, "arguments": args}); err == nil {
+				t.Errorf("%s %s dynamic", name, key)
+			}
+		}
+	}
+	for _, args := range []map[string]any{
+		{"voice_profile": map[string]any{"store_id": pid, "version_id": task}}, {"emotion_reference": map[string]any{"artifact_id": fixed, "alpha": 0.5, "content_ref": map[string]any{}}},
+		{"world_voice": map[string]any{"asset_id": pid, "version_id": task, "audio_url": "private"}}, {"lexicon_ref": task}, {"script_ref": "art_old"},
+		{"emotion_vector": []any{map[string]any{"data_b64": "private"}}},
+	} {
+		args["project_id"] = pid
+		if _, status, _ := g.CallVerified(t.Context(), "speech.create", args, p, pid); status != 400 {
+			t.Errorf("nested: %d", status)
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("forwarded %d invalid requests", calls.Load())
+	}
+	t.Log("134 invalid verified/proxy requests rejected, 64 dynamic invocations rejected, zero upstream calls")
+	for _, args := range []map[string]any{{"project_id": pid, "voice_profile": fixed, "emotion_reference": map[string]any{"artifact_id": fixed, "alpha": 0.5}, "text": "https://example.invalid/dialogue"}, {"project_id": pid, "world_voice": map[string]any{"asset_id": desktopArtifactID(), "asset_version_id": desktopArtifactID()}}} {
+		if _, _, _, err := UnwrapInvocation(tools, map[string]any{"name": "speech.create", "arguments": args}); err != nil {
+			t.Fatal(err)
+		}
+		if _, status, err := g.CallVerified(t.Context(), "speech.create", args, p, pid); err != nil || status != 200 {
+			t.Fatal(status, err)
+		}
+	}
+	value, status, err := g.CallVerified(t.Context(), "speech.result", map[string]any{"task_id": task, "project_id": pid}, p, pid)
+	raw, _ := json.Marshal(value)
+	if err != nil || status != 200 || strings.Contains(string(raw), "private") || strings.Count(string(raw), fixed) != 2 || calls.Load() != 3 {
+		t.Fatal(status, err, string(raw))
+	}
+}
+
+func TestSpeechLegacyDirectory(t *testing.T) {
+	g := NewGatewayWithClient(nil)
+	r := desktopAudioRegistrations(t, "https://speech.invalid/mcp")["speech"]
+	g.services["speech"] = r
+	names := map[string]bool{}
+	for _, tool := range g.ListTools() {
+		names[tool.Name] = true
+	}
+	if names["speech.create"] || names["speech.rate_content"] || !names["speech.list"] {
+		t.Fatal(names)
+	}
+	if got := SiteTools(append([]ToolDefinition(nil), r.Tools...)); len(got) != 5 {
+		t.Fatal("site", len(got))
+	}
+	for _, name := range []string{"speech.create", "speech.rate_content"} {
+		out, err := Discover(r.Tools, map[string]any{"name": name, "include_schema": true})
+		raw, _ := json.Marshal(out)
+		if err != nil || strings.Contains(string(raw), name) {
+			t.Fatal("legacy discovery", name, err)
+		}
+	}
+}
+
+func TestSpeechOutputSlots(t *testing.T) {
+	if _, ok := speechResult("speech.voices", json.RawMessage(`{"structuredContent":{"voices":[{"path":"https://example.invalid/input.wav"}]}}`)); ok {
+		t.Fatal("external voice path")
+	}
+	if _, ok := speechResult("speech.result", json.RawMessage(`{"content":[{"type":"audio","data":"private"}]}`)); ok {
+		t.Fatal("unstructured audio")
+	}
+	fixed := "vfa1_" + desktopArtifactID()
+	clip := map[string]any{"artifact_id": fixed, "name": "original.wav", "size": 45, "mime": "audio/wav", "sha256": strings.Repeat("a", 64)}
+	check := func(items []any, want bool) {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]any{"structuredContent": map[string]any{"outputs": items}})
+		if _, ok := speechResult("speech.result", raw); ok != want {
+			t.Fatal(items, ok)
+		}
+	}
+	check([]any{clip}, true)
+	check([]any{clip, clip}, false)
+	clip["name"] = "report.json"
+	check([]any{clip}, false)
+	clip["mime"] = "application/json"
+	check([]any{clip}, true)
+	clip["artifact_id"] = desktopArtifactID()
+	check([]any{clip}, false)
+}
+
+func TestSpeechResponseProjection(t *testing.T) {
+	for name := range speechInputs {
+		t.Run(name, func(t *testing.T) {
+			for _, failed := range []bool{false, true} {
+				data := map[string]any{"content_ref": "private", "audio_url": "private", "chunks": []any{"private"}}
+				if failed {
+					data["error"] = map[string]any{"code": "unavailable", "retryable": true, "data_b64": "private"}
+				}
+				raw, _ := json.Marshal(map[string]any{"isError": failed, "structuredContent": data, "content": []any{map[string]any{"type": "text", "text": "private"}}})
+				out, ok := speechResult(name, raw)
+				if !ok || strings.Contains(string(out), "private") || failed != strings.Contains(string(out), "unavailable") {
+					t.Fatal(string(out))
+				}
+			}
+		})
+	}
+}
+
+func TestSpeechFixedInputs(t *testing.T) {
+	fixed := "vfa1_" + desktopArtifactID()
+	pid := desktopArtifactID()
+	for name, args := range map[string]map[string]any{
+		"speech.create":       {"voice_profile": fixed, "script_ref": fixed, "lexicon_ref": fixed, "emotion_vector": []any{0.1, 0, 0, 0, 0, 0, 0, 0}},
+		"speech.rate_content": {"project_id": pid, "artifact_id": fixed, "rating": "general", "reasons": []any{"reviewed"}},
+		"speech.budget":       {"tool": "speech.create", "arguments": map[string]any{"project_id": pid, "voice_profile": fixed}},
+	} {
+		if !validSpeechArguments(name, args) {
+			t.Fatal(name)
+		}
+	}
+	for _, args := range []map[string]any{{"artifact_id": fixed}, {"project_id": pid, "artifact_id": pid}, {"project_id": pid, "artifact_id": fixed, "task_id": pid}} {
+		if validSpeechArguments("speech.rate_content", args) {
+			t.Fatal("legacy rating")
+		}
+	}
+}

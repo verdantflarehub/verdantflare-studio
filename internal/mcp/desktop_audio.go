@@ -168,7 +168,7 @@ func NewDesktopAudio(g *Gateway, c *desktopconnection.CredentialConsumer, p Desk
 		}
 		for _, tool := range tools {
 			// Verify the historical digest intact but never publish its retired import.
-			if legacyMusicImport(tool.Name) {
+			if legacyMusicImport(tool.Name) || !fixedSpeechDefinition(tool) {
 				continue
 			}
 			compiler := desktopSchemaCompiler()
@@ -299,7 +299,7 @@ func (d *DesktopAudio) Call(ctx context.Context, resolve DesktopArtifactIdentity
 
 func (d *DesktopAudio) arguments(name string, raw []byte) (map[string]any, error) {
 	args, err := desktopMediaArguments(d.definitions, d.validators, d.registeredName(name), raw)
-	if err == nil && !validMusicArguments(name, args) {
+	if err == nil && (!validMusicArguments(name, args) || !validSpeechArguments(name, args)) {
 		return nil, project.ErrInvalid
 	}
 	return args, err

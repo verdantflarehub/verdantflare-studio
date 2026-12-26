@@ -14,7 +14,7 @@ func speechBudgetProject(args map[string]any, header string) (string, error) {
 	}
 	id, present := values["project_id"]
 	switch tool {
-	case "speech.list", "speech.rate_content":
+	case "speech.list":
 		if !present && header == "" {
 			return "", nil
 		}
@@ -23,7 +23,7 @@ func speechBudgetProject(args map[string]any, header string) (string, error) {
 			return "", nil
 		}
 		return "", errors.New("unexpected project scope")
-	case "speech.create", "speech.status", "speech.result", "speech.voices":
+	case "speech.create", "speech.status", "speech.result", "speech.voices", "speech.rate_content":
 	default:
 		return "", errors.New("invalid budget target")
 	}
