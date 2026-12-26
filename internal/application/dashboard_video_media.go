@@ -20,7 +20,10 @@ var videoTaskID = regexp.MustCompile(`^(video_task_[0-9a-f]{32}|vec-[0-9]{14}-[0
 
 func (in DashboardContentInput) validVideoMedia() bool {
 	id, ok := strings.CutPrefix(in.MediaID, "vfa1_")
-	return !(in.VideoRole != "" && strings.HasPrefix(in.VideoTask, "vec-")) && (in.VideoRole == "" || in.VideoRole == "original" || in.VideoRole == "corrected") && ok && project.ValidID(id) && videoTaskID.MatchString(in.VideoTask) &&
+	if in.VideoRole != "" && (!strings.HasPrefix(in.VideoTask, "video_task_") || (in.VideoRole != "original" && in.VideoRole != "corrected")) {
+		return false
+	}
+	return ok && project.ValidID(id) && (videoTaskID.MatchString(in.VideoTask) || telaTaskID.MatchString(in.VideoTask)) &&
 		project.ValidID(in.Access.ProjectID) && in.Access == (project.Access{ProjectID: in.Access.ProjectID}) &&
 		in.Ref == (project.ContentRef{}) && in.Representation == "" && in.MusicTask == "" && in.TelaTask == "" && in.TelaRole == "" &&
 		(in.Mode == "download" || in.Mode == "metadata")

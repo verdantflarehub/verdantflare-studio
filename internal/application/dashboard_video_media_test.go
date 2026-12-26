@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
@@ -103,8 +104,35 @@ func TestVideoDashboardContent(t *testing.T) {
 	if in.validVideoMedia() {
 		t.Fatal("operator correction")
 	}
+	in.VideoTask = "tela-20261226000000-0001"
+	if in.validVideoMedia() {
+		t.Fatal("tela correction")
+	}
+	in.VideoRole = ""
+	if !in.validVideoMedia() {
+		t.Fatal("tela playback")
+	}
 	g.deny = true
 	if _, got = f.service.DownloadContent(ctx, "test-session", sid, key, g); got.Status != 403 || g.transfers != 1 {
 		t.Fatal("revoked read", got.Status)
+	}
+	g.deny = false
+	stub.version.Source.RunID = in.VideoTask
+	stub.version.VersionID = uuid.Must(uuid.NewV7()).String()
+	in.MediaID = "vfa1_" + stub.version.VersionID
+	out = f.service.ReadContent(ctx, "test-session", sid, in, g)
+	var tela dashboardMediaReceipt
+	if out.Status != 200 || json.Unmarshal(out.Data, &tela) != nil || tela.ArtifactID != in.MediaID {
+		t.Fatal("tela receipt", out.Status)
+	}
+	key = strings.TrimPrefix(tela.ContentPath, "/studio/dashboards/"+sid+"/content/")
+	r, got = f.service.DownloadContent(ctx, "test-session", sid, key, g)
+	if got.Status != 200 || g.transfers != 2 {
+		t.Fatal("tela download", got.Status)
+	}
+	r.Body.Close()
+	g.deny = true
+	if _, got = f.service.DownloadContent(ctx, "test-session", sid, key, g); got.Status != 403 || g.transfers != 2 {
+		t.Fatal("revoked tela download", got.Status)
 	}
 }

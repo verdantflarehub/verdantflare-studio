@@ -51,8 +51,15 @@ func (g *Gateway) CopyMemberFilm(ctx context.Context, p project.Principal, task 
 }
 
 func (g *Gateway) memberVersion(ctx context.Context, p project.Principal, task string, film MemberFilm) (project.ContentVersion, error) {
+	if !videoReferenceTask.MatchString(task) {
+		return project.ContentVersion{}, project.ErrForbidden
+	}
+	return g.verifyFilmVersion(ctx, p, task, film)
+}
+
+func (g *Gateway) verifyFilmVersion(ctx context.Context, p project.Principal, task string, film MemberFilm) (project.ContentVersion, error) {
 	src := project.Source{Kind: "task_output", ServiceID: "video", ProjectID: film.Project, RunID: film.Source.RunID, TaskID: film.Source.TaskID}
-	if !p.Valid() || !videoReferenceTask.MatchString(task) || film.Task != task || film.Source != src || !(memberOrder.MatchString(src.RunID) || src.RunID == task) || !projectTransferSHA(film.SHA) || film.Size < 1 || film.Size > 1<<30 {
+	if !p.Valid() || film.Task != task || film.Source != src || !(memberOrder.MatchString(src.RunID) || src.RunID == task) || !projectTransferSHA(film.SHA) || film.Size < 1 || film.Size > 1<<30 {
 		return project.ContentVersion{}, project.ErrForbidden
 	}
 	v, err := g.resolveMediaID(ctx, p, film.Project, film.Fixed)

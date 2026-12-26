@@ -99,6 +99,22 @@ func TestCopyMemberFilm(t *testing.T) {
 	if _, status, _ := g.VideoMedia(t.Context(), p, film.Project, task, "original", film.Fixed); status != 400 {
 		t.Fatal("wrong role")
 	}
+	task = "tela-20261226000000-0001"
+	film.Task = task
+	if _, status, _ := g.VideoMedia(t.Context(), p, film.Project, task, "", film.Fixed); status != 403 {
+		t.Fatal("foreign run", status)
+	}
+	film.Source.RunID = task
+	v.Source = film.Source
+	if _, status, err := g.VideoMedia(t.Context(), p, film.Project, task, "", film.Fixed); status != 200 || err != nil {
+		t.Fatal("tela film", status, err)
+	}
+	if _, status, _ := g.VideoMedia(t.Context(), p, film.Project, task, "corrected", film.Fixed); status != 400 {
+		t.Fatal("tela role", status)
+	}
+	if _, err := g.memberVersion(t.Context(), p, task, film); err == nil {
+		t.Fatal("tela in member channel")
+	}
 	task = originalTask
 	film.Task = task
 	film.Source = src

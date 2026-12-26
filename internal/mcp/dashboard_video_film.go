@@ -15,7 +15,8 @@ import (
 // could start collection and must not be part of authorization.
 func (g *Gateway) VideoMedia(ctx context.Context, p project.Principal, pid, task, role, fixed string) (project.ContentVersion, int, error) {
 	var zero project.ContentVersion
-	if !p.Valid() || !project.ValidID(pid) || !validMediaID(fixed) || !videoReferenceTask.MatchString(task) || (role != "" && strings.HasPrefix(task, "vec-")) {
+	operator := strings.HasPrefix(task, "vec-") || telaTask.MatchString(task)
+	if !p.Valid() || !project.ValidID(pid) || !validMediaID(fixed) || (!videoReferenceTask.MatchString(task) && !telaTask.MatchString(task)) || (role != "" && operator) {
 		return zero, 400, project.ErrInvalid
 	}
 	suffix := "/receipt"
@@ -35,10 +36,10 @@ func (g *Gateway) VideoMedia(ctx context.Context, p project.Principal, pid, task
 	}
 	defer resp.Body.Close()
 	var film MemberFilm
-	if status != 200 || strictjson.Decode(resp.Body, 4096, &film) != nil || film.Project != pid || film.Fixed != fixed || (strings.HasPrefix(task, "vec-") && (film.Source.RunID != task || film.Source.TaskID != "")) {
+	if status != 200 || strictjson.Decode(resp.Body, 4096, &film) != nil || film.Project != pid || film.Fixed != fixed || (operator && (film.Source.RunID != task || film.Source.TaskID != "")) {
 		return zero, 403, project.ErrForbidden
 	}
-	v, err := g.memberVersion(ctx, p, task, film)
+	v, err := g.verifyFilmVersion(ctx, p, task, film)
 	if err != nil {
 		status, _ = desktopArtifactHTTPError(err)
 		return zero, status, err
