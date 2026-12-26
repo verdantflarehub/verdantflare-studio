@@ -199,7 +199,7 @@ func cleanBusinessData(value any, music, video bool, depth int) bool {
 			}
 		}
 	case string:
-		return !imageTransport.MatchString(node)
+		return !inlineMedia.MatchString(node) && !imageTransport.MatchString(node)
 	}
 	return true
 }

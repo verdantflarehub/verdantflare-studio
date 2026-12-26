@@ -170,9 +170,16 @@ func TestWorldMediaDirectoryAndReceipts(t *testing.T) {
 }
 
 func TestVideoPrivateBindingReply(t *testing.T) {
+	if _, ok := businessMediaResult([]byte(`{"structuredContent":{"items":["data:image/png; base64,AA=="]}}`), "video.preflight"); ok {
+		t.Fatal("inline media in result array")
+	}
 	fixed := "vfa1_" + desktopArtifactID()
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fields := map[string]string{"source_artifact_id": fixed}
+		fields["prompt"] = "data:image/png; base64,private"
+		fields["sourceArtifactId"] = "art_private"
+		fields["fixedInputs"] = "private"
+		fields["upload-id"] = "private"
 		for _, key := range strings.Fields("FIXED_SOURCE_ID fixed_audio_id fixed_motion_inputs fixed_swap_inputs fixed_inputs station_inputs input_sha256") {
 			fields[key] = "private"
 		}
@@ -217,7 +224,7 @@ func TestVideoPrivateBindings(t *testing.T) {
 	}
 	var direct, proxy, dynamic int
 	for _, tool := range tools {
-		for _, field := range strings.Fields("fixed_source_id fixed_audio_id fixed_motion_inputs fixed_swap_inputs fixed_inputs station_inputs input_sha256") {
+		for _, field := range strings.Fields("fixed_source_id fixed_audio_id fixed_motion_inputs fixed_swap_inputs fixed_inputs station_inputs input_sha256 fixedInputs fixed-swap-inputs stationInputs inputSha256 sourceArtifactId upload-id includeOriginal") {
 			args := map[string]any{"project_id": pid, field: "art_private"}
 			if strings.HasSuffix(tool.Name, ".budget") {
 				target := map[string]string{"video.budget": "video.preflight", "h3motion.budget": "h3motion.transfer", "videolipsync.budget": "videolipsync.sync", "h3charswap.budget": "h3charswap.swap", "videoh3.budget": "videoh3.generate"}[tool.Name]
@@ -239,6 +246,10 @@ func TestVideoPrivateBindings(t *testing.T) {
 	}
 	if !validVideoArguments("video.shot_preview", map[string]any{"bindings": map[string]string{"fixed_inputs": "vfa1_" + desktopArtifactID()}}) {
 		t.Fatal("reserved user asset name")
+	}
+	if validVideoArguments("video.preflight", map[string]any{"prompt": "data:image/png; base64,AA=="}) ||
+		!validVideoArguments("video.preflight", map[string]any{"prompt": "film https://example.invalid"}) {
+		t.Fatal("inline media in prompt")
 	}
 }
 

@@ -23,11 +23,19 @@ func validBusinessMedia(args map[string]any, domain string) bool {
 	return validBusinessValue(value, domain, "")
 }
 
-var inlineMedia = regexp.MustCompile(`(?i)data:[^,\s]*;base64,`)
+var inlineMedia = regexp.MustCompile(`(?i)data:[^,\s]*;\s*base64\s*,`)
+
+// Compare reserved names only. Never rewrite the user's keys before forwarding.
+func compactMediaKey(key string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(key, "_", ""), "-", "")
+}
 
 func transportField(key string) bool {
-	switch key {
-	case "content", "content_ref", "source_content_ref", "contentref", "sourcecontentref", "cref", "contentpath", "base64", "data_b64", "bytes", "data", "chunks", "chunk", "chunk_index", "chunkindex", "chunk_size", "chunk_offset", "chunk_count", "upload_id", "uploadid", "import_id", "importid", "original", "return_original", "include_original", "file", "filename", "url", "uri", "path", "dataurl", "sourceurl", "downloadurl", "uploadurl", "audiourl", "videourl", "imageurl", "downloadpath", "filepath", "localpath", "store_id":
+	switch compactMediaKey(key) {
+	case "content", "contentref", "sourcecontentref", "cref", "contentpath", "base64", "datab64", "bytes", "data",
+		"chunks", "chunk", "chunkindex", "chunksize", "chunkoffset", "chunkcount", "uploadid", "importid",
+		"original", "returnoriginal", "includeoriginal", "file", "filename", "url", "uri", "path", "dataurl",
+		"sourceurl", "downloadurl", "uploadurl", "audiourl", "videourl", "imageurl", "downloadpath", "filepath", "localpath", "storeid":
 		return true
 	}
 	return strings.HasSuffix(key, "_url") || strings.HasSuffix(key, "_uri") || strings.HasSuffix(key, "_path") || strings.HasSuffix(key, "base64") || strings.HasSuffix(key, "_b64") || strings.HasSuffix(key, "_bytes")
@@ -42,15 +50,15 @@ func mediaIDFields(key string, music bool) (single, many bool) {
 			return false, true
 		}
 	}
-	return key == "artifact_id" || strings.HasSuffix(key, "_artifact_id"),
-		key == "artifact_ids" || strings.HasSuffix(key, "_artifact_ids")
+	compact := compactMediaKey(key)
+	return strings.HasSuffix(compact, "artifactid"), strings.HasSuffix(compact, "artifactids")
 }
 
 // Only the private Video bridge may supply cache bindings.
 func privateVideoBinding(key string) bool {
-	switch key {
-	case "fixed_source_id", "fixed_audio_id", "fixed_motion_inputs", "fixed_swap_inputs",
-		"fixed_inputs", "station_inputs", "input_sha256":
+	switch compactMediaKey(key) {
+	case "fixedsourceid", "fixedaudioid", "fixedmotioninputs", "fixedswapinputs",
+		"fixedinputs", "stationinputs", "inputsha256":
 		return true
 	}
 	return false
