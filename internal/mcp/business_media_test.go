@@ -371,6 +371,10 @@ func TestBusinessMediaTypedValues(t *testing.T) {
 	}
 }
 
+func businessMediaResult(raw json.RawMessage, name string) (map[string]any, bool) {
+	return businessMediaReply(raw, name, nil)
+}
+
 func musicResult(raw json.RawMessage) json.RawMessage {
 	result, ok := businessMediaResult(raw, "music.result")
 	if !ok {
@@ -502,6 +506,9 @@ func TestBusinessMediaReplies(t *testing.T) {
 						t.Error("wrong video task accepted", name)
 					}
 				}
+			}
+			if name == "music.result" {
+				args = map[string]any{"task_id": "one"}
 			}
 			result, status, err := g.call(t.Context(), name, args, nil)
 			raw, _ := json.Marshal(result)

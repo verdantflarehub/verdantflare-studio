@@ -182,7 +182,7 @@ func TestMusicMediaBoundaries(t *testing.T) {
 	hits := 0
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits++
-		io.WriteString(w, `{"jsonrpc":"2.0","id":"test","result":{"structuredContent":{"artifact_id":"vfa1_019b1234-4321-7123-8123-123456789abc","items":[{"audio_wav_base64":"private","media_type":"text/plain"}]}}}`)
+		io.WriteString(w, `{"jsonrpc":"2.0","id":"test","result":{"structuredContent":{"tasks":[{"artifact_id":"vfa1_019b1234-4321-7123-8123-123456789abc","items":[{"audio_wav_base64":"private","media_type":"text/plain"}]}]}}}`)
 	}))
 	defer upstream.Close()
 	g := NewGatewayWithClient(nil)

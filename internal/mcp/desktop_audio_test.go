@@ -161,7 +161,7 @@ func TestDesktopAudioTLSProfilesCredentialsAndRevocation(t *testing.T) {
 				}
 				w.Header().Set("Content-Type", "application/json")
 				var result any = json.RawMessage(`{"content":[{"type":"text","text":"original-result"}],"structuredContent":{"task_id":"original-task","extension":9007199254740993},"isError":false}`)
-				if rpc.Params.Name == "speech.list" {
+				if rpc.Params.Name == "speech.list" || rpc.Params.Name == "music.list" {
 					result = json.RawMessage(`{"structuredContent":{"tasks":[],"total":9007199254740993},"isError":false}`)
 				}
 				if rpc.Params.Name == "speech.capabilities" || rpc.Params.Name == "music.production_capabilities" || rpc.Params.Name == "workflow.preflight" {

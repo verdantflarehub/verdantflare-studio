@@ -25,7 +25,7 @@ func businessMediaTool(name string) bool {
 	return musicTool(name)
 }
 
-func businessMediaResult(raw json.RawMessage, name string) (map[string]any, bool) {
+func businessMediaReply(raw json.RawMessage, name string, args map[string]any) (map[string]any, bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var envelope map[string]any
@@ -69,15 +69,18 @@ func businessMediaResult(raw json.RawMessage, name string) (map[string]any, bool
 	}
 	if !structured {
 		// Legacy operators may return the data object directly.
-		if !projectBusinessData(name, envelope, failed == true) {
+		if !projectBusinessData(name, envelope, args, failed == true) {
 			return nil, false
+		}
+		if present {
+			envelope["isError"] = failed
 		}
 		if hasContent {
 			envelope["content"] = []any{}
 		}
 	} else {
 		obj, ok := data.(map[string]any)
-		if !ok || !projectBusinessData(name, obj, failed == true) {
+		if !ok || !projectBusinessData(name, obj, args, failed == true) {
 			return nil, false
 		}
 		text, err := json.Marshal(obj)
@@ -92,7 +95,22 @@ func businessMediaResult(raw json.RawMessage, name string) (map[string]any, bool
 	return envelope, true
 }
 
-func projectBusinessData(name string, obj map[string]any, failed bool) bool {
+func projectBusinessData(name string, obj, args map[string]any, failed bool) bool {
+	if musicTaskRead(name) {
+		kind := "task"
+		if failed {
+			kind = "failure"
+		} else if name == "music.list" {
+			kind = "list"
+		} else if name == "music.status" && args["creation_spec"] == true {
+			kind = "spec"
+		} else if name == "music.status" && args["request_id"] != nil {
+			kind = "request"
+		}
+		if !projectMusicRead(kind, obj) {
+			return false
+		}
+	}
 	if name == "h3motion.preflight" {
 		projectMotionPreflight(obj, failed)
 	}

@@ -804,8 +804,9 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 			return projected, resp.StatusCode, nil
 		}
 		if mediaTool {
-			projected, ok := businessMediaResult(result, name)
-			if !ok || operatorTaskTool(name) && !operatorReceiptMatches(projected, args, headers["X-Project-Id"], resp.StatusCode) {
+			projected, ok := businessMediaReply(result, name, args)
+			if !ok || operatorTaskTool(name) && !operatorReceiptMatches(projected, args, headers["X-Project-Id"], resp.StatusCode) ||
+				musicTaskRead(name) && !musicReadMatches(name, projected, args, headers["X-Project-Id"]) {
 				return fail("invalid media response", "protocol", "invalid_receipt", resp.StatusCode)
 			}
 			if Managed(name) || expectedVersion != "" || musicTool(name) {
