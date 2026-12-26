@@ -61,7 +61,7 @@ func TestMusicMigrationPinnedDesktop(t *testing.T) {
 			t.Fatal(n)
 		}
 	}
-	bind := ToolDefinition{Name: "music.audio.bind", Description: "Bind verified WAV", InputSchema: map[string]any{"type": "object"}}
+	bind := fixedMusicBindingFixture()
 	r.Tools = append(r.Tools, bind)
 	regs["music"] = r
 	if d.current() != nil || !audioToolAllowed(bind.Name) {

@@ -11,6 +11,39 @@ import (
 	"time"
 )
 
+func fixedMusicBindingFixture() ToolDefinition {
+	return ToolDefinition{Name: "music.audio.bind", Description: "Bind verified WAV", InputSchema: map[string]any{
+		"type": "object", "properties": map[string]any{
+			"artifact_id": map[string]any{"type": "string", "pattern": `^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`},
+			"filename":    map[string]any{"type": "string"},
+		},
+	}}
+}
+
+func TestMusicBindingRequiresFixedCatalog(t *testing.T) {
+	bind := fixedMusicBindingFixture()
+	args := map[string]any{"artifact_id": "vfa1_" + desktopArtifactID(), "filename": "take.wav"}
+	for _, fixed := range []bool{true, false} {
+		if !fixed {
+			bind.InputSchema["properties"].(map[string]any)["artifact_id"] = map[string]any{"type": "string"}
+		}
+		tools := []ToolDefinition{bind, budgetFixture("music")}
+		for _, name := range []string{bind.Name, "music.budget"} {
+			values := args
+			if name == "music.budget" {
+				values = map[string]any{"tool": bind.Name, "arguments": args}
+			}
+			_, _, _, err := UnwrapInvocation(tools, map[string]any{"name": name, "arguments": values})
+			if (err == nil) != fixed {
+				t.Fatal(name, fixed, err)
+			}
+		}
+		if (len(SiteTools(tools)) == 2) != fixed {
+			t.Fatal("binding discovery", fixed)
+		}
+	}
+}
+
 func TestMusicBindingFilename(t *testing.T) {
 	fixed := "vfa1_" + desktopArtifactID()
 	args := map[string]any{"artifact_id": fixed}

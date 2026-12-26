@@ -168,7 +168,7 @@ func NewDesktopAudio(g *Gateway, c *desktopconnection.CredentialConsumer, p Desk
 		}
 		for _, tool := range tools {
 			// Verify the historical digest intact but never publish its retired import.
-			if legacyMusicImport(tool.Name) || !fixedSpeechDefinition(tool) {
+			if legacyMusicImport(tool.Name) || !fixedSpeechDefinition(tool) || !fixedMusicDefinition(tool) {
 				continue
 			}
 			compiler := desktopSchemaCompiler()

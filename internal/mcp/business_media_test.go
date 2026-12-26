@@ -53,7 +53,8 @@ func TestBusinessMediaAdmission(t *testing.T) {
 			register(ToolDefinition{Name: name})
 		}
 	}
-	for _, name := range strings.Fields("image.budget image.generate imagemoss.generate imagesr.upscale facefusion.swap video.budget video.motion_transfer video.lipsync videoh3.generate videoh3.depth videoh3.interpolate videoh3.regenerate2k h3motion.transfer h3charswap.swap videolipsync.sync music.audio.bind music.budget music3.generate acestep.generate yue2.generate uvr5.separate rvc.convert") {
+	register(fixedMusicBindingFixture())
+	for _, name := range strings.Fields("image.budget image.generate imagemoss.generate imagesr.upscale facefusion.swap video.budget video.motion_transfer video.lipsync videoh3.generate videoh3.depth videoh3.interpolate videoh3.regenerate2k h3motion.transfer h3charswap.swap videolipsync.sync music.budget music3.generate acestep.generate yue2.generate uvr5.separate rvc.convert") {
 		register(ToolDefinition{Name: name})
 	}
 	for _, name := range strings.Fields("indextts2.synthesize cosyvoice3.synthesize indextts2.budget cosyvoice3.budget") {

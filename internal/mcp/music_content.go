@@ -33,6 +33,15 @@ func musicTool(name string) bool {
 	return !strings.HasPrefix(name, "speech.") && audioToolAllowed(name)
 }
 
+// Older registrations returned a native track even for a fixed WAV input.
+func fixedMusicDefinition(tool ToolDefinition) bool {
+	if tool.Name != "music.audio.bind" {
+		return true
+	}
+	fields, _ := tool.InputSchema["properties"].(map[string]any)
+	return operatorArtifactSchema(fields["artifact_id"])
+}
+
 func musicWAVLabel(value any) bool {
 	filename, ok := value.(string)
 	return ok && utf8.ValidString(filename) && utf8.RuneCountInString(filename) <= 128 &&
