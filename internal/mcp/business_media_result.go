@@ -9,7 +9,7 @@ import (
 // Image and Video task receipts have stricter projections. This boundary
 // also covers operator, budget, capability and submission responses.
 func businessMediaTool(name string) bool {
-	if worldMediaTarget(name) != "" {
+	if strings.HasPrefix(name, "world.") || worldMediaTarget(name) != "" {
 		return true
 	}
 	switch name {
@@ -93,6 +93,9 @@ func businessMediaResult(raw json.RawMessage, name string) (map[string]any, bool
 }
 
 func projectBusinessData(name string, obj map[string]any, failed bool) bool {
+	if strings.HasPrefix(name, "world.") && name != "world.reconstruct" && name != "world.budget" {
+		return visitWorldFields(name, obj, true, 0)
+	}
 	if !cleanBusinessData(obj, musicTool(name), 0) {
 		return false
 	}

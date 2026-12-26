@@ -35,7 +35,7 @@ func worldMediaField(key string) bool {
 func fixedWorldDefinition(tool ToolDefinition) bool {
 	target := worldMediaTarget(tool.Name)
 	if target == "" || target != tool.Name {
-		return true
+		return !strings.HasPrefix(tool.Name, "world.") || worldSchemaFields(tool.InputSchema, tool.Name, 0)
 	}
 	props, _ := tool.InputSchema["properties"].(map[string]any)
 	for key, raw := range props {
@@ -54,9 +54,16 @@ func fixedWorldDefinition(tool ToolDefinition) bool {
 }
 
 func validWorldMediaArguments(name string, args map[string]any) bool {
+	if name == "world.budget" && args["tool"] != "world.reconstruct" {
+		op, _ := args["tool"].(string)
+		if strings.HasPrefix(op, "world.") && op != "world.budget" {
+			nested, _ := args["arguments"].(map[string]any)
+			return len(args) == 2 && nested != nil && validWorldBusinessInput(op, nested)
+		}
+	}
 	target := worldMediaTarget(name)
 	if target == "" {
-		return true
+		return !strings.HasPrefix(name, "world.") || validWorldBusinessInput(name, args)
 	}
 	if target != name {
 		// The existing budget router owns target visibility and 404s.
