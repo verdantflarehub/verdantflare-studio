@@ -109,7 +109,7 @@ func DiscoverCatalog(tools []ToolDefinition, args map[string]any, siteReview boo
 	for _, t := range tools {
 		domain, _, _ := strings.Cut(t.Name, ".")
 		canonical := registeredBusinessName(t.Name)
-		if !siteBusinessTool(canonical) || f.Domain != "" && domain != f.Domain || f.Name != "" && t.Name != f.Name {
+		if !siteBusinessTool(canonical) || !fixedImageDefinition(t) || f.Domain != "" && domain != f.Domain || f.Name != "" && t.Name != f.Name {
 			continue
 		}
 		if hint := media[canonical]; hint != "" {
@@ -194,7 +194,7 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 	if _, nested := inner[DirectorExpectation]; !ok || inner == nil || nested || !siteBusinessTool(name) || len(name) > 160 {
 		return "", nil, nil, errLite
 	}
-	if !validVideoArguments(name,inner) || !validMusicArguments(name, inner) || publicTelaTool(name) && !validTelaArguments(name, inner) {
+	if !validImageArguments(name, inner) || !validVideoArguments(name, inner) || !validMusicArguments(name, inner) || publicTelaTool(name) && !validTelaArguments(name, inner) {
 		return "", nil, nil, errLite
 	}
 	if preset, present := args["preset"]; present {
@@ -214,7 +214,7 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 		return "", nil, nil, errLite
 	}
 	for _, t := range tools {
-		if t.Name == name {
+		if t.Name == name && fixedImageDefinition(t) {
 			raw, err := json.Marshal(inner)
 			if err != nil {
 				return "", nil, nil, errLite

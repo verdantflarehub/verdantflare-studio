@@ -15,7 +15,7 @@ func WithSiteOAuth(ctx context.Context) context.Context {
 // Only established business domains are covered by vf:mcp. A new domain
 // needs a scope review, while new tools in these domains use live discovery.
 func siteBusinessTool(name string) bool {
-	if privateTelaTool(name) || legacyMusicImport(name) || legacyVideoImport(name) {
+	if privateTelaTool(name) || legacyMusicImport(name) || legacyVideoImport(name) || legacyImageImport(name) {
 		return false
 	}
 	domain, operation, ok := strings.Cut(name, ".")
@@ -36,7 +36,7 @@ func siteBusinessTool(name string) bool {
 func SiteTools(tools []ToolDefinition) []ToolDefinition {
 	selected := tools[:0]
 	for _, tool := range tools {
-		if siteBusinessTool(tool.Name) {
+		if siteBusinessTool(tool.Name) && fixedImageDefinition(tool) {
 			selected = append(selected, tool)
 		}
 	}

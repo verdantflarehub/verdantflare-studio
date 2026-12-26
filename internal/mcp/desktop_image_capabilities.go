@@ -44,7 +44,7 @@ var imagePublicEngine = func() imagePublicShape {
 	s["scene_edit"] = imageLeafShape("runtime_readiness mode entrypoint", "requires_runtime_edit geometry_guarantee", "max_style_references", "")
 	return s
 }()
-var imagePublicImport = imageLeafShape("delete_tool", "source_url", "max_image_bytes max_single_call_bytes max_chunk_bytes max_pixels stale_import_seconds", "formats")
+var imagePublicImport = imageLeafShape("", "", "max_image_bytes max_pixels", "formats")
 var imagePublicRating = imageLeafShape("tool rubric_version", "supported add_only", "", "")
 
 func projectImageFields(input map[string]any, shape imagePublicShape) (map[string]any, error) {
@@ -268,11 +268,11 @@ func projectDesktopImageCapabilities(raw []byte, version string) (any, error) {
 		return nil, project.ErrDependency
 	}
 	engines, ok := data["engines"].([]any)
-	if !ok || len(engines) != 6 {
+	if !ok || len(engines) < 6 || len(engines) > 9 {
 		return nil, project.ErrDependency
 	}
 	seen := map[string]bool{}
-	public := make([]any, 0, 6)
+	public := make([]any, 0, len(engines))
 	for _, value := range engines {
 		engine, ok := value.(map[string]any)
 		if !ok {
@@ -283,7 +283,7 @@ func projectDesktopImageCapabilities(raw []byte, version string) (any, error) {
 			return nil, project.ErrDependency
 		}
 		switch name {
-		case "codex", "gemini", "grok", "google-flow", "moss-image", "comfyui":
+		case "codex", "gemini", "grok", "google-flow", "moss-image", "comfyui", "apimart", "midjourney", "image-sr":
 		default:
 			return nil, project.ErrDependency
 		}
@@ -300,6 +300,11 @@ func projectDesktopImageCapabilities(raw []byte, version string) (any, error) {
 		}
 		public = append(public, item)
 	}
+	for _, required := range []string{"codex", "gemini", "grok", "google-flow", "moss-image", "comfyui"} {
+		if !seen[required] {
+			return nil, project.ErrDependency
+		}
+	}
 	if !seen[defaultEngine] {
 		return nil, project.ErrDependency
 	}
@@ -310,6 +315,12 @@ func projectDesktopImageCapabilities(raw []byte, version string) (any, error) {
 	ip, e := projectImageFields(imports, imagePublicImport)
 	if e != nil || len(ip) != len(imagePublicImport) {
 		return nil, project.ErrDependency
+	}
+	if source, exists := imports["source"]; exists {
+		if source != "station_artifact_id" {
+			return nil, project.ErrDependency
+		}
+		ip["source"] = source
 	}
 	rating, ok := data["content_rating"].(map[string]any)
 	if !ok {

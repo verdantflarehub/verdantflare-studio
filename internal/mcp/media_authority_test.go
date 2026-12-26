@@ -36,7 +36,7 @@ func TestVerifiedUserCanCallMediaWithoutSeparateApproval(t *testing.T) {
 		if json.NewDecoder(r.Body).Decode(&request) != nil || request.Params.Arguments["project_id"] != pid || request.Params.Arguments["idempotency_key"] != "existing-operation" {
 			t.Error("media request changed")
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": false}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": false, "structuredContent": map[string]any{"status": "queued", "task_id": "accepted"}}})
 	}))
 	defer provider.Close()
 	g := NewGatewayWithClient(nil)

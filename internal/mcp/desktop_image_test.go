@@ -60,17 +60,14 @@ func TestDesktopImageBoundaryActualSchemas(t *testing.T) {
 	d := desktopImageSchema(t)
 	valid := map[string]string{
 		"image.capabilities": `{}`, "image.create": `{"prompt":"render","workflow_params":{"seed":1,"enabled":true},"layout":{"items":[]}}`,
-		"image.edit": `{"source_artifact_id":"native-image","prompt":"edit"}`, "image.inpaint": `{"source_artifact_id":"native-image","mask_artifact_id":"mask","prompt":"fix"}`,
-		"image.faceswap": `{"target_artifact_id":"target","source_identity_artifact_id":"identity","restore_face":false}`,
+		"image.edit": `{"source_artifact_id":"vfa1_019ac000-1111-7000-8000-000000000006","prompt":"edit"}`, "image.inpaint": `{"source_artifact_id":"vfa1_019ac000-1111-7000-8000-000000000006","mask_artifact_id":"vfa1_019ac000-1111-7000-8000-000000000006","prompt":"fix"}`,
+		"image.faceswap": `{"target_artifact_id":"vfa1_019ac000-1111-7000-8000-000000000006","source_identity_artifact_id":"vfa1_019ac000-1111-7000-8000-000000000006","restore_face":false}`,
 		"image.status":   `{"task_id":"native-task"}`, "image.result": `{"task_id":"native-task","execution_proof_only":true}`,
 		"image.cancel": `{"task_id":"native-task"}`, "image.list": `{"limit":50,"offset":0}`,
-		"image.rate_content":   `{"version_id":"native-image","rating":"nsfw","reason":"classified"}`,
-		"image.import":         `{"project_id":"project","filename":"x.png","expected_sha256":"` + strings.Repeat("a", 64) + `","content_base64":"eA=="}`,
-		"image.import_prepare": `{"project_id":"project","idempotency_key":"key","filename":"x.png","size":1,"sha256":"` + strings.Repeat("a", 64) + `","purpose":"reference","source_content_ref":null}`,
-		"image.import_chunk":   `{"project_id":"project","import_id":"import","offset":0,"content_base64":"eA==","sha256":"` + strings.Repeat("a", 64) + `"}`,
-		"image.import_status":  `{"project_id":"project","import_id":"import"}`, "image.import_commit": `{"project_id":"project","import_id":"import"}`, "image.import_delete": `{"project_id":"project","import_id":"import"}`,
+		"image.rate_content":  `{"version_id":"native-image","rating":"nsfw","reason":"classified"}`,
+		"image.import_delete": `{"project_id":"project","import_id":"import"}`,
 	}
-	if len(valid) != len(desktopImageNames) {
+	if len(valid) != len(d.definitions) {
 		t.Fatal("coverage must include exact directory")
 	}
 	for name, raw := range valid {
@@ -196,7 +193,7 @@ func TestDesktopImageBoundaryCapabilityFailures(t *testing.T) {
 	mutations := []func(map[string]any){
 		func(d map[string]any) { d["service_version"] = "0.8.0" }, func(d map[string]any) { d["default_engine"] = "hidden" },
 		func(d map[string]any) { d["engines"].([]any)[0].(map[string]any)["engine"] = "hidden" }, func(d map[string]any) { d["engines"].([]any)[0].(map[string]any)["enabled"] = 1 },
-		func(d map[string]any) { d["engines"] = d["engines"].([]any)[:5] }, func(d map[string]any) { delete(d["import"].(map[string]any), "max_chunk_bytes") },
+		func(d map[string]any) { d["engines"] = d["engines"].([]any)[:5] }, func(d map[string]any) { delete(d["import"].(map[string]any), "max_image_bytes") },
 		func(d map[string]any) {
 			d["engines"].([]any)[4].(map[string]any)["scene_edit"].(map[string]any)["configured"] = "true"
 		},
@@ -326,7 +323,7 @@ func TestDesktopImageMidjourneyFailureReceipt(t *testing.T) {
 			d, _ := desktopImagePeer(t, f, func(w http.ResponseWriter, r *http.Request) { imageReply(w, r, native) })
 			for _, name := range []string{"image.status", "image.result"} {
 				result, status, err := d.Call(t.Context(), f.resolve, name, []byte(`{"task_id":"native-task"}`))
-				if err != nil || status != 200 || string(result.(json.RawMessage)) != string(native) {
+				if err != nil || status != 200 || !strings.Contains(string(result.(json.RawMessage)), reason) {
 					t.Fatalf("%s: status=%d err=%v receipt changed", name, status, err)
 				}
 			}
@@ -351,7 +348,7 @@ func TestDesktopImageTLSIdentityDirectoryAndNativeError(t *testing.T) {
 		imageReply(w, r, native)
 	})
 	tools, e := d.Tools(t.Context(), f.resolve)
-	if e != nil || len(tools) != 16 {
+	if e != nil || len(tools) != 11 {
 		t.Fatal(e, len(tools))
 	}
 	tools[0].InputSchema["type"] = "broken"
@@ -362,8 +359,8 @@ func TestDesktopImageTLSIdentityDirectoryAndNativeError(t *testing.T) {
 	if e != nil || status != 200 || calls != 1 {
 		t.Fatal(e, status, calls)
 	}
-	if string(result.(json.RawMessage)) != string(native) {
-		t.Fatal("native result changed")
+	if raw := string(result.(json.RawMessage)); !strings.Contains(raw, "project_access_denied") || strings.Contains(raw, "project denied") || strings.Contains(raw, "seed") {
+		t.Fatal("error projection invalid")
 	}
 	if _, _, e = d.Call(t.Context(), f.resolve, "image.generate", []byte(`{}`)); e == nil || calls != 1 {
 		t.Fatal("hidden alias dispatched")
@@ -388,7 +385,7 @@ func TestDesktopImageTLSLongCallFreshIdentity(t *testing.T) {
 		time.Sleep(2100 * time.Millisecond)
 		imageReply(w, r, map[string]any{"content": []any{map[string]string{"type": "text", "text": "completed"}}, "structuredContent": map[string]string{"task_id": "same-task"}})
 	})
-	_, status, e := d.Call(t.Context(), f.resolve, "image.faceswap", []byte(`{"target_artifact_id":"target","source_identity_artifact_id":"identity"}`))
+	_, status, e := d.Call(t.Context(), f.resolve, "image.faceswap", []byte(`{"target_artifact_id":"vfa1_019ac000-1111-7000-8000-000000000006","source_identity_artifact_id":"vfa1_019ac000-1111-7000-8000-000000000006"}`))
 	if e != nil || status != 200 || calls != 1 {
 		t.Fatal("fresh same-request authorization failed", e, status, calls)
 	}
@@ -527,7 +524,7 @@ func TestDesktopImageBoundaryActualCapabilityAssembly(t *testing.T) {
 		t.Fatal("actual Image capability is incompatible", e)
 	}
 	out := projected.(map[string]any)["structuredContent"].(map[string]any)
-	if string(imageJSON(t, out["import"])) != string(imageJSON(t, snapshot.Data["import"])) || string(imageJSON(t, out["content_rating"])) != string(imageJSON(t, snapshot.Data["content_rating"])) {
+	if string(imageJSON(t, out["import"])) != string(imageJSON(t, videoFields(snapshot.Data["import"].(map[string]any), "formats", "max_pixels", "max_image_bytes"))) || string(imageJSON(t, out["content_rating"])) != string(imageJSON(t, snapshot.Data["content_rating"])) {
 		t.Fatal("actual business import/rating policy lost")
 	}
 	originals := snapshot.Data["engines"].([]any)

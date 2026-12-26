@@ -1,0 +1,1153 @@
+{
+  "tools": [
+    {
+      "name": "image.budget",
+      "description": "Estimate native costs without creating a job or reserving funds.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "tool",
+          "arguments"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "tool": {
+            "type": "string"
+          },
+          "arguments": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "name": "image.create",
+      "description": "Create an asynchronous image generation task using Codex (GPT Image 2.6), Gemini, Grok, MOSS-Image, or published ComfyUI local workflow APIs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "Target scene, materials, focal detail and constraints. For natural photographic rendering, describe detail at the intended scale; preserve required texture and style. Avoid unrelated grain, repeated microtexture or sharpening halos only where unwanted. No automatic quality suffix is added."
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "codex",
+              "gemini",
+              "google-flow",
+              "grok",
+              "apimart",
+              "midjourney",
+              "moss-image",
+              "comfyui"
+            ],
+            "default": "codex"
+          },
+          "model": {
+            "type": "string",
+            "description": "Model identifier, e.g. gpt-image-2.6-sunburst, gpt-image-2.6-flare, gemini-nano-banana-3, nano3 (google-flow), midjourney-v9, midjourney-v8.2, midjourney-niji-8"
+          },
+          "aspect_ratio": {
+            "type": "string",
+            "enum": [
+              "16:9",
+              "9:16",
+              "1:1",
+              "4:3",
+              "3:4",
+              "2:3",
+              "3:2"
+            ],
+            "default": "16:9"
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "1k",
+              "2k",
+              "4k"
+            ],
+            "description": "Omit for Google Flow"
+          },
+          "quality": {
+            "type": "string",
+            "description": "Engine-specific; omit for Grok"
+          },
+          "background": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "transparent",
+              "opaque"
+            ],
+            "default": "auto"
+          },
+          "instructions": {
+            "type": "string",
+            "description": "Optional instructions for prompt interpreter; not a visual quality or negative-prompt control. Put visual targets and preservation constraints in prompt."
+          },
+          "source_artifact_id": {
+            "type": "string",
+            "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "reference_artifact_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          },
+          "face_reference_artifact_id": {
+            "type": "string",
+            "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "source_identity_artifact_id": {
+            "type": "string",
+            "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "identity_strength": {
+            "type": "number",
+            "default": 0.95,
+            "description": "Face identity fusion strength [0.5, 1.0] (moss-image)"
+          },
+          "restore_face": {
+            "type": "boolean",
+            "default": true,
+            "description": "Preserve face restoration metadata flag (moss-image)"
+          },
+          "restoration_fidelity": {
+            "type": "number",
+            "default": 0.85,
+            "description": "Face restoration fidelity [0.0, 1.0] (moss-image)"
+          },
+          "target_face_index": {
+            "type": "integer",
+            "default": 0,
+            "description": "Target face index sorted by largest area (moss-image)"
+          },
+          "negative_prompt": {
+            "type": "string",
+            "description": "Optional negative prompt for moss-image only; not a shared channel control. Preserve intentional material texture, grain and wear."
+          },
+          "width": {
+            "type": "integer",
+            "description": "Pixel width, multiple of 16 (moss-image)"
+          },
+          "height": {
+            "type": "integer",
+            "description": "Pixel height, multiple of 16 (moss-image)"
+          },
+          "steps": {
+            "type": "integer",
+            "description": "Sampling steps (default 50 for moss-image)"
+          },
+          "cfg_scale": {
+            "type": "number",
+            "description": "Guidance scale (default 3.0 for moss-image)"
+          },
+          "sampler": {
+            "type": "string",
+            "description": "Sampler name (default euler for moss-image)"
+          },
+          "scheduler": {
+            "type": "string",
+            "description": "Scheduler name (default simple for moss-image)"
+          },
+          "shift": {
+            "type": "number",
+            "description": "ModelSamplingFlux/AuraFlow shift (default 5.0 for moss-image)"
+          },
+          "skip_single_layers": {
+            "type": "string",
+            "description": "SkipLayerGuidanceDiTSimple single_layers (default '22' for moss-image)"
+          },
+          "seed": {
+            "type": "integer",
+            "description": "Random seed (moss-image / comfyui / apimart)"
+          },
+          "speed": {
+            "type": "string",
+            "enum": [
+              "fast",
+              "relax",
+              "turbo"
+            ],
+            "description": "Optional Midjourney speed override (fast | relax | turbo); omit to let the server/channel decide"
+          },
+          "stylize": {
+            "type": "integer",
+            "description": "Midjourney --stylize [0, 1000] (apimart)"
+          },
+          "chaos": {
+            "type": "integer",
+            "description": "Midjourney --chaos [0, 100] (apimart)"
+          },
+          "weird": {
+            "type": "integer",
+            "description": "Midjourney --weird [0, 3000] (apimart)"
+          },
+          "style_references": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "artifact_id",
+                "weight"
+              ],
+              "properties": {
+                "artifact_id": {
+                  "type": "string",
+                  "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                },
+                "weight": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              }
+            }
+          },
+          "sref": {
+            "type": "string",
+            "description": "Numeric style codes or random"
+          },
+          "iw": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 3,
+            "description": "Image weight for midjourney V9 generation with image prompts (default 1), or APIMart (Niji 8 maximum 2)"
+          },
+          "sw": {
+            "type": "integer",
+            "description": "Midjourney --sw [0, 1000] style weight (apimart)"
+          },
+          "cw": {
+            "type": "integer",
+            "description": "Midjourney --cw [0, 100] character weight (apimart, non-Niji 8)"
+          },
+          "personalize": {
+            "type": "string",
+            "description": "Midjourney moodboard/personalization code(s) (apimart)"
+          },
+          "hd": {
+            "type": "boolean",
+            "description": "Midjourney native HD output for v9 / v8.2 / Niji 8 (apimart / midjourney)"
+          },
+          "raw": {
+            "type": "boolean",
+            "description": "Midjourney --raw mode for v9 / v8.2 / Niji 8 (apimart / midjourney)"
+          },
+          "thinking": {
+            "type": "boolean",
+            "description": "Midjourney V9 --thinking reasoning mode (apimart / midjourney, midjourney-v9 only)"
+          },
+          "upscale": {
+            "type": "string",
+            "description": "Optional upscale mode (2k/4k for google-flow; true/2k for apimart)"
+          },
+          "upscale_index": {
+            "type": "integer",
+            "description": "Midjourney upscale quadrant 1-4 (apimart, default 1)"
+          },
+          "denoise": {
+            "type": "number",
+            "description": "Denoise strength (comfyui)"
+          },
+          "workflow_params": {
+            "type": "object",
+            "description": "Optional exposed_inputs parameter map for published ComfyUI workflow APIs"
+          },
+          "layout": {
+            "type": "object",
+            "description": "Experimental JSON layout (abs_centralized yxyx, <=32 items, moss-image)"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Unique idempotency key"
+          },
+          "wait_seconds": {
+            "type": "number",
+            "description": "Optional seconds (0-120) to wait for task completion before returning; 0 returns immediately."
+          },
+          "channel_account_id": {
+            "type": "string",
+            "description": "Channel account for the selected engine; omitted uses explicit default"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "Optional ChatGPT session ID to lock account and chain context across turns."
+          },
+          "continue_from_task_id": {
+            "type": "string",
+            "description": "Optional previous task ID whose session_id should be reused."
+          },
+          "session_mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "ws_native",
+              "history_replay"
+            ],
+            "description": "ChatGPT session chaining mode (default auto)."
+          },
+          "allow_multi_image": {
+            "type": "boolean",
+            "description": "Allow unpacking multiple images returned in a single ChatGPT turn."
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "image.edit",
+      "description": "Edit an existing reference image with multimodal prompt directives.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "moss_mode": {
+            "type": "string",
+            "enum": [
+              "semantic",
+              "edit"
+            ],
+            "description": "MOSS only: explicit latent scene edit; absent keeps legacy behavior"
+          },
+          "source_artifact_id": {
+            "type": "string",
+            "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Editing target, affected region and preservation constraints. For texture cleanup, retain identity, real material detail, scene state, lighting and intentional grain. Ordinary image editing does not guarantee unchanged pixels outside the target."
+          },
+          "reference_artifact_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          },
+          "mask_artifact_id": {
+            "type": "string",
+            "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "edit_add": {
+            "type": "boolean",
+            "description": "MJ membership V8.2: attach one reference as an Edit image"
+          },
+          "aspect_ratio": {
+            "type": "string",
+            "enum": [
+              "16:9",
+              "9:16",
+              "1:1",
+              "4:3",
+              "3:4",
+              "2:3",
+              "3:2"
+            ]
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "1k",
+              "2k",
+              "4k"
+            ],
+            "description": "Target resolution (1k/2k for Grok and MOSS-Image; 2k/4k for Codex)"
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "codex",
+              "gemini",
+              "google-flow",
+              "grok",
+              "apimart",
+              "midjourney",
+              "moss-image",
+              "comfyui"
+            ],
+            "default": "codex"
+          },
+          "model": {
+            "type": "string"
+          },
+          "denoise": {
+            "type": "number"
+          },
+          "workflow_params": {
+            "type": "object"
+          },
+          "quality": {
+            "type": "string",
+            "description": "Engine-specific; omit for Grok"
+          },
+          "background": {
+            "type": "string",
+            "default": "auto"
+          },
+          "negative_prompt": {
+            "type": "string",
+            "description": "Negative prompt (apimart --no)"
+          },
+          "seed": {
+            "type": "integer",
+            "description": "Random seed (apimart)"
+          },
+          "speed": {
+            "type": "string",
+            "enum": [
+              "fast",
+              "relax",
+              "turbo"
+            ],
+            "description": "Optional Midjourney speed override (fast | relax | turbo); omit to let the server/channel decide"
+          },
+          "stylize": {
+            "type": "integer",
+            "description": "Midjourney --stylize [0, 1000] (apimart)"
+          },
+          "chaos": {
+            "type": "integer",
+            "description": "Midjourney --chaos [0, 100] (apimart)"
+          },
+          "weird": {
+            "type": "integer",
+            "description": "Midjourney --weird [0, 3000] (apimart)"
+          },
+          "style_references": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "artifact_id",
+                "weight"
+              ],
+              "properties": {
+                "artifact_id": {
+                  "type": "string",
+                  "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                },
+                "weight": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              }
+            }
+          },
+          "sref": {
+            "type": "string",
+            "description": "Numeric style codes or random"
+          },
+          "iw": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 3,
+            "description": "APIMart image weight, Niji 8 maximum 2"
+          },
+          "sw": {
+            "type": "integer",
+            "description": "Midjourney --sw [0, 1000] style weight (apimart)"
+          },
+          "cw": {
+            "type": "integer",
+            "description": "Midjourney --cw [0, 100] (apimart, non-Niji 8)"
+          },
+          "personalize": {
+            "type": "string",
+            "description": "Midjourney moodboard/personalization code(s) (apimart)"
+          },
+          "hd": {
+            "type": "boolean",
+            "description": "Midjourney native HD edit for v8.2 / Niji 8 (apimart)"
+          },
+          "raw": {
+            "type": "boolean",
+            "description": "Midjourney --raw mode for v8.2 / Niji 8 (apimart)"
+          },
+          "upscale": {
+            "type": "string",
+            "description": "Optional upscale mode (2k/4k for google-flow; true/2k for apimart)"
+          },
+          "upscale_index": {
+            "type": "integer",
+            "description": "Midjourney upscale quadrant 1-4 (apimart, default 1)"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "idempotency_key": {
+            "type": "string"
+          },
+          "channel_account_id": {
+            "type": "string",
+            "description": "Channel account for the selected engine; omitted uses explicit default"
+          },
+          "wait_seconds": {
+            "type": "number",
+            "description": "Optional seconds (0-120) to wait for task completion before returning; 0 returns immediately."
+          },
+          "session_id": {
+            "type": "string",
+            "description": "Optional ChatGPT session ID to lock account and chain context across turns."
+          },
+          "continue_from_task_id": {
+            "type": "string",
+            "description": "Optional previous task ID whose session_id should be reused."
+          },
+          "session_mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "ws_native",
+              "history_replay"
+            ],
+            "description": "ChatGPT session chaining mode (default auto)."
+          },
+          "allow_multi_image": {
+            "type": "boolean",
+            "description": "Allow unpacking multiple images returned in a single ChatGPT turn."
+          }
+        },
+        "required": [
+          "source_artifact_id",
+          "prompt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "image.inpaint",
+      "description": "Inpaint a specified area using a mask artifact.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_artifact_id": {
+            "type": "string",
+            "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "mask_artifact_id": {
+            "type": "string",
+            "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Describe the masked change and material scale; preserve required texture, lighting and scene state. Inspect mask boundaries and surrounding detail after generation."
+          },
+          "reference_artifact_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "codex",
+              "gemini",
+              "grok",
+              "comfyui",
+              "midjourney"
+            ],
+            "default": "codex"
+          },
+          "model": {
+            "type": "string"
+          },
+          "denoise": {
+            "type": "number"
+          },
+          "workflow_params": {
+            "type": "object"
+          },
+          "background": {
+            "type": "string",
+            "default": "auto"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "idempotency_key": {
+            "type": "string"
+          },
+          "channel_account_id": {
+            "type": "string",
+            "description": "Channel account for the selected engine; omitted uses explicit default"
+          },
+          "wait_seconds": {
+            "type": "number",
+            "description": "Optional seconds (0-120) to wait for task completion before returning; 0 returns immediately."
+          }
+        },
+        "required": [
+          "source_artifact_id",
+          "mask_artifact_id",
+          "prompt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "image.faceswap_status",
+      "description": "Query and recover the original face-fusion request without submitting it again.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "request_id"
+        ]
+      }
+    },
+    {
+      "name": "image.faceswap",
+      "description": "Swap face identity onto a target image with optional enhancement.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_artifact_id": {
+            "type": "string",
+            "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "source_identity_artifact_id": {
+            "type": "string",
+            "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "identity_strength": {
+            "type": "number",
+            "default": 0.95
+          },
+          "restore_face": {
+            "type": "boolean",
+            "default": true
+          },
+          "restoration_fidelity": {
+            "type": "number",
+            "default": 0.85
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "target_face_index": {
+            "type": "integer",
+            "default": 0
+          },
+          "request_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "Optional stable original request ID; requires project_id."
+          }
+        },
+        "required": [
+          "target_artifact_id",
+          "source_identity_artifact_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "image.upscale",
+      "description": "Upscale (2x/4x) or native-resolution enhance (1x) an image artifact using self-hosted Kandinsky-ImageSR-2.0.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "source_artifact_id": {
+            "type": "string",
+            "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "scale": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              4
+            ],
+            "default": 2,
+            "description": "Upscale factor: 1 (native enhance), 2, or 4"
+          },
+          "creativity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8,
+            "default": 2,
+            "description": "Texture generation creativity (0-8, default 2 for faithful identity)"
+          },
+          "engine": {
+            "type": "string",
+            "default": "kandinsky-imagesr-2.0",
+            "description": "Super-resolution engine"
+          },
+          "seed": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Optional deterministic seed"
+          },
+          "request_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "Optional 32-hex idempotency request ID"
+          },
+          "wait_seconds": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 180,
+            "default": 0,
+            "description": "Optional seconds (0-180) to wait for completion"
+          }
+        },
+        "required": [
+          "project_id",
+          "source_artifact_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "image.status",
+      "description": "Read a task by ID, or recover your submission by project_id and idempotency_key without submitting.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task ID"
+          },
+          "project_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "task_id"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "project_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "idempotency_key"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "required": [
+              "project_id",
+              "idempotency_key"
+            ],
+            "not": {
+              "required": [
+                "task_id"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "image.wait",
+      "description": "Long-poll until an image task reaches a terminal state (or needs_attention) and return merged status and result.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task ID"
+          },
+          "timeout_seconds": {
+            "type": "number",
+            "description": "Maximum seconds to wait before returning current status (0-120, default 90).",
+            "default": 90
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      }
+    },
+    {
+      "name": "image.archive_for_video",
+      "description": "Archive one selected MOSS result for same-project video use. Requires write access.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "expected_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "project_id",
+          "task_id",
+          "expected_sha256"
+        ]
+      }
+    },
+    {
+      "name": "image.result",
+      "description": "Retrieve final generated image artifact and download path for a completed task.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task ID"
+          },
+          "execution_proof_only": {
+            "type": "boolean",
+            "default": false
+          },
+          "original": {
+            "type": "boolean",
+            "default": false
+          },
+          "output_index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "turn": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      }
+    },
+    {
+      "name": "image.create_set",
+      "description": "Sequentially generate a coherent set of 1-12 images within a shared ChatGPT session context.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "prompts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 12,
+            "description": "Ordered list of 1-12 prompts generated sequentially in the same session."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Base idempotency key; per-turn keys append -01, -02, ..."
+          },
+          "session_id": {
+            "type": "string",
+            "description": "Optional explicit ChatGPT session ID to start or resume."
+          },
+          "session_mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "ws_native",
+              "history_replay"
+            ],
+            "default": "auto"
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "codex"
+            ],
+            "default": "codex"
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional Codex model ID (e.g. gpt-image-2.6-sunburst)."
+          },
+          "aspect_ratio": {
+            "type": "string",
+            "enum": [
+              "16:9",
+              "9:16",
+              "1:1",
+              "4:3",
+              "3:4",
+              "2:3",
+              "3:2"
+            ],
+            "default": "16:9"
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "1k",
+              "2k",
+              "4k"
+            ]
+          },
+          "quality": {
+            "type": "string"
+          },
+          "background": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "transparent",
+              "opaque"
+            ],
+            "default": "auto"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "reference_artifact_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          },
+          "channel_account_id": {
+            "type": "string"
+          },
+          "per_image_timeout_seconds": {
+            "type": "number",
+            "default": 240.0
+          }
+        },
+        "required": [
+          "project_id",
+          "prompts"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "image.rate_content",
+      "description": "Record content rating (general or nsfw) for an image artifact or task version. Add-only; cannot clear an existing nsfw rating.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "description": "Target artifact_id or task_id"
+          },
+          "rating": {
+            "type": "string",
+            "enum": [
+              "general",
+              "nsfw"
+            ],
+            "description": "Content rating"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Reason for rating"
+          },
+          "rubric_version": {
+            "type": "string",
+            "default": "v1.0",
+            "description": "Rubric version"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Optional project_id for cross-project isolation check"
+          }
+        },
+        "required": [
+          "version_id",
+          "rating",
+          "reason"
+        ]
+      }
+    },
+    {
+      "name": "image.capabilities",
+      "description": "Read image engines and configured adapter limits without generating media.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "image.cancel",
+      "description": "Cancel a queued or running image generation task.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task ID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Optional Project ID"
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      }
+    },
+    {
+      "name": "image.list",
+      "description": "List authorized tasks or grouped orders. Filter on the complete order before pagination.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "engine": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "tasks",
+              "orders"
+            ],
+            "default": "tasks"
+          },
+          "order_filter": {
+            "type": "string",
+            "enum": [
+              "partial",
+              "collection_failed",
+              "mismatch"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "image.import",
+      "description": "Bind an authorized Station image by fixed ID.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "artifact_id": {
+            "type": "string",
+            "pattern": "^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "reference",
+              "source",
+              "mask",
+              "style"
+            ]
+          }
+        },
+        "required": [
+          "project_id",
+          "artifact_id",
+          "purpose"
+        ]
+      }
+    },
+    {
+      "name": "image.import_delete",
+      "description": "Revoke a legacy TryOn import in the authorized project.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "import_id": {
+            "type": "string"
+          },
+          "idempotency_key": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "source_version_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "import_id"
+            ]
+          },
+          {
+            "required": [
+              "idempotency_key",
+              "sha256",
+              "source_version_id"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

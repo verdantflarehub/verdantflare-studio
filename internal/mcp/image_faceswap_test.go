@@ -17,7 +17,7 @@ func TestImageFaceSwapKeepsSynchronousResponseAndCancellation(t *testing.T) {
 			return
 		case <-time.After(80 * time.Millisecond):
 		}
-		io.WriteString(w, `{"jsonrpc":"2.0","id":"test","result":{"content":[]}}`)
+		io.WriteString(w, `{"jsonrpc":"2.0","id":"test","result":{"content":[],"structuredContent":{"status":"running"}}}`)
 	}))
 	defer upstream.Close()
 	g := NewGatewayWithClient(nil)
@@ -47,7 +47,7 @@ func TestImageWaitAndCreateWaitTimeoutBudget(t *testing.T) {
 			return
 		case <-time.After(80 * time.Millisecond):
 		}
-		io.WriteString(w, `{"jsonrpc":"2.0","id":"test","result":{"content":[]}}`)
+		io.WriteString(w, `{"jsonrpc":"2.0","id":"test","result":{"content":[],"structuredContent":{"status":"running"}}}`)
 	}))
 	defer upstream.Close()
 	g := NewGatewayWithClient(nil)

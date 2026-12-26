@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 
@@ -17,6 +18,9 @@ import (
 )
 
 var desktopImageNames = []string{"image.cancel", "image.capabilities", "image.create", "image.edit", "image.faceswap", "image.import", "image.import_chunk", "image.import_commit", "image.import_delete", "image.import_prepare", "image.import_status", "image.inpaint", "image.list", "image.rate_content", "image.result", "image.status"}
+
+// These tools participate only in a new fixed-reference release pin.
+var fixedImageNames = []string{"image.archive_for_video", "image.create_set", "image.faceswap_status", "image.upscale", "image.wait"}
 
 // DesktopImagePolicy is controlled release configuration, never request input.
 // ToolsSHA256 binds the sorted exact Image definitions (description and schema).
@@ -35,7 +39,10 @@ func (desktopImageNoLoader) Load(string) (any, error) {
 }
 
 func imageToolAllowed(name string) bool {
-	if name == "image.budget" {
+	return !legacyImageImport(name) && pinnedImageName(name)
+}
+func pinnedImageName(name string) bool {
+	if name == "image.budget" || slices.Contains(fixedImageNames, name) {
 		return true
 	}
 	i := sort.SearchStrings(desktopImageNames, name)
@@ -55,12 +62,13 @@ func imageDefinitions(r ServiceRegistration) ([]ToolDefinition, string, error) {
 	}
 	tools := make([]ToolDefinition, 0, len(desktopImageNames))
 	seen := map[string]bool{}
+	legacy := slices.ContainsFunc(r.Tools, func(t ToolDefinition) bool { return t.Name == "image.import_prepare" })
 	for _, t := range r.Tools {
 		if seen[t.Name] {
 			return nil, "", project.ErrDependency
 		}
 		seen[t.Name] = true
-		if t.Name == "image.budget" || !imageToolAllowed(t.Name) {
+		if t.Name == "image.budget" || !pinnedImageName(t.Name) || legacy && slices.Contains(fixedImageNames, t.Name) {
 			continue
 		}
 		if t.Description == "" || t.InputSchema == nil {
@@ -78,8 +86,23 @@ func imageDefinitions(r ServiceRegistration) ([]ToolDefinition, string, error) {
 		}
 		tools = append(tools, clone)
 	}
-	if len(tools) != len(desktopImageNames) {
-		return nil, "", project.ErrDependency
+	// An old pin includes all four retired chunk tools. A fixed pin includes none.
+	for _, name := range desktopImageNames {
+		if seen[name] != (!legacyImageImport(name) || seen["image.import_prepare"]) {
+			return nil, "", project.ErrDependency
+		}
+	}
+	if !legacy {
+		for _, name := range fixedImageNames {
+			if !seen[name] {
+				return nil, "", project.ErrDependency
+			}
+		}
+	}
+	for _, tool := range tools {
+		if tool.Name == "image.import" && fixedImageDefinition(tool) == seen["image.import_prepare"] {
+			return nil, "", project.ErrDependency
+		}
 	}
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
 	raw, _ := json.Marshal(tools)
@@ -102,6 +125,9 @@ func NewDesktopImage(g *Gateway, c *desktopconnection.CredentialConsumer, p Desk
 	}
 	d := &DesktopImage{g, c, p, map[string]ToolDefinition{}, map[string]*jsonschema.Schema{}}
 	for _, tool := range tools {
+		if !fixedImageDefinition(tool) {
+			continue
+		}
 		compiler := jsonschema.NewCompiler()
 		compiler.UseLoader(desktopImageNoLoader{})
 		compiler.AssertFormat()
@@ -182,7 +208,7 @@ func (d *DesktopImage) arguments(name string, raw []byte) (map[string]any, error
 	var args map[string]any
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
-	if dec.Decode(&args) != nil || args == nil {
+	if dec.Decode(&args) != nil || args == nil || !validImageArguments(name, args) {
 		return nil, project.ErrInvalid
 	}
 	for _, key := range []string{"channel_authority", "comfyui_authority", "channel_runtime", "comfyui_workflow"} {
@@ -251,6 +277,6 @@ func (d *DesktopImage) Call(ctx context.Context, resolve DesktopArtifactIdentity
 		}
 		return projected, 200, nil
 	}
-	// Preserve native task/artifact IDs, errors and original result structure.
+	// The shared gateway already rebuilt both representations of media receipts.
 	return json.RawMessage(encoded), status, nil
 }
