@@ -48,6 +48,17 @@ func (g *Gateway) TryOnPhoto(ctx context.Context, p project.Principal, in projec
 	if !ok || g.httpClient == nil || len(token) < 32 || strings.ContainsAny(token, " \r\n\t") {
 		return "", 503
 	}
+	// Prepare can reserve a photo. Validate the upload route before causing
+	// that side effect, but keep revocation available during upload outages.
+	var upstream, upload string
+	if in.Consent {
+		endpoint, found := g.BusinessEndpoint("artifact")
+		upstream, ok = businessOrigin(endpoint, true)
+		upload = os.Getenv("STUDIO_ARTIFACT_PHOTO_TOKEN")
+		if !found || !ok || len(upload) < 32 || strings.ContainsAny(upload, " \r\n\t") || upload == token || upload == g.resolveToken("artifact") {
+			return "", 503
+		}
+	}
 	client := http.Client{Transport: g.httpClient.Transport, Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	send := func(req *http.Request, secret string, reply any) int {
 		req.Header.Set("Authorization", "Bearer "+secret)
@@ -103,12 +114,6 @@ func (g *Gateway) TryOnPhoto(ctx context.Context, p project.Principal, in projec
 		return v.ArtifactID, 200
 	}
 	if v.Status != "prepared" {
-		return "", 503
-	}
-	upstream, ok := g.BusinessEndpoint("artifact")
-	upstream, secure := businessOrigin(upstream, true)
-	upload := os.Getenv("STUDIO_ARTIFACT_PHOTO_TOKEN")
-	if !ok || !secure || len(upload) < 32 || strings.ContainsAny(upload, " \r\n\t") || upload == token || upload == g.resolveToken("artifact") {
 		return "", 503
 	}
 	if body == nil {
