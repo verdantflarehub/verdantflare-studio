@@ -320,16 +320,16 @@ test('schema, service readiness and preflight failures all prevent generation', 
 test('MJ is one native group, no fallback or default budget', async () => {
   const { deps, op, calls } = fixture()
   const [base] = await deps.catalog()
-  const group = { path: 'midjourney', model: 'midjourney-v9', nativeCandidates: 4, budgetUnit: 'gpu_minutes' }
+  const group = { path: 'midjourney', model: 'midjourney-v9', nativeCandidates: 4 }
   deps.catalog = async () => [{ ...base, ...group }]
   const input = { action: 'submit', intentId, prompt, path: group.path, model: group.model, aspectRatio: '16:9' }
-  await assert.rejects(op(input), /GPU_MINUTE_LIMIT_REQUIRED/)
-  await op({ ...input, budgetLimit: '1.5' })
+  await assert.rejects(op({ ...input, budgetLimit: '1.5' }), /INVALID_CREATION_FIELD/)
+  await op(input)
   const writes = calls.filter(([name]) => name === 'image.create')
   assert.equal(writes.length, 1)
   assert.equal(writes[0][1].engine, 'midjourney')
-  assert.equal(writes[0][1].budget_unit, 'gpu_minutes')
-  assert.equal(writes[0][1].budget_limit, '1.5')
+  assert.equal('budget_unit' in writes[0][1], false)
+  assert.equal('budget_limit' in writes[0][1], false)
   assert.equal(writes[0][1].speed, 'relax')
   assert.equal('resolution' in writes[0][1], false)
 })

@@ -27,7 +27,6 @@ export interface CreationCandidate {
   edit?: { max: number; inheritAspect: boolean; scene: boolean }
   resolutionHint?: string
   nativeCandidates?: number
-  budgetUnit?: 'gpu_minutes'
   // An empty list only permits further checks, never authorizes a generation.
   personalBlockers: string[]
 }
@@ -174,10 +173,9 @@ export async function readCreationCatalog(
         const atSubmit = channel && (image || item.can_submit === true) && (!readiness || readiness === 'not_checked')
         if (readiness !== 'ready' && !wake && !atSubmit) reasons.push('就绪状态未确认')
         const nativeMJ = image && path === 'midjourney'
-        if (nativeMJ && (specific.native_candidates !== 4 || specific.budget_unit !== 'gpu_minutes' ||
+        if (nativeMJ && (specific.native_candidates !== 4 ||
             !strings(specific.speeds).includes('relax') || specific.execution_state !== 'enabled' ||
-            !acceptsString(fields[0]?.budget_limit) || !acceptsString(fields[0]?.budget_unit) ||
-            !acceptsString(fields[0]?.speed))) reasons.push('原生候选或用量上限未确认')
+            !acceptsString(fields[0]?.speed))) reasons.push('原生候选或速度未确认')
         function options(key: string, field: string): string[] {
           const choices = strings(limits[key] ?? specific[key])
           const constraints = [specific[key], ...fields.map(f => row(f[field]).enum)]
@@ -234,8 +232,8 @@ export async function readCreationCatalog(
           resolutions: options('resolutions', 'resolution').length || !includeDirectory ? options('resolutions', 'resolution') : strings(specific.output_resolutions),
           qualityProfiles: options('quality_profiles', 'quality_profile'),
           seconds, referenceCount: references, personalBlockers: reasons,
-          ...(nativeMJ && specific.native_candidates === 4 && specific.budget_unit === 'gpu_minutes'
-            ? { nativeCandidates: 4, budgetUnit: 'gpu_minutes' as const } : {}),
+          ...(nativeMJ && specific.native_candidates === 4
+            ? { nativeCandidates: 4 } : {}),
           acceptsUpload: (image ? (capabilities.includes('reference_to_image') || specific.accepts_reference_artifacts === true) &&
             Number(maximum) >= 1 : references === 1) &&
             ['prepare', 'chunk', 'status', 'commit'].every(op =>
