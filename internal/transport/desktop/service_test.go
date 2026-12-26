@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"github.com/google/uuid"
 	"github.com/verdantflarehub/verdantflare-studio/internal/application"
+	"github.com/verdantflarehub/verdantflare-studio/internal/dashboard"
 	"github.com/verdantflarehub/verdantflare-studio/internal/mcp"
+	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +15,29 @@ import (
 	"testing"
 	"time"
 )
+
+func TestDesktopTryonReaderUsesDefaultVisibility(t *testing.T) {
+	id := func() string { return uuid.Must(uuid.NewV7()).String() }
+	p := project.Principal{SubjectID: id(), OrganizationID: id(), RequestID: id()}
+	ctx := dashboard.WithIncludeNSFW(t.Context(), true)
+	pid := id()
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-image" || r.Header.Get("X-VF-Include-NSFW") != "" || r.Header.Get("X-User-Id") != p.SubjectID || r.Header.Get("X-Organization-Id") != p.OrganizationID || r.URL.Path != "/internal/results/read" {
+			t.Error("invalid Image service request")
+		}
+		w.WriteHeader(403)
+	}))
+	defer peer.Close()
+	t.Setenv("STUDIO_IMAGE_URL", peer.URL)
+	t.Setenv("STUDIO_IMAGE_TOKEN", "test-image")
+	if _, status, _ := readMCPImageResult(ctx, p, pid, "art-0123456789abcdef"); status != 403 {
+		t.Fatal(status)
+	}
+	t.Setenv("STUDIO_IMAGE_TOKEN", "")
+	if _, status, _ := readMCPImageResult(ctx, p, pid, "art-0123456789abcdef"); status != 503 {
+		t.Fatal(status)
+	}
+}
 
 func TestDesktopCredentialIsolation(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

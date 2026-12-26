@@ -9,7 +9,10 @@ import (
 	"github.com/verdantflarehub/verdantflare-studio/internal/mcp"
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 	"github.com/verdantflarehub/verdantflare-studio/internal/studioremote"
+	"github.com/verdantflarehub/verdantflare-studio/internal/transport/imageresult"
 	"github.com/verdantflarehub/verdantflare-studio/internal/workspace"
+	"net/http"
+	"os"
 	"strings"
 	"sync"
 )
@@ -108,18 +111,27 @@ func (s *Service) MCPCall(in MCPRequest) MCPResult {
 	if in.Name == "" || in.Arguments == nil {
 		in.Arguments = map[string]any{}
 	}
-	result, status, err := gateway.CallVerified(mcp.WithProjectAuthority(context.Background(), principal, admin), in.Name, in.Arguments, principal, in.ProjectID)
+	ctx := mcp.WithProjectAuthority(context.Background(), principal, admin)
+	result, status, err := gateway.CallVerified(ctx, in.Name, in.Arguments, principal, in.ProjectID)
 	if err != nil {
 		if status < 400 {
 			status = 503
 		}
 		return mcpFailure(status, id, err.Error())
 	}
+	if application.TryonResultTool(in.Name) {
+		result = application.FilterTryonMCPResults(ctx, principal, in.Name, in.Arguments, result, gateway, readMCPImageResult)
+	}
 	data, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
 	if err != nil {
 		return mcpFailure(503, id, "Service response unavailable")
 	}
 	return MCPResult{Status: status, Data: data, RequestID: id}
+}
+
+func readMCPImageResult(ctx context.Context, principal project.Principal, pid, artifact string) (application.ImageResultStatus, int, error) {
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return imageresult.Read(ctx, client, os.Getenv("STUDIO_IMAGE_URL"), os.Getenv("STUDIO_IMAGE_TOKEN"), principal, pid, artifact, false)
 }
 
 func mcpFailure(status int, id, message string) MCPResult {

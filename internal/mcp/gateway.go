@@ -259,7 +259,7 @@ func (g *Gateway) ServiceEndpoint(domain string) (string, bool) {
 	return r.Endpoint, ok
 }
 func (g *Gateway) CallTool(ctx context.Context, name string, args map[string]any, headers map[string]string) (any, int, error) {
-	if Managed(name) || videoOperatorTool(name) || HasMediaScope(name, args) {
+	if Managed(name) || videoOperatorTool(name) || HasMediaScope(name, args) || photoDomainTool(name) {
 		return nil, 403, errors.New("verified identity required")
 	}
 	return g.call(ctx, name, args, headers)
@@ -408,6 +408,16 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	} else if mediaBudgetTool(name) || name == "world.budget" {
 		// Keep the supplied scope until both routes are resolved from one snapshot.
 		projectID = projectHeader
+	} else if photoDomainTool(name) {
+		// Operation/task lookups resolve their own project. A synthetic default
+		// would be mistaken for a caller-supplied scope on the way back.
+		if pid, exists := args["project_id"]; exists {
+			value, ok := pid.(string)
+			if !ok || !project.ValidID(value) || projectHeader != "" && projectHeader != value {
+				return nil, 400, project.ErrInvalid
+			}
+			projectID = value
+		}
 	} else if name == "speech.budget" {
 		// Scope follows the quoted operation, but only the read-only budget
 		// endpoint is dispatched. Never flatten or execute the nested arguments.
@@ -674,7 +684,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	if expectedDefinition != "" && (len(token) < 32 || strings.ContainsAny(token, " \t\r\n")) {
 		return nil, 503, errors.New("internal service credential unavailable")
 	}
-	if (Managed(name) || personal) && token == "" {
+	if (Managed(name) || personal || photoDomainTool(name)) && token == "" {
 		return nil, 503, errors.New("internal service credential unavailable")
 	}
 	payload := map[string]any{"jsonrpc": "2.0", "id": headers["X-Request-Id"], "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}}
@@ -762,6 +772,9 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		}
 		return out, resp.StatusCode, nil
 	}
+	if domain == "tryon" && resp.StatusCode != http.StatusOK {
+		return fail("invalid TryOn response", "protocol", "invalid_status", resp.StatusCode)
+	}
 	mediaTool := businessMediaTool(name)
 	if expectedDefinition != "" || domain == "speech" || mediaTool {
 		if _, err := strictjson.ReadValue(bytes.NewReader(b), int64(responseLimit)); err != nil {
@@ -782,7 +795,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			result = g.projectOperatorCapabilities(name, result)
 		}
-		if Managed(name) || expectedVersion != "" || domain == "photocraft" {
+		if Managed(name) || expectedVersion != "" || photoDomainTool(name) {
 			var version, id string
 			if json.Unmarshal(envelope["jsonrpc"], &version) != nil || version != "2.0" || json.Unmarshal(envelope["id"], &id) != nil || id != headers["X-Request-Id"] {
 				return fail("downstream response identity mismatch", "protocol", "identity_mismatch", resp.StatusCode)
@@ -810,6 +823,13 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 			return projected, resp.StatusCode, nil
 		}
 		if mediaTool {
+			if domain == "tryon" {
+				out, ok := tryonReply(result, name, args, headers["X-Project-Id"])
+				if !ok {
+					return fail("invalid TryOn response", "protocol", "invalid_receipt", resp.StatusCode)
+				}
+				return out, resp.StatusCode, nil
+			}
 			projected, ok := businessMediaReply(result, name, args)
 			if domain == "photocraft" && ok {
 				ok = photoScopeMatches(projected, headers["X-Project-Id"], resp.StatusCode)

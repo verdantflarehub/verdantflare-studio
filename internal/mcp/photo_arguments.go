@@ -2,6 +2,10 @@ package mcp
 
 import "strings"
 
+func photoDomainTool(name string) bool {
+	return strings.HasPrefix(name, "tryon.") || strings.HasPrefix(name, "photocraft.")
+}
+
 func photoSourceTool(name string) bool {
 	switch name {
 	case "photocraft.document.inspect", "photocraft.portrait_retouch", "photocraft.color_grade",

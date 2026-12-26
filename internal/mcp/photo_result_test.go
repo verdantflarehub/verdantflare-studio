@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
 func TestPhotoOperationGateway(t *testing.T) {
@@ -68,6 +70,10 @@ func TestPhotoOperationGateway(t *testing.T) {
 		return ""
 	}
 	got := check(200)
+	p := project.Principal{SubjectID: headers["X-User-Id"], OrganizationID: headers["X-Organization-Id"], RequestID: req}
+	if _, status, err := g.CallVerified(t.Context(), name, args, p, ""); status != 200 || err != nil {
+		t.Fatal("lookup with no project header", status, err)
+	}
 	headers["X-Request-Id"] = desktopArtifactID()
 	check(502)
 	headers["X-Request-Id"] = req

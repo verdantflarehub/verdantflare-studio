@@ -18,7 +18,7 @@ func businessMediaTool(name string) bool {
 	}
 	domain, _, _ := strings.Cut(name, ".")
 	switch domain {
-	case "photocraft", "image", "imagegen", "imageedit", "imagemoss", "imagesr", "facefusion",
+	case "tryon", "photocraft", "image", "imagegen", "imageedit", "imagemoss", "imagesr", "facefusion",
 		"video", "videoh3", "h3charswap", "h3motion", "videolipsync":
 		return true
 	}

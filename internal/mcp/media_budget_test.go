@@ -60,11 +60,15 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 					t.Error("incorrect budget dispatch")
 				}
 				result := map[string]any{"isError": false}
-				if domain == "photocraft" {
+				if domain == "photocraft" || domain == "tryon" {
 					quoted := rpc.Params.Arguments["tool"].(string)
+					basis := map[string]any{"operation": strings.TrimPrefix(quoted, "photocraft."), "count": 1}
+					if quoted == "tryon.create" {
+						basis = map[string]any{"count": 1, "engine": "google", "face_lock": false, "facefusion_count": 0}
+					}
 					result["structuredContent"] = map[string]any{
 						"tool": quoted, "status": "free", "estimated_at": "2026-12-27T01:00:00Z",
-						"basis": map[string]any{"operation": strings.TrimPrefix(quoted, "photocraft."), "count": 1},
+						"basis": basis,
 						"items": []any{}, "points": nil, "reason": nil,
 					}
 				}
