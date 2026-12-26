@@ -39,7 +39,7 @@ func siteBusinessTool(name string) bool {
 func SiteTools(tools []ToolDefinition) []ToolDefinition {
 	selected := tools[:0]
 	for _, tool := range tools {
-		if siteBusinessTool(tool.Name) && fixedImageDefinition(tool) && fixedSpeechDefinition(tool) {
+		if siteBusinessTool(tool.Name) && fixedBusinessDefinition(tool) {
 			selected = append(selected, tool)
 		}
 	}

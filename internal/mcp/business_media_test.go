@@ -11,11 +11,20 @@ import (
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
+var worldMediaCases = []string{"world.reconstruct", "worldmirror.reconstruct", "world3dgs.reconstruct", "worldcapture.reconstruct", "worlddlss5.enhance"}
+
+func worldMediaTestEnv(t *testing.T) {
+	t.Setenv("STUDIO_CONTENT_SERVICE_MODE", "split")
+	t.Setenv("STUDIO_PROJECT_SERVICE_TOKEN", strings.Repeat("p", 32))
+	t.Setenv("STUDIO_WORLD_SERVICE_TOKEN", strings.Repeat("w", 32))
+}
+
 func TestBusinessMediaAdmission(t *testing.T) {
+	worldMediaTestEnv(t)
 	var hits atomic.Int32
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		w.Write([]byte(`{"jsonrpc":"2.0","result":{"structuredContent":{"status":"running"}}}`))
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": r.Header.Get("X-Request-Id"), "result": map[string]any{"structuredContent": map[string]string{"status": "running"}}})
 	}))
 	defer peer.Close()
 	g := NewGatewayWithClient(nil)
@@ -50,6 +59,11 @@ func TestBusinessMediaAdmission(t *testing.T) {
 	for _, name := range strings.Fields("indextts2.synthesize cosyvoice3.synthesize indextts2.budget cosyvoice3.budget") {
 		register(ToolDefinition{Name: name})
 	}
+	for _, target := range worldMediaCases {
+		domain, _, _ := strings.Cut(target, ".")
+		register(ToolDefinition{Name: target})
+		register(ToolDefinition{Name: domain + ".budget"})
+	}
 	tools := g.ListTools()
 	if len(tools) < 90 {
 		t.Fatal("incomplete directory", len(tools))
@@ -66,6 +80,12 @@ func TestBusinessMediaAdmission(t *testing.T) {
 			args := map[string]any{"project_id": pid, "params": []any{map[string]any{field: bad}}}
 			if strings.HasSuffix(name, ".budget") {
 				target := strings.TrimSuffix(name, ".budget") + ".generate"
+				if strings.HasPrefix(name, "world") {
+					target = strings.TrimSuffix(name, ".budget") + ".reconstruct"
+					if name == "worlddlss5.budget" {
+						target = "worlddlss5.enhance"
+					}
+				}
 				if name == "indextts2.budget" || name == "cosyvoice3.budget" {
 					target = strings.TrimSuffix(name, ".budget") + ".synthesize"
 				}
@@ -85,6 +105,67 @@ func TestBusinessMediaAdmission(t *testing.T) {
 	t.Logf("tools=%d cases per path=%d verified not 400=%d proxy not 400=%d dynamic accepted=%d upstream=%d", len(tools), len(fields)*len(tools), verified, proxy, dynamic, hits.Load())
 	if verified+proxy+dynamic != 0 || hits.Load() != 0 {
 		t.Fatal("media admission mismatch")
+	}
+}
+
+func TestWorldMediaAdmission(t *testing.T) {
+	for _, name := range worldMediaCases {
+		domain, _, _ := strings.Cut(name, ".")
+		args := map[string]any{"project_id": desktopArtifactID(), "prior_revision_id": desktopArtifactID(), "input_file_ids": []string{"file-1", desktopArtifactID()}, "route": "route_a", "idempotency_key": "one"}
+		for _, tool := range []string{name, domain + ".budget"} {
+			outer := args
+			if tool != name {
+				outer = map[string]any{"tool": name, "arguments": args}
+			}
+			if !validWorldMediaArguments(tool, outer) {
+				t.Fatal("valid project selector", tool)
+			}
+			if _, _, _, err := UnwrapInvocation([]ToolDefinition{{Name: tool}}, map[string]any{"name": tool, "arguments": outer}); (err == nil) == (domain == "worldcapture") {
+				t.Errorf("valid %s: %v", tool, err)
+			}
+		}
+		for _, invalid := range []any{[]string{"file-1", "art_old"}, []string{"https://invalid"}, []string{"../private"}, []string{"data:image/png;base64,QQ=="}, []map[string]string{{"content_ref": "private"}}, []byte("private")} {
+			args["input_file_ids"] = invalid
+			g := NewGatewayWithClient(nil)
+			if _, status, _ := g.call(t.Context(), name, args, nil); status != 400 {
+				t.Errorf("%s file selector: %d", name, status)
+			}
+		}
+	}
+}
+
+func TestWorldMediaDirectoryAndReceipts(t *testing.T) {
+	for _, name := range worldMediaCases {
+		domain, _, _ := strings.Cut(name, ".")
+		g := NewGatewayWithClient(nil)
+		props := map[string]any{"input_file_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}}
+		tool := ToolDefinition{Name: name, InputSchema: map[string]any{"properties": props}}
+		g.services[domain] = ServiceRegistration{Domain: domain, Endpoint: "http://world.invalid/mcp", Tools: []ToolDefinition{tool}}
+		if len(g.ListTools()) != 1 {
+			t.Fatal("missing definition", name)
+		}
+		props["content_base64"] = map[string]any{"type": "string"}
+		if len(g.ListTools()) != 0 || len(SiteTools([]ToolDefinition{tool})) != 0 {
+			t.Fatal("legacy definition visible", name)
+		}
+		delete(props, "content_base64")
+		props["input_file_ids"] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
+		if fixedWorldDefinition(tool) {
+			t.Fatal("object file selectors", name)
+		}
+		job, ok := businessMediaResult([]byte(`{"job_id":"one","state":"queued","content_ref":{"version_id":"private"}}`), name)
+		if !ok || job["job_id"] != "one" || job["state"] != "queued" || len(job) != 2 {
+			t.Fatal(job)
+		}
+		quote, ok := businessMediaResult([]byte(`{"basis":{"input_count":3,"frame_count":null,"source_url":"private"},"points":null}`), domain+".budget")
+		raw, _ := json.Marshal(quote)
+		if !ok || string(raw) != `{"basis":{"frame_count":null,"input_count":3},"points":null}` {
+			t.Fatal(string(raw))
+		}
+	}
+	manifest := map[string]any{"mode": "commit", "manifest": map[string]any{"files": []any{map[string]any{"path": "images/frame.png", "content_ref": map[string]any{"store_id": desktopArtifactID(), "artifact_id": desktopArtifactID(), "version_id": desktopArtifactID()}}}}}
+	if !validWorldMediaArguments("world.draft", manifest) || !validWorldMediaArguments("world.budget", map[string]any{"tool": "world.draft", "arguments": manifest}) {
+		t.Fatal("draft manifest changed")
 	}
 }
 
@@ -195,6 +276,7 @@ func TestSpeechOperatorDirectResult(t *testing.T) {
 }
 
 func TestBusinessMediaReplies(t *testing.T) {
+	worldMediaTestEnv(t)
 	fixed := "vfa1_" + desktopArtifactID()
 	for _, failed := range []bool{false, true} {
 		peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -205,11 +287,11 @@ func TestBusinessMediaReplies(t *testing.T) {
 			if failed {
 				data = map[string]any{"error": map[string]any{"code": "invalid", "audio_url": "private", "chunk": "private", "data": "private"}}
 			}
-			json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "result": map[string]any{"structuredContent": data, "isError": failed,
+			json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": r.Header.Get("X-Request-Id"), "result": map[string]any{"structuredContent": data, "isError": failed,
 				"_meta": map[string]any{"secret": "private"}, "content": []any{map[string]any{"type": "text", "text": "private"}, map[string]any{"type": "audio", "data": "private"}}}})
 		}))
 		g := NewGatewayWithClient(nil)
-		for _, name := range strings.Fields("video.generate video.preflight video.depth.preview videoh3.generate h3motion.result videolipsync.sync image.capabilities imagemoss.generate imagesr.upscale facefusion.swap music.result music.mix.master music3.generate acestep.generate uvr5.separate indextts2.synthesize cosyvoice3.synthesize") {
+		for _, name := range append(strings.Fields("video.generate video.preflight video.depth.preview videoh3.generate h3motion.result videolipsync.sync image.capabilities imagemoss.generate imagesr.upscale facefusion.swap music.result music.mix.master music3.generate acestep.generate uvr5.separate indextts2.synthesize cosyvoice3.synthesize"), worldMediaCases...) {
 			domain, _, _ := strings.Cut(name, ".")
 			g.services[domain] = ServiceRegistration{Domain: domain, Endpoint: peer.URL, Tools: []ToolDefinition{{Name: name}}}
 			result, status, err := g.call(t.Context(), name, nil, nil)

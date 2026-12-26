@@ -9,6 +9,9 @@ import (
 // Image and Video task receipts have stricter projections. This boundary
 // also covers operator, budget, capability and submission responses.
 func businessMediaTool(name string) bool {
+	if worldMediaTarget(name) != "" {
+		return true
+	}
 	switch name {
 	case "indextts2.synthesize", "cosyvoice3.synthesize", "indextts2.budget", "cosyvoice3.budget":
 		return true

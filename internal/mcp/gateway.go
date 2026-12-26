@@ -347,6 +347,9 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	if privateTelaTool(name) {
 		return nil, 404, errors.New("tool not registered")
 	}
+	if !validWorldMediaArguments(name, args) {
+		return nil, 400, errors.New("invalid World media arguments")
+	}
 	if !validSpeechArguments(name, args) {
 		return nil, 400, errors.New("invalid Speech media arguments")
 	}
@@ -543,6 +546,9 @@ func (g *Gateway) callPinned(ctx context.Context, name string, args map[string]a
 // credential is supplied only by the verified multi-domain Music consumer.
 // It is never taken from tool parameters or caller headers.
 func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args map[string]any, headers map[string]string, expectedVersion, expectedDefinition, credential string) (any, int, error) {
+	if !validWorldMediaArguments(name, args) {
+		return nil, 400, errors.New("invalid World media arguments")
+	}
 	if !validSpeechArguments(name, args) {
 		return nil, 400, errors.New("invalid Speech media arguments")
 	}
