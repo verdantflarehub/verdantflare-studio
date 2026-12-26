@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"net/http"
@@ -81,21 +82,58 @@ func (g *Gateway) PutClientUpload(ctx context.Context, p project.Principal, path
 
 func (g *Gateway) Transfer(ctx context.Context, p project.Principal, method, path, query string, body io.Reader, length int64) (*http.Response, int, error) {
 	if method == "GET" {
-		if !p.Valid() {
-			return nil, 403, project.ErrForbidden
-		}
-		pid, err := TransferScope(method, path, query)
-		if err != nil {
-			return nil, 400, err
-		}
-		q, _ := url.ParseQuery(query)
-		a := project.Access{ProjectID: pid, RevisionID: q.Get("project_revision_id"), AssetID: q.Get("asset_id"), AssetVersionID: q.Get("asset_version_id"), WorldDraftID: q.Get("world_draft_id"), WorldDraftRevisionID: q.Get("world_draft_revision_id")}
-		ref := project.ContentRef{StoreID: q.Get("store_id"), ArtifactID: q.Get("artifact_id"), VersionID: strings.Split(path, "/")[3]}
-		if status, err := g.checkReadAccess(ctx, p, a, ref); err != nil {
+		if status, err := g.authorizeDownload(ctx, p, path, query); err != nil {
 			return nil, status, err
 		}
 	}
 	return g.transfer(ctx, p, method, path, query, body, length, "", "")
+}
+
+func (g *Gateway) authorizeDownload(ctx context.Context, p project.Principal, path, query string) (int, error) {
+	if !p.Valid() {
+		return 403, project.ErrForbidden
+	}
+	pid, err := TransferScope(http.MethodGet, path, query)
+	if err != nil {
+		return 400, err
+	}
+	q, _ := url.ParseQuery(query)
+	a := project.Access{ProjectID: pid, RevisionID: q.Get("project_revision_id"), AssetID: q.Get("asset_id"), AssetVersionID: q.Get("asset_version_id"), WorldDraftID: q.Get("world_draft_id"), WorldDraftRevisionID: q.Get("world_draft_revision_id")}
+	ref := project.ContentRef{StoreID: q.Get("store_id"), ArtifactID: q.Get("artifact_id"), VersionID: strings.Split(path, "/")[3]}
+	return g.checkReadAccess(ctx, p, a, ref)
+}
+
+// OpenClientDownload uses the authenticated Artifact response to bind the
+// original version and digest without another metadata read or audit event.
+func (g *Gateway) OpenClientDownload(ctx context.Context, p project.Principal, path, query string, limit int64, recheck func() error) (*http.Response, int, error) {
+	if recheck == nil {
+		return nil, 403, project.ErrForbidden
+	}
+	resp, status, err := g.Transfer(ctx, p, http.MethodGet, path, query, nil, 0)
+	if err != nil || status != http.StatusOK {
+		return resp, status, err
+	}
+	h := resp.Header
+	version := strings.Split(path, "/")[3]
+	digest := strings.TrimSuffix(strings.TrimPrefix(h.Get("ETag"), `"sha256-`), `"`)
+	v := project.ContentVersion{Size: resp.ContentLength, MIME: h.Get("Content-Type"), SHA256: digest}
+	if v.Size < 0 || v.Size > limit || !artifactMIME(v.MIME) || !projectTransferSHA(digest) ||
+		!validDesktopDownloadHeaders(resp, status, v) || len(h.Values("Content-Range")) != 0 ||
+		len(h.Values("X-Request-Id")) != 1 || h.Get("X-Request-Id") != p.RequestID ||
+		len(h.Values("Content-Disposition")) != 1 || h.Get("Content-Disposition") != `attachment; filename="`+version+`"` {
+		resp.Body.Close()
+		return nil, 502, project.ErrDependency
+	}
+	stream, cancel := context.WithCancel(ctx)
+	resp.Body = &desktopDownloadBody{ctx: stream, cancel: cancel, source: resp.Body, remaining: v.Size, expected: v.SHA256, digest: sha256.New(),
+		authorize: func() error {
+			if err := recheck(); err != nil {
+				return err
+			}
+			_, err := g.authorizeDownload(stream, p, path, query)
+			return err
+		}}
+	return resp, status, nil
 }
 
 func (g *Gateway) checkReadAccess(ctx context.Context, p project.Principal, a project.Access, ref project.ContentRef) (int, error) {

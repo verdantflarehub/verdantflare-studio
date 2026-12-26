@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -9,10 +10,43 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/verdantflarehub/verdantflare-studio/internal/desktopoauth"
 	"github.com/verdantflarehub/verdantflare-studio/internal/mcp"
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 	"github.com/verdantflarehub/verdantflare-studio/internal/strictjson"
 )
+
+func (s *Server) recheckArtifactIdentity(c *gin.Context, p project.Principal) error {
+	ctx := c.Request.Context()
+	var status int
+	if actor := desktopoauth.CurrentSiteActor(ctx); actor != nil {
+		if actor.UserID != p.SubjectID || actor.OrganizationID != p.OrganizationID {
+			return project.ErrForbidden
+		}
+		status = actor.Recheck(ctx)
+	} else {
+		token := c.GetString("verifiedStationToken")
+		if c.GetHeader("Authorization") == "" {
+			sid, _ := c.Cookie(cookieName)
+			if current, ok := s.getSession(ctx, sid); !ok || current != token {
+				return project.ErrForbidden
+			}
+		}
+		current, code := s.station.Principal(ctx, token, p.RequestID)
+		if code == 200 && current != p {
+			return project.ErrForbidden
+		}
+		status = code
+	}
+	switch status {
+	case 200:
+		return nil
+	case 401, 403:
+		return project.ErrForbidden
+	default:
+		return project.ErrDependency
+	}
+}
 
 func (s *Server) artifactTransfer(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
@@ -29,7 +63,10 @@ func (s *Server) artifactTransfer(c *gin.Context) {
 	}
 	r := c.Request
 	scope, err := mcp.TransferScope(r.Method, r.URL.Path, r.URL.RawQuery)
-	if err != nil || r.URL.RawPath != "" || r.URL.ForceQuery || r.Header.Get("Content-Encoding") != "" || r.Header.Get("Range") != "" || (r.Header.Get("X-Project-Id") != "" && r.Header.Get("X-Project-Id") != scope) || (r.Method == "GET" && r.ContentLength != 0) || (r.Method == "PUT" && len(r.Header.Values("X-World-Draft-Id")) != 0) {
+	draft := r.Header.Values("X-World-Draft-Id")
+	if err != nil || r.URL.RawPath != "" || r.URL.ForceQuery || len(r.Header.Values("Content-Encoding")) != 0 || len(r.Header.Values("Range")) != 0 ||
+		(r.Header.Get("X-Project-Id") != "" && r.Header.Get("X-Project-Id") != scope) || (r.Method == "GET" && r.ContentLength != 0) ||
+		len(draft) > 0 && (len(draft) != 1 || draft[0] == "" || draft[0] != r.URL.Query().Get("world_draft_id")) {
 		fail(400, "INVALID_ARGUMENT")
 		return
 	}
@@ -62,7 +99,7 @@ func (s *Server) artifactTransfer(c *gin.Context) {
 	if r.Method == "PUT" {
 		response, status, err = gateway.PutClientUpload(r.Context(), p, r.URL.Path, http.MaxBytesReader(c.Writer, r.Body, maxSize), r.ContentLength)
 	} else {
-		response, status, err = gateway.Transfer(r.Context(), p, r.Method, r.URL.Path, r.URL.RawQuery, nil, 0)
+		response, status, err = gateway.OpenClientDownload(r.Context(), p, r.URL.Path, r.URL.RawQuery, maxSize, func() error { return s.recheckArtifactIdentity(c, p) })
 	}
 	if response != nil {
 		defer response.Body.Close()
@@ -107,14 +144,20 @@ func (s *Server) artifactTransfer(c *gin.Context) {
 		c.Data(200, "application/json", b)
 		return
 	}
-	if response.ContentLength < 0 || response.ContentLength > maxSize || response.Header.Get("Content-Encoding") != "" {
-		fail(502, "DEPENDENCY_UNAVAILABLE")
-		return
-	}
 	for _, key := range []string{"Content-Type", "Content-Length", "ETag"} {
 		c.Header(key, response.Header.Get(key))
 	}
 	c.Header("Content-Disposition", "attachment")
-	c.Status(200)
-	_, _ = io.Copy(c.Writer, io.LimitReader(response.Body, response.ContentLength))
+	// Read through EOF even for empty objects. If transmission has started,
+	// leave the advertised length unmet and never append JSON to a media file.
+	if _, err := io.Copy(struct{ io.Writer }{c.Writer}, response.Body); err != nil && !c.Writer.Written() {
+		for _, key := range []string{"Content-Type", "Content-Length", "Content-Disposition", "ETag"} {
+			c.Writer.Header().Del(key)
+		}
+		if errors.Is(err, project.ErrForbidden) {
+			fail(403, "PERMISSION_DENIED")
+		} else {
+			fail(502, "DEPENDENCY_UNAVAILABLE")
+		}
+	}
 }

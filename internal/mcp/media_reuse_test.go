@@ -459,12 +459,15 @@ func TestDraftMediaGateway(t *testing.T) {
 	read := obj{"world_draft_id": draft, "world_draft_revision_id": revision, "mode": "download", "artifact_id": hit.ArtifactID}
 	download := call("artifact.read", read)
 	path, query, _ := strings.Cut(download.ContentPath, "?")
-	resp, status, err = g.Transfer(ctx, p, "GET", path, query, nil, 0)
-	if resp != nil {
-		resp.Body.Close()
-	}
+	checked := false
+	resp, status, err = g.OpenClientDownload(ctx, p, path, query, 1<<20, func() error { checked = true; return nil })
 	if err != nil || status != 200 {
 		t.Fatal("download", status, err)
+	}
+	content, readErr := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if readErr != nil || string(content) != data || !checked {
+		t.Fatal("download verification", readErr, checked)
 	}
 	legacyArgs := obj{"mode": "prepare", "write_id": desktopArtifactID(), "mime": "application/json", "source": obj{"kind": "user_import", "world_draft_id": draft}, "size": len(data), "sha256": sha}
 	result, code, e := g.CallVerified(ctx, "artifact.write", legacyArgs, p, "")
