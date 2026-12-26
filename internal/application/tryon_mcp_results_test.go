@@ -62,13 +62,21 @@ func checkedTryonEnvelope(t *testing.T, out any, failed bool) map[string]any {
 
 func TestTryonMCPResultRebuildsBothRepresentations(t *testing.T) {
 	p, g, reader, task := tryonFilterFixture(t)
+	task["upload_access"] = map[string]any{"content_ref": g.input.Ref}
+	task["input"] = map[string]any{"person": map[string]any{"upload": g.input.Ref}}
+	task["worker_error"] = map[string]any{"code": "CLEANUP_UNAVAILABLE", "details": "must-not-forward"}
+	task["upload_cleanup"] = map[string]any{"reuse_revoked": true, "physical_deletion": "pending", "error": map[string]any{"code": "CLEANUP_UNAVAILABLE", "message": "must-not-forward"}}
 	out := FilterTryonMCPResults(context.Background(), p, "tryon.get", map[string]any{"task_id": task["task_id"]}, upstreamTryon(task), g, reader)
 	payload := checkedTryonEnvelope(t, out, false)
+	b, _ := json.Marshal(out)
+	if strings.Contains(string(b), "content_ref") || strings.Contains(string(b), "must-not-forward") || payload["upload_access"] != nil || payload["input"] != nil || payload["upload_cleanup"] == nil {
+		t.Fatal("private photo or cleanup response")
+	}
 	if payload["state"] != "succeeded" || len(payload["images"].([]any)) != 1 {
 		t.Fatal("visible result lost")
 	}
 	result := payload["images"].([]any)[0].(map[string]any)["result"].(map[string]any)
-	if result["file_id"] != g.in.ResultFileID || result["provenance_file_id"] != g.in.ProvenanceFileID {
+	if result["artifact_id"] != "vfa1_"+g.input.Ref.VersionID || result["file_id"] != g.in.ResultFileID || result["provenance_file_id"] != g.in.ProvenanceFileID {
 		t.Fatal("fixed source changed")
 	}
 }

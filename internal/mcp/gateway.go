@@ -365,6 +365,9 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	if !validMusicArguments(name, args) {
 		return nil, 400, errors.New("invalid Music media arguments")
 	}
+	if !validPhotoArguments(name, args) {
+		return nil, 400, errors.New("invalid photo media arguments")
+	}
 	if publicTelaTool(name) && !validTelaArguments(name, args) {
 		return nil, 400, errors.New("invalid Tela arguments")
 	}
@@ -563,6 +566,9 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	}
 	if !validMusicArguments(name, args) {
 		return nil, 400, errors.New("invalid Music media arguments")
+	}
+	if !validPhotoArguments(name, args) {
+		return nil, 400, errors.New("invalid photo media arguments")
 	}
 	if publicTelaTool(name) && !validTelaArguments(name, args) {
 		return nil, 400, errors.New("invalid Tela arguments")

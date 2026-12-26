@@ -409,5 +409,5 @@ func (g *Gateway) logWarning(msg string, args ...any) {
 }
 
 func fixedBusinessDefinition(t ToolDefinition) bool {
-	return fixedImageDefinition(t) && fixedSpeechDefinition(t) && fixedWorldDefinition(t) && fixedMusicDefinition(t)
+	return fixedImageDefinition(t) && fixedSpeechDefinition(t) && fixedWorldDefinition(t) && fixedMusicDefinition(t) && fixedPhotoDefinition(t)
 }

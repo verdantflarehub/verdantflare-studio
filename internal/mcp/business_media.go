@@ -101,6 +101,12 @@ func validBusinessValue(value any, domain, field string) bool {
 	case map[string]any:
 		for raw, v := range node {
 			key := strings.ToLower(raw)
+			if domain == "tryon" || domain == "photocraft" {
+				switch compactMediaKey(key) {
+				case "upload", "uploadaccess", "sourcefileid", "patchfileid", "maskfileid":
+					return false
+				}
+			}
 			if (domain == "video" || domain == "video-shot") && privateVideoBinding(key) {
 				return false
 			}

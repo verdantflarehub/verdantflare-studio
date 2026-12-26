@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"regexp"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,6 +20,20 @@ func validTryonTaskID(value string) bool {
 
 func TryonResultTool(name string) bool {
 	return name == "tryon.get" || name == "tryon.list" || name == "tryon.create" || name == "tryon.retry"
+}
+
+var tryonPublicCode = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,127}$`)
+
+func tryonErrorCode(value any) any {
+	if value == nil {
+		return nil
+	}
+	item, _ := value.(map[string]any)
+	code, _ := item["code"].(string)
+	if !tryonPublicCode.MatchString(code) {
+		code = "RESULT_STATUS_UNAVAILABLE"
+	}
+	return map[string]any{"code": code}
 }
 
 func tryonEnvelope(payload any, failed bool) any {
@@ -55,7 +70,7 @@ func FilterTryonMCPResults(ctx context.Context, p project.Principal, name string
 		return tryonEnvelope(payload, true)
 	}
 	if envelope.IsError {
-		if code, ok := envelope.Payload["code"].(string); ok && len(code) > 0 && len(code) <= 128 {
+		if code, ok := envelope.Payload["code"].(string); ok && tryonPublicCode.MatchString(code) {
 			return failure(code)
 		}
 		return failure("RESULT_STATUS_UNAVAILABLE")
@@ -77,10 +92,18 @@ func FilterTryonMCPResults(ctx context.Context, p project.Principal, name string
 		if expected, ok := args["project_id"].(string); ok && projectID != expected {
 			return nil, false, "RESULT_SOURCE_INVALID"
 		}
-		out := map[string]any{}
-		for _, key := range []string{"task_id", "project_id", "created_at", "upload_deleted", "worker_error", "input", "upload_access", "upload_cleanup"} {
-			if value, ok := task[key]; ok {
-				out[key] = value
+		out := map[string]any{"task_id": id, "project_id": projectID, "worker_error": tryonErrorCode(task["worker_error"])}
+		if created, ok := task["created_at"].(float64); ok {
+			out["created_at"] = created
+		}
+		if deleted, ok := task["upload_deleted"].(bool); ok {
+			out["upload_deleted"] = deleted
+		}
+		if cleanup, ok := task["upload_cleanup"].(map[string]any); ok {
+			state, _ := cleanup["physical_deletion"].(string)
+			revoked, _ := cleanup["reuse_revoked"].(bool)
+			if state == "pending" || state == "deleted" {
+				out["upload_cleanup"] = map[string]any{"reuse_revoked": revoked, "physical_deletion": state, "error": tryonErrorCode(cleanup["error"])}
 			}
 		}
 		visible := []any{}
@@ -97,7 +120,7 @@ func FilterTryonMCPResults(ctx context.Context, p project.Principal, name string
 				return nil, false, "RESULT_STATUS_UNAVAILABLE"
 			}
 			state, _ := image["state"].(string)
-			item := map[string]any{"index": image["index"], "attempt": image["attempt"], "state": state, "error": image["error"], "result": nil}
+			item := map[string]any{"index": image["index"], "attempt": image["attempt"], "state": state, "error": tryonErrorCode(image["error"]), "result": nil}
 			if state == "succeeded" {
 				result, ok := image["result"].(map[string]any)
 				if !ok {
@@ -135,8 +158,11 @@ func FilterTryonMCPResults(ctx context.Context, p project.Principal, name string
 				if current.Status != "visible" || json.Unmarshal(refBytes, &saved) != nil || saved != current.Content {
 					return nil, false, "RESULT_SOURCE_INVALID"
 				}
+				if !project.ValidID(current.Content.VersionID) {
+					return nil, false, "RESULT_SOURCE_INVALID"
+				}
 				item["result"] = map[string]any{"project_id": projectID, "revision_id": in.RevisionID,
-					"file_id": in.ResultFileID, "provenance_file_id": in.ProvenanceFileID, "content_ref": current.Content}
+					"file_id": in.ResultFileID, "provenance_file_id": in.ProvenanceFileID, "artifact_id": "vfa1_" + current.Content.VersionID}
 			} else {
 				switch state {
 				case "queued", "submitting", "generating", "generated", "faceswapping", "saving", "failed", "attention":

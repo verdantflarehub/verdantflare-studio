@@ -63,15 +63,30 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 			}))
 			defer provider.Close()
 			g := NewGatewayWithClient(nil)
+			targetDef := ToolDefinition{Name: target, InputSchema: map[string]any{"properties": map[string]any{"project_id": map[string]any{"type": "string"}}, "required": []string{"project_id"}}}
+			if domain == "tryon" || domain == "photocraft" {
+				targetDef = photoToolFixture(target)
+			}
+			withPhoto := func(tool string, values map[string]any) map[string]any {
+				if tool == target {
+					switch domain {
+					case "tryon":
+						values["person"] = map[string]any{"artifact_id": "vfa1_" + pid, "consent": true}
+					case "photocraft":
+						values["source_artifact_id"] = "vfa1_" + pid
+					}
+				}
+				return values
+			}
 			g.services[domain] = ServiceRegistration{Domain: domain, Endpoint: provider.URL, Tools: []ToolDefinition{
 				{Name: name},
-				{Name: target, InputSchema: map[string]any{"properties": map[string]any{"project_id": map[string]any{"type": "string"}}, "required": []string{"project_id"}}},
+				targetDef,
 				{Name: domain + ".capabilities", InputSchema: map[string]any{"properties": map[string]any{}}},
 			}}
 			if _, status, _ := g.CallTool(t.Context(), name, nil, nil); status != 403 {
 				t.Fatal(status)
 			}
-			if _, status, _ := g.call(t.Context(), name, map[string]any{"tool": target, "arguments": map[string]any{"project_id": pid}}, nil); status != 403 {
+			if _, status, _ := g.call(t.Context(), name, map[string]any{"tool": target, "arguments": withPhoto(target, map[string]any{"project_id": pid})}, nil); status != 403 {
 				t.Fatal("missing dispatch headers", status)
 			}
 			for _, tc := range []struct {
@@ -92,7 +107,7 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 				{"speech.create", map[string]any{"project_id": pid}, "", 404},
 				{domain + ".unknown", map[string]any{}, "", 404},
 			} {
-				args := map[string]any{"tool": tc.tool, "arguments": tc.values}
+				args := map[string]any{"tool": tc.tool, "arguments": withPhoto(tc.tool, tc.values)}
 				if _, status, err := g.CallVerified(t.Context(), name, args, p, tc.header); status != tc.want {
 					t.Errorf("%s: got %d %v, want %d", tc.tool, status, err, tc.want)
 				}
