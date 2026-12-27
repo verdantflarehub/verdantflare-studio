@@ -188,6 +188,42 @@ func imageReceiptFields(data map[string]any, depth int) (map[string]any, bool) {
 	return out, true
 }
 
+// Older status replies omit the project on task reads and the key on
+// submission lookups. A wait reply may identify the project only in result.
+func matchesImagePoll(args, raw, data map[string]any, pid string) bool {
+	task, _ := data["task_id"].(string)
+	if _, present := raw["task_id"]; present && task == "" {
+		return false
+	}
+	if requested, ok := args["task_id"].(string); ok && requested != "" && task != "" && task != requested {
+		return false
+	}
+	if project, present := raw["project_id"]; present {
+		reported, _ := project.(string)
+		if reported == "" || pid != "" && reported != pid {
+			return false
+		}
+		pid = reported
+	}
+	if key, keyed := args["idempotency_key"].(string); keyed && task != "" {
+		if args["project_id"] != nil && raw["project_id"] != args["project_id"] {
+			return false
+		}
+		if echoed, present := raw["idempotency_key"]; present && echoed != key {
+			return false
+		}
+	}
+	if result, present := raw["result"]; present && result != nil {
+		nested, ok := result.(map[string]any)
+		if !ok || task == "" || nested["task_id"] != nil && nested["task_id"] != task ||
+			pid != "" && nested["project_id"] != nil && nested["project_id"] != pid ||
+			nested["artifact_id"] != nil && nested["artifact_id"] != raw["artifact_id"] {
+			return false
+		}
+	}
+	return task != "" || raw["artifact_id"] == nil
+}
+
 // Rebuild text from the same projected receipt. Legacy text and attachments
 // are never a fallback when a peer omits the structured result.
 func imageReadResult(name string, args map[string]any, projectID string, raw json.RawMessage) (json.RawMessage, bool) {
@@ -222,6 +258,10 @@ func imageReadResult(name string, args map[string]any, projectID string, raw jso
 				safe["retryable"] = retryable
 			}
 			data = map[string]any{"error": safe}
+		}
+	} else if name == "image.status" || name == "image.wait" {
+		if !matchesImagePoll(args, reply.Data, data, projectID) {
+			return nil, false
 		}
 	} else if name == "image.import" {
 		pid, _ := args["project_id"].(string)

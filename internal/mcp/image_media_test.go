@@ -169,6 +169,45 @@ func TestImageResultVersionSelector(t *testing.T) {
 	}
 }
 
+func TestImagePollIdentity(t *testing.T) {
+	pid, fixed := desktopArtifactID(), "vfa1_"+desktopArtifactID()
+	for _, state := range []string{"wait", "status", "key", "wrongProject", "wrongKey", "wrongTask", "wrongNested", "wrongFixed"} {
+		t.Run(state, func(t *testing.T) {
+			name := "image.status"
+			args := map[string]any{"task_id": "original"}
+			data := map[string]any{"task_id": "original", "status": "completed"}
+			switch state {
+			case "key", "wrongProject", "wrongKey":
+				args = map[string]any{"project_id": pid, "idempotency_key": "recover"}
+				data["project_id"] = pid
+				if state == "wrongProject" {
+					data["project_id"] = desktopArtifactID()
+				}
+				if state == "wrongKey" {
+					data["idempotency_key"] = "other"
+				}
+			case "wrongTask":
+				data["task_id"] = "other"
+			case "wait", "wrongNested", "wrongFixed":
+				name = "image.wait"
+				result := map[string]any{"task_id": "original", "project_id": pid, "artifact_id": fixed}
+				data["result"], data["artifact_id"] = result, fixed
+				if state == "wrongNested" {
+					result["task_id"] = "other"
+				}
+				if state == "wrongFixed" {
+					result["artifact_id"] = "vfa1_" + desktopArtifactID()
+				}
+			}
+			raw, _ := json.Marshal(map[string]any{"structuredContent": data})
+			out, ok := imageReadResult(name, args, pid, raw)
+			if ok == strings.HasPrefix(state, "wrong") || !ok && len(out) != 0 {
+				t.Fatal("unexpected poll receipt", string(out))
+			}
+		})
+	}
+}
+
 func TestImageReceiptProjection(t *testing.T) {
 	pid, task := desktopArtifactID(), "imgtask-0123456789abcdef"
 	fixed, sha := "vfa1_"+desktopArtifactID(), strings.Repeat("a", 64)

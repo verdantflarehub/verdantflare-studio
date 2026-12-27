@@ -136,7 +136,7 @@ func TestPersonalMediaRouting(t *testing.T) {
 			}
 		} else {
 			want := "prj_studio_default"
-			if args["video_task_id"] != nil {
+			if args["video_task_id"] != nil || args["task_id"] != nil {
 				want = ""
 			}
 			if args["project_id"] == pid {
@@ -213,7 +213,10 @@ func TestPersonalMediaRouting(t *testing.T) {
 			check(personal, "", 409)
 			check(map[string]any{"project_id": pid}, pid, 200)
 			check(map[string]any{}, "", 200)
-			if name == "video.status" {
+			if name == "image.status" {
+				check(map[string]any{"task_id": id()}, "", 200)
+			}
+			if name == "video.status" || name == "image.status" {
 				check(map[string]any{"project_id": pid, "idempotency_key": "recover"}, "", 200)
 				check(map[string]any{"project_id": pid, "idempotency_key": "recover"}, id(), 400)
 			}
