@@ -154,9 +154,16 @@ func validSpeechArguments(name string, args map[string]any) bool {
 	return validSpeechValues(args)
 }
 
+var speechMediaURI = regexp.MustCompile(`(?i)data:\s*(?:audio|image|video)/[^,\s]+,`)
+
+func validSpeechText(text string, dialogue bool) bool {
+	return !inlineMedia.MatchString(text) && !speechMediaURI.MatchString(text) &&
+		(dialogue || !imageTransport.MatchString(text))
+}
+
 func validSpeechValues(args map[string]any) bool {
 	for key, value := range args {
-		if text, ok := value.(string); ok && inlineMedia.MatchString(text) {
+		if text, ok := value.(string); ok && !validSpeechText(text, key == "text") {
 			return false
 		}
 		switch key {
@@ -184,8 +191,8 @@ func validSpeechValues(args map[string]any) bool {
 				return false
 			}
 			for _, entry := range list {
-				_, str := entry.(string)
-				if key == "reasons" && !str || key == "emotion_vector" && !speechNumber(entry) {
+				text, str := entry.(string)
+				if key == "reasons" && (!str || !validSpeechText(text, false)) || key == "emotion_vector" && !speechNumber(entry) {
 					return false
 				}
 			}
@@ -261,6 +268,13 @@ func projectSpeechFields(kind string, data map[string]any) bool {
 			delete(data, key)
 			continue
 		}
+		if text, ok := v.(string); ok && !validSpeechText(text, false) {
+			if kind == "error" && key == "message" {
+				delete(data, key)
+				continue
+			}
+			return false
+		}
 		switch key {
 		case "path":
 			path, _ := v.(string)
@@ -313,8 +327,12 @@ func projectSpeechFields(kind string, data map[string]any) bool {
 				return false
 			}
 			for _, item := range list {
-				switch item.(type) {
-				case string, json.Number:
+				switch entry := item.(type) {
+				case string:
+					if !validSpeechText(entry, false) {
+						return false
+					}
+				case json.Number:
 				default:
 					return false
 				}

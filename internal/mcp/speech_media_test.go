@@ -198,6 +198,34 @@ func TestSpeechOutputSlots(t *testing.T) {
 	check([]any{clip}, false)
 }
 
+func TestSpeechTransportValues(t *testing.T) {
+	pid := desktopArtifactID()
+	for _, value := range []string{"data:audio/wav;base64,QUJD", "DATA:audio/wav,%41", "https://example.invalid/a.wav"} {
+		for name, args := range map[string]map[string]any{
+			"speech.rate_content": {"project_id": pid, "artifact_id": "vfa1_" + desktopArtifactID(), "reasons": []any{"ok", value}},
+			"speech.status":       {"project_id": pid, "task_id": value},
+		} {
+			if validSpeechArguments(name, args) || validSpeechArguments("speech.budget", map[string]any{"tool": name, "arguments": args}) {
+				t.Fatalf("%s accepted transport value", name)
+			}
+		}
+		if validSpeechArguments("speech.create", map[string]any{"text": value}) != strings.HasPrefix(value, "https:") {
+			t.Fatal("unexpected dialogue filtering")
+		}
+		raw, _ := json.Marshal(map[string]any{"isError": true, "structuredContent": map[string]any{
+			"error": map[string]any{"code": "denied", "message": value},
+		}})
+		out, ok := speechResult("speech.result", nil, raw)
+		if !ok || strings.Contains(string(out), value) || strings.Count(string(out), "denied") != 2 {
+			t.Fatalf("unexpected error projection: %s", out)
+		}
+		if projectSpeechFields("engines", map[string]any{"languages": []any{"en", value}}) ||
+			projectSpeechFields("task", map[string]any{"title": value}) {
+			t.Fatal("transport value in speech receipt")
+		}
+	}
+}
+
 func TestSpeechOutputScope(t *testing.T) {
 	pid := desktopArtifactID()
 	for _, name := range []string{"speech.result", "speech.status", "speech.create", "speech.list"} {
