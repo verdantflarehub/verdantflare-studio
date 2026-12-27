@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"regexp"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
@@ -79,13 +78,7 @@ func (g *Gateway) MusicMedia(ctx context.Context, p project.Principal, pid, task
 }
 
 func (g *Gateway) DownloadMusicMedia(ctx context.Context, p project.Principal, pid, task string, v project.ContentVersion) (*http.Response, int, error) {
-	current, status, err := g.MusicMedia(ctx, p, pid, task, "vfa1_"+v.VersionID)
-	if err != nil || status != 200 {
-		return nil, status, err
-	}
-	if current.ContentRef != v.ContentRef || current.SHA256 != v.SHA256 || current.Size != v.Size || current.MIME != v.MIME {
-		return nil, 403, project.ErrForbidden
-	}
-	q := url.Values{"store_id": {current.StoreID}, "artifact_id": {current.ArtifactID}}
-	return g.transfer(ctx, p, "GET", "/v2/artifacts/"+current.VersionID+"/content", q.Encode(), nil, 0, "", "")
+	return g.downloadTaskMedia(ctx, p, v, func() (project.ContentVersion, int, error) {
+		return g.MusicMedia(ctx, p, pid, task, "vfa1_"+v.VersionID)
+	})
 }

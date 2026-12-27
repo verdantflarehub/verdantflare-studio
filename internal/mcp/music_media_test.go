@@ -18,6 +18,7 @@ func TestMusicTaskMedia(t *testing.T) {
 	fixed := "vfa1_" + v.VersionID
 	reads := 0
 	hidden := false
+	hideOnDownload := false
 	peer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Organization-Id") != p.OrganizationID || r.Header.Get("X-User-Id") != p.SubjectID {
 			t.Error("principal")
@@ -44,6 +45,9 @@ func TestMusicTaskMedia(t *testing.T) {
 				t.Error("unexpected reference")
 			}
 			reads++
+			if hideOnDownload {
+				hidden = true
+			}
 			w.Header().Set("Content-Type", v.MIME)
 			w.Write([]byte("audio"))
 		default:
@@ -78,5 +82,9 @@ func TestMusicTaskMedia(t *testing.T) {
 	hidden = true
 	if _, status, _ := g.DownloadMusicMedia(t.Context(), p, pid, task, current); status != 403 || reads != 1 {
 		t.Fatal("revoked", status)
+	}
+	hidden, hideOnDownload = false, true
+	if resp, status, err := g.DownloadMusicMedia(t.Context(), p, pid, task, current); resp != nil || status != 403 || err == nil || reads != 2 {
+		t.Fatal("track hidden while opening the stream", status, reads)
 	}
 }

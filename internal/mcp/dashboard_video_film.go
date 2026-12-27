@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -58,6 +57,9 @@ func (g *Gateway) VideoMedia(ctx context.Context, p project.Principal, pid, task
 		return zero, status, err
 	}
 	defer resp.Body.Close()
+	if status >= 500 {
+		return zero, http.StatusServiceUnavailable, project.ErrDependency
+	}
 	var film MemberFilm
 	if status != 200 || strictjson.Decode(resp.Body, 4096, &film) != nil || film.Project != pid || film.Fixed != fixed || (operator && (film.Source.RunID != task || film.Source.TaskID != "")) {
 		return zero, 403, project.ErrForbidden
@@ -92,13 +94,7 @@ func (g *Gateway) VideoMedia(ctx context.Context, p project.Principal, pid, task
 }
 
 func (g *Gateway) DownloadVideoMedia(ctx context.Context, p project.Principal, pid, task, role string, v project.ContentVersion) (*http.Response, int, error) {
-	current, status, err := g.VideoMedia(ctx, p, pid, task, role, "vfa1_"+v.VersionID)
-	if err != nil || status != 200 {
-		return nil, status, err
-	}
-	if current.ContentRef != v.ContentRef || current.Source != v.Source || current.SHA256 != v.SHA256 || current.Size != v.Size || current.MIME != v.MIME {
-		return nil, 403, project.ErrForbidden
-	}
-	q := url.Values{"store_id": {current.StoreID}, "artifact_id": {current.ArtifactID}}
-	return g.transfer(ctx, p, "GET", "/v2/artifacts/"+current.VersionID+"/content", q.Encode(), nil, 0, "", "")
+	return g.downloadTaskMedia(ctx, p, v, func() (project.ContentVersion, int, error) {
+		return g.VideoMedia(ctx, p, pid, task, role, "vfa1_"+v.VersionID)
+	})
 }

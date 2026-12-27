@@ -24,6 +24,7 @@ func TestCopyMemberFilm(t *testing.T) {
 	body := "movie"
 	reads := 0
 	revoked := false
+	replaceOnDownload := false
 	peer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-User-Id") != p.SubjectID || r.Header.Get("X-Organization-Id") != p.OrganizationID {
 			t.Error("actor")
@@ -43,6 +44,9 @@ func TestCopyMemberFilm(t *testing.T) {
 			json.NewEncoder(w).Encode(v)
 		case "/v2/artifacts/" + v.VersionID + "/content":
 			reads++
+			if replaceOnDownload {
+				film.Fixed = "vfa1_" + id()
+			}
 			if r.URL.Query().Get("store_id") != v.StoreID || r.URL.Query().Get("artifact_id") != v.ArtifactID {
 				t.Error("ref")
 			}
@@ -183,6 +187,12 @@ func TestCopyMemberFilm(t *testing.T) {
 	if _, status, _ := g.DownloadVideoMedia(t.Context(), p, film.Project, task, "", version); status != 403 || reads != 2 {
 		t.Fatal("revoked")
 	}
+	revoked, replaceOnDownload = false, true
+	if resp, status, err := g.DownloadVideoMedia(t.Context(), p, film.Project, task, "", version); resp != nil || status != 403 || err == nil || reads != 3 {
+		t.Fatal("film replaced while opening the stream", status, reads)
+	}
+	revoked, replaceOnDownload = true, false
+	film.Fixed = "vfa1_" + v.VersionID
 	reads = 0
 	var dst bytes.Buffer
 	copyFilm := func() error { return g.CopyMemberFilm(t.Context(), p, task, film, &dst) }

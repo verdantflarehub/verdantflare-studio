@@ -80,6 +80,38 @@ func (g *Gateway) PutClientUpload(ctx context.Context, p project.Principal, path
 	return g.transfer(ctx, p, http.MethodPut, path, "", body, length, scope.ProjectID, scope.DraftID)
 }
 
+// A task may be withdrawn or its output replaced while Artifact opens the
+// response. Re-read the same task receipt before exposing the stream.
+func (g *Gateway) downloadTaskMedia(ctx context.Context, p project.Principal, v project.ContentVersion, resolve func() (project.ContentVersion, int, error)) (*http.Response, int, error) {
+	check := func() (int, error) {
+		current, status, err := resolve()
+		if err != nil || status != http.StatusOK {
+			if err == nil || status == http.StatusOK {
+				return http.StatusServiceUnavailable, project.ErrDependency
+			}
+			return status, err
+		}
+		if current.ContentRef != v.ContentRef || current.Source != v.Source || current.SHA256 != v.SHA256 ||
+			current.Size != v.Size || current.MIME != v.MIME || current.CreatedBy != v.CreatedBy {
+			return http.StatusForbidden, project.ErrForbidden
+		}
+		return http.StatusOK, nil
+	}
+	if status, err := check(); err != nil {
+		return nil, status, err
+	}
+	q := url.Values{"store_id": {v.StoreID}, "artifact_id": {v.ArtifactID}}
+	resp, status, err := g.transfer(ctx, p, http.MethodGet, "/v2/artifacts/"+v.VersionID+"/content", q.Encode(), nil, 0, "", "")
+	if err != nil || status != http.StatusOK {
+		return resp, status, err
+	}
+	if status, err := check(); err != nil {
+		resp.Body.Close()
+		return nil, status, err
+	}
+	return resp, status, nil
+}
+
 func (g *Gateway) Transfer(ctx context.Context, p project.Principal, method, path, query string, body io.Reader, length int64) (*http.Response, int, error) {
 	if method == "GET" {
 		if status, err := g.authorizeDownload(ctx, p, path, query); err != nil {
