@@ -40,6 +40,7 @@ func projectH3Start(name string, data, args map[string]any, frame string, failed
 	if failed && code != "submission_unconfirmed" {
 		switch code {
 		case "APP_STOPPED", "PERMISSION_DENIED", "INVALID_ARGUMENT", "UNAVAILABLE", "operator_unavailable",
+			"project_access_denied", "project_unavailable",
 			"frame_mapping_mismatch", "frame_unavailable", "invalid_frame_pair", "first_frame_not_supported",
 			"runtime_not_ready", "runtime_unavailable", "runtime_rejected", "capability_not_supported",
 			"first_frame_canvas_mismatch", "first_frame_requires_image", "invalid_reference":

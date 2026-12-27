@@ -61,8 +61,18 @@ func TestProjectH3Start(t *testing.T) {
 	image["width"] = 1344
 	data["wake_on_task"] = false
 	check("video.preflight", false, false)
-	data["error"] = map[string]any{"code": "APP_STOPPED", "message": "hidden"}
-	if check("video.preflight", true, true)["error"].(map[string]any)["code"] != "APP_STOPPED" {
-		t.Fatal("lost rejection")
+	for _, name := range []string{"video.preflight", "video.create", "video.generate"} {
+		for _, code := range []string{"APP_STOPPED", "project_access_denied", "project_unavailable", "frame_unavailable", "private_failure"} {
+			data["error"] = map[string]any{"code": code, "message": "hidden"}
+			want := code
+			if code == "private_failure" {
+				want = "generation_failed"
+			}
+			result := check(name, true, true)
+			failure, _ := result["error"].(map[string]any)
+			if len(result) != 1 || len(failure) != 1 || failure["code"] != want {
+				t.Fatalf("%s lost rejection %s: %v", name, code, result)
+			}
+		}
 	}
 }
