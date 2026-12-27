@@ -122,6 +122,29 @@ test('speech WAV retries the original Artifact write and registers only the veri
   assert.ok(!calls.some(([name]) => name === 'artifact.write'))
 })
 
+test('history audio pins the task slot and does not default to the personal project', async () => {
+  const { host, run, calls } = fixture()
+  const bytes = new Uint8Array(48)
+  const sha256 = await digest(bytes.buffer)
+  const input = { action:'historyAudio', taskId:task, version:'original', artifact_id:profileID, sha256, size:48 }
+  let reads = 0
+  host.space.lookup = async () => { throw Error('wrong project') }
+  host.preview = async (pid, selected, fixed, sha, selector) => {
+    reads++
+    assert.deepEqual([pid, selected, fixed, sha, selector],
+      ['', task, profileID, sha256, { name:'original.wav', history:true, size:48 }])
+    return new Blob([bytes], {type:'audio/wav'})
+  }
+  assert.deepEqual(await run(input), { url:'data:audio/wav;base64,' + 'A'.repeat(64) })
+  for (const change of [{ project_id:project }, { version:'report' }, { artifact_id:project },
+    { size:43 }, { size:16777217 }, { sha256:'x' }, { url:'https://invalid.example' }])
+    await assert.rejects(run({ ...input, ...change }))
+  assert.equal(reads, 1)
+  assert.equal(calls.length, 0)
+  bytes[0] = 1
+  await assert.rejects(run(input), /INVALID_SPEECH_AUDIO/)
+})
+
 test('speech preview binds revision or output name and rejects corrupted Artifact bytes', async () => {
   const { host, run } = fixture()
   const bytes = new Uint8Array(48)

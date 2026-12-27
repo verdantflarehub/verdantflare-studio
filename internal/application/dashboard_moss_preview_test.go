@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/verdantflarehub/verdantflare-studio/internal/dashboard"
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
@@ -14,6 +18,116 @@ type previewFixture struct {
 	*mediaUploadGateway
 	after func()
 	calls int
+}
+
+type historyFixture struct {
+	*previewFixture
+	task, name string
+}
+
+func (f *historyFixture) SpeechPreview(_ context.Context, p project.Principal, pid, task, revision, voice, name, id, sha string) ([]byte, string, error) {
+	if !p.Valid() || pid != f.in.Source.ProjectID || task != f.task || revision != "" || voice != "" ||
+		name != f.name || id != "vfa1_"+f.u.VersionID || sha != f.in.SHA256 {
+		f.t.Fatal("history did not bind the original task and project")
+	}
+	f.calls++
+	return make([]byte, 48), "audio/wav", nil
+}
+
+func TestSpeechHistoryPreview(t *testing.T) {
+	for _, state := range []string{"original", "editing", "project", "voice", "legacy", "noGrant", "missing", "duplicate", "changed", "mismatch", "revoked"} {
+		t.Run(state, func(t *testing.T) {
+			f, _, source, stub, _ := uploadFixture(t)
+			task, pid := uuid.Must(uuid.NewV7()).String(), uuid.Must(uuid.NewV7()).String()
+			name := "editing.wav"
+			if state == "original" {
+				name = "original.wav"
+			}
+			stub.in.Source = project.Source{ProjectID: pid}
+			b := &source.binding
+			b.AppID, b.Declaration.AppID = "speech-mcp", "speech-mcp"
+			b.Grants = []string{"artifact.read", "speech.creation", "app.request"}
+			if state == "noGrant" {
+				b.Grants = b.Grants[:2]
+			}
+			b.Declaration.Dashboard.OptionalCapabilities = []string{"speech.creation", "app.request"}
+			path := "/api/tasks/" + task
+			b.Rules = []dashboard.Rule{{Method: "GET", Path: path, UpstreamPath: path}}
+			b.Backend = &dashboard.Backend{
+				Origin: "http://sample.verdantflare-app.svc.cluster.local:8080", TokenEnv: "STUDIO_APP_SAMPLE_TOKEN",
+				DeclarationPath: "/internal/dashboard/declaration", IndexPath: "/internal/dashboard/index",
+				AssetPath: "/internal/dashboard/assets/", AssetPrefix: "dashboard/",
+			}
+			ctx, actor, _ := f.service.begin(t.Context(), "test-session")
+			launch, err := f.service.resolver.Open(ctx, actor, f.installation.InstallationID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := &historyFixture{&previewFixture{mediaUploadGateway: &mediaUploadGateway{stub, "wrongSpace"}}, task, name}
+			fixed := "vfa1_" + stub.u.VersionID
+			checks := 0
+			f.service.source.SetCredentialReader(func(string) string { return strings.Repeat("x", 32) })
+			f.service.source.SetHTTPClient(&http.Client{Transport: dashboardIdentityTransport(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path != path || r.Method != "GET" || r.Header.Get("X-User-Id") != actor.UserID {
+					t.Fatal("invalid history lookup")
+				}
+				checks++
+				status := 200
+				projectID := pid
+				if checks == 2 && state == "revoked" {
+					status = 403
+				}
+				if checks == 2 && state == "changed" {
+					projectID = uuid.Must(uuid.NewV7()).String()
+				}
+				slot := map[string]any{"name": name, "artifact_id": fixed, "mime": "audio/wav", "size": 48, "sha256": stub.in.SHA256}
+				slots := []any{slot}
+				if state == "missing" {
+					slots = nil
+				}
+				if state == "duplicate" {
+					slots = append(slots, slot)
+				}
+				if state == "mismatch" {
+					slot["size"] = 47
+				}
+				body, _ := json.Marshal(map[string]any{"task_id": task, "task": map[string]any{"task_id": task, "project_id": projectID, "status": "succeeded", "outputs": slots}})
+				return &http.Response{StatusCode: status, Body: io.NopCloser(bytes.NewReader(body)), Header: http.Header{"Content-Type": {"application/json"}}, Request: r}, nil
+			})})
+			sel := map[string]any{"history": true, "name": name, "size": 48}
+			req := map[string]any{"speech": sel, "artifact_id": fixed, "task_id": task, "sha256": stub.in.SHA256}
+			if state == "project" {
+				req["project_id"] = pid
+			}
+			if state == "legacy" {
+				req["artifact_id"] = stub.u.VersionID
+			}
+			if state == "voice" {
+				sel["voice_id"] = "v-" + task
+			}
+			raw, _ := json.Marshal(req)
+			data, mime, out := f.service.PreviewReference(ctx, "test-session", launch.DashboardSessionID, bytes.NewReader(raw), g)
+			switch state {
+			case "original", "editing":
+				if out.Status == 200 && len(data) == 48 && mime == "audio/wav" && g.calls == 1 && checks == 2 {
+					return
+				}
+			case "revoked", "changed":
+				if out.Status == 403 && data == nil && g.calls == 1 && checks == 2 {
+					return
+				}
+			case "missing", "duplicate", "mismatch":
+				if out.Status == 403 && data == nil && g.calls == 0 && checks == 1 {
+					return
+				}
+			default:
+				if out.Status >= 400 && data == nil && g.calls == 0 && checks == 0 {
+					return
+				}
+			}
+			t.Fatal(out.Status, checks, g.calls)
+		})
+	}
 }
 
 func (f *previewFixture) MossPreview(_ context.Context, p project.Principal, pid, task, id, sha string) ([]byte, string, error) {

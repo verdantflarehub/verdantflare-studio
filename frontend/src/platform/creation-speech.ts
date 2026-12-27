@@ -4,7 +4,8 @@ import { fields, record, selected, type Row } from './creation-request.ts'
 import type { creationSpaceClient } from './creation-space'
 import type { AppContext } from '../app-dashboard/types'
 
-export type SpeechPreview = { revision_id: string; voice_id: string } | { name: string }
+export type SpeechPreview = { revision_id: string; voice_id: string } | { name: string } |
+  { name: string; history: true; size: number }
 type Host = {
   space: ReturnType<typeof creationSpaceClient>
   context: AppContext
@@ -166,6 +167,14 @@ export async function runSpeechCreation(value: unknown, host: Host) {
     return host.pickedAudio.delete(String(input.handle))
   }
   if (action === 'import') return importAudio(input, host)
+  if (action === 'historyAudio') {
+    fields(input, ['action', 'taskId', 'version', 'artifact_id', 'sha256', 'size'])
+    const name = selected(input.version, ['original', 'editing']) + '.wav'
+    const size = input.size
+    if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 44 || size > 16 * 1024 * 1024)
+      throw Error('INVALID_SPEECH_AUDIO')
+    return audio(host, '', id(input.taskId), { ...input, mime: 'audio/wav' }, { name, history: true, size })
+  }
   const space = await host.space.lookup()
   if (action === 'catalog') {
     fields(input, ['action'])
