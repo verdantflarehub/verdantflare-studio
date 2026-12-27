@@ -32,6 +32,11 @@ func compactMediaKey(key string) string {
 
 func transportField(key string) bool {
 	switch compactMediaKey(key) {
+	case "inputstream", "outputstream", "filestream", "bytestream", "mediastream", "audiostream", "videostream", "imagestream",
+		"chunkdata", "uploadchunk", "downloadchunk", "chunkbytes", "chunkb64",
+		"audiobytes", "videobytes", "imagebytes", "filebytes", "mediabytes", "rawbytes", "contentbytes",
+		"audiob64", "videob64", "imageb64", "fileb64", "mediab64", "rawb64", "contentb64":
+		return true
 	case "content", "contentref", "sourcecontentref", "cref", "contentpath", "base64", "datab64", "bytes", "data",
 		"chunks", "chunk", "chunkindex", "chunksize", "chunkoffset", "chunkcount", "uploadid", "importid",
 		"original", "returnoriginal", "includeoriginal", "file", "filename", "url", "uri", "path", "dataurl",
@@ -39,6 +44,51 @@ func transportField(key string) bool {
 		return true
 	}
 	return strings.HasSuffix(key, "_url") || strings.HasSuffix(key, "_uri") || strings.HasSuffix(key, "_path") || strings.HasSuffix(key, "base64") || strings.HasSuffix(key, "_b64") || strings.HasSuffix(key, "_bytes")
+}
+
+// Check all schema branches. Version selection, revocation and the WAV
+// basename are operation-specific root arguments, never nested options.
+func mediaTransportSchemaSafe(name string, value any, depth int) bool {
+	if depth > 64 {
+		return false
+	}
+	switch node := value.(type) {
+	case map[string]any:
+		props, _ := node["properties"].(map[string]any)
+		for key, spec := range props {
+			if depth == 0 && (name == "image.result" && key == "original" ||
+				name == "image.import_delete" && key == "import_id" ||
+				name == "music.audio.bind" && key == "filename") {
+				continue
+			}
+			key = strings.ToLower(key)
+			if transportField(key) || !validMusicSchemaField(name, key, spec) {
+				return false
+			}
+		}
+		for _, child := range node {
+			if !mediaTransportSchemaSafe(name, child, depth+1) {
+				return false
+			}
+		}
+	case []any:
+		for _, child := range node {
+			if !mediaTransportSchemaSafe(name, child, depth+1) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func fixedVisualDefinition(t ToolDefinition) bool {
+	domain, _, _ := strings.Cut(t.Name, ".")
+	switch domain {
+	case "image", "imagegen", "imageedit", "imagemoss", "imagesr", "facefusion",
+		"video", "videoh3", "h3charswap", "h3motion", "videolipsync":
+		return mediaTransportSchemaSafe(t.Name, t.InputSchema, 0)
+	}
+	return true
 }
 
 func mediaIDFields(key string, music bool) (single, many bool) {

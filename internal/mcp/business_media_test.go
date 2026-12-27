@@ -67,6 +67,23 @@ func TestMusic3LegacyRegistration(t *testing.T) {
 	}
 }
 
+func TestBusinessMediaTransportSchema(t *testing.T) {
+	for _, name := range []string{"image.create", "video.generate", "videoh3.generate", "music.generate"} {
+		for _, key := range []string{"audioBytes", "output_stream", "inputStream", "chunkData", "content_base64", "url"} {
+			props := map[string]any{key: map[string]any{"type": "string"}}
+			schema := map[string]any{"oneOf": []any{map[string]any{"properties": props}}}
+			tool := ToolDefinition{Name: name, InputSchema: schema}
+			tools := []ToolDefinition{tool}
+			if fixedBusinessDefinition(tool) || len(SiteTools(tools)) != 0 {
+				t.Fatal("unsafe tool advertised", name, key)
+			}
+			if _, _, _, err := UnwrapInvocation([]ToolDefinition{tool}, map[string]any{"name": name, "arguments": map[string]any{}}); err == nil {
+				t.Fatal("unsafe tool callable", name, key)
+			}
+		}
+	}
+}
+
 func TestBusinessMediaAdmission(t *testing.T) {
 	worldMediaTestEnv(t)
 	var hits atomic.Int32
@@ -118,6 +135,7 @@ func TestBusinessMediaAdmission(t *testing.T) {
 		t.Fatal("incomplete directory", len(tools))
 	}
 	fields := []string{"content_base64", "source_url", "data_b64", "audio_wav_base64", "chunk_index", "bytes", "file_path", "content_ref", "return_wav_base64", "original", "upload_id", "dataUrl", "artifact_ids"}
+	fields = append(fields, "input_stream", "outputStream", "audioBytes", "video-bytes", "imageB64", "raw_b64", "chunkData", "chunk-data", "uploadChunk", "fileStream")
 	var verified, proxy, dynamic int
 	for _, tool := range tools {
 		name := tool.Name
@@ -468,6 +486,7 @@ func TestBusinessMediaReplies(t *testing.T) {
 		peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			data := map[string]any{"task_id": "one", "artifact_id": fixed, "extras": []any{map[string]any{
 				"content_base64": "private", "dataUrl": "private", "file_path": "private", "chunk_index": "private",
+				"audioBytes": "private", "input_stream": "private", "chunkData": "private",
 				"artifact_id": "art_private", "payload": "data:audio/wav;base64,private", "content_ref": map[string]string{"version_id": "private"},
 			}}}
 			var call struct{ Params struct{ Name string } }
@@ -490,7 +509,7 @@ func TestBusinessMediaReplies(t *testing.T) {
 				data["stage_outputs"] = map[string]string{"generation": "art_private"}
 			}
 			if failed {
-				data = map[string]any{"error": map[string]any{"code": "invalid", "audio_url": "private", "chunk": "private", "data": "private"}}
+				data = map[string]any{"error": map[string]any{"code": "invalid", "audio_url": "private", "chunk": "private", "data": "private", "outputStream": "private", "imageB64": "private"}}
 			}
 			json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": r.Header.Get("X-Request-Id"), "result": map[string]any{"structuredContent": data, "isError": failed,
 				"_meta": map[string]any{"secret": "private"}, "content": []any{map[string]any{"type": "text", "text": "private"}, map[string]any{"type": "audio", "data": "private"}}}})

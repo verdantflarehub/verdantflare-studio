@@ -120,7 +120,7 @@ func NewDesktopVideo(g *Gateway, c *desktopconnection.CredentialConsumer, policy
 	}
 	d := &DesktopVideo{g, c, policy, map[string]ToolDefinition{}, map[string]*jsonschema.Schema{}}
 	for _, tool := range tools {
-		if !videoToolAllowed(tool.Name) {
+		if !videoToolAllowed(tool.Name) || !fixedVisualDefinition(tool) {
 			continue
 		}
 		compiler := desktopSchemaCompiler()

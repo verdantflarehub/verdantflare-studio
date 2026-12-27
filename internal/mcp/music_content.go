@@ -36,49 +36,27 @@ func musicTool(name string) bool {
 	return !strings.HasPrefix(name, "speech.") && audioToolAllowed(name)
 }
 
-// Check alternate schema branches too, even if the caller omits the flag.
-func musicSchemaSafe(node any, depth int) bool {
-	if depth > 64 {
-		return false
-	}
-	switch v := node.(type) {
-	case map[string]any:
-		props, _ := v["properties"].(map[string]any)
-		for field, spec := range props {
-			key := strings.ToLower(field)
-			if transportField(key) {
-				return false
-			}
-			single, many := mediaIDFields(key, true)
-			if single && !operatorArtifactSchema(spec) {
-				return false
-			}
-			if many {
-				array, _ := spec.(map[string]any)
-				if array["type"] != "array" || !operatorArtifactSchema(array["items"]) {
-					return false
-				}
-			}
+func validMusicSchemaField(name, key string, spec any) bool {
+	switch name {
+	case "music.audio.bind", "music3.generate", "acestep.generate", "uvr5.separate", "rvc.convert", "yue2.generate":
+		single, many := mediaIDFields(key, true)
+		if single {
+			return operatorArtifactSchema(spec)
 		}
-		for _, child := range v {
-			if !musicSchemaSafe(child, depth+1) {
-				return false
-			}
-		}
-	case []any:
-		for _, child := range v {
-			if !musicSchemaSafe(child, depth+1) {
-				return false
-			}
+		if many {
+			array, _ := spec.(map[string]any)
+			return array["type"] == "array" && operatorArtifactSchema(array["items"])
 		}
 	}
 	return true
 }
 
 func fixedMusicDefinition(tool ToolDefinition) bool {
-	switch tool.Name {
-	case "music3.generate", "acestep.generate", "uvr5.separate", "rvc.convert", "yue2.generate":
-		return musicSchemaSafe(tool.InputSchema, 0)
+	if !musicTool(tool.Name) {
+		return true
+	}
+	if !mediaTransportSchemaSafe(tool.Name, tool.InputSchema, 0) {
+		return false
 	}
 	// Older registrations returned a native track even for a fixed WAV input.
 	if tool.Name != "music.audio.bind" {
@@ -96,7 +74,7 @@ func fixedMusicDefinition(tool ToolDefinition) bool {
 		}
 	}
 	source, _ := fields["source"].(map[string]any)
-	return source["type"] == "object" && operatorArtifactSchema(fields["artifact_id"]) && musicSchemaSafe(source, 0)
+	return source["type"] == "object" && operatorArtifactSchema(fields["artifact_id"])
 }
 
 // Music's project_audio accepts service identifiers as well as UUIDs.

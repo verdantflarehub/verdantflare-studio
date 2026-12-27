@@ -125,7 +125,7 @@ func NewDesktopImage(g *Gateway, c *desktopconnection.CredentialConsumer, p Desk
 	}
 	d := &DesktopImage{g, c, p, map[string]ToolDefinition{}, map[string]*jsonschema.Schema{}}
 	for _, tool := range tools {
-		if !fixedImageDefinition(tool) {
+		if !fixedImageDefinition(tool) || !fixedVisualDefinition(tool) {
 			continue
 		}
 		compiler := jsonschema.NewCompiler()
