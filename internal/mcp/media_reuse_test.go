@@ -343,23 +343,29 @@ func TestMediaDesktopAndGateway(t *testing.T) {
 		t.Fatal("missing directory consumed data", st, staleErr)
 	}
 	denied.Store(true)
-	if _, status, err := g.PutClientUpload(ctx, auth().Principal(), web.ContentPath, unread, int64(len(webData))); status != 403 || err == nil || unread.Len() != len(webData) {
+	active := func() error { return nil }
+	if _, status, err := g.PutClientUpload(ctx, auth().Principal(), web.ContentPath, unread, int64(len(webData)), active); status != 403 || err == nil || unread.Len() != len(webData) {
 		t.Fatal("revoked project PUT", status, err)
 	}
 	denied.Store(false)
-	if _, status, err := g.PutClientUpload(ctx, auth().Principal(), web.ContentPath, unread, int64(len(webData)+1)); status != 400 || err == nil || unread.Len() != len(webData) {
+	if _, status, err := g.PutClientUpload(ctx, auth().Principal(), web.ContentPath, unread, int64(len(webData)+1), active); status != 400 || err == nil || unread.Len() != len(webData) {
 		t.Fatal("wrong upload length", status, err)
 	}
 	otherOwner := auth().Principal()
 	otherOwner.SubjectID = desktopArtifactID()
-	if _, status, err := g.PutClientUpload(ctx, otherOwner, web.ContentPath, unread, int64(len(webData))); status != 404 || err == nil || unread.Len() != len(webData) {
+	if _, status, err := g.PutClientUpload(ctx, otherOwner, web.ContentPath, unread, int64(len(webData)), active); status != 404 || err == nil || unread.Len() != len(webData) {
 		t.Fatal("wrong owner", status, err)
 	}
-	resp, code, err := g.PutClientUpload(ctx, auth().Principal(), web.ContentPath, unread, int64(len(webData)))
-	if resp != nil {
-		resp.Body.Close()
+	for _, tc := range []struct {
+		status int
+		check  func() error
+	}{{403, nil}, {403, func() error { return project.ErrForbidden }}, {503, func() error { return project.ErrDependency }}} {
+		if _, status, err := g.PutClientUpload(ctx, auth().Principal(), web.ContentPath, unread, int64(len(webData)), tc.check); status != tc.status || err == nil || unread.Len() != len(webData) {
+			t.Fatal("session changed before PUT", status, err)
+		}
 	}
-	if err != nil || code != 200 {
+	receipt, code, err := g.PutClientUpload(ctx, auth().Principal(), web.ContentPath, unread, int64(len(webData)), active)
+	if err != nil || code != 200 || len(receipt) == 0 {
 		t.Fatal("web PUT", code, err)
 	}
 	if recovered := webCall(webWrite); recovered.Status != "ready" || recovered.UploadID != web.UploadID {
@@ -524,16 +530,21 @@ func TestDraftMediaGateway(t *testing.T) {
 		}
 		t.Fatal("unscoped upload replay", status)
 	}
-	if _, status, err := g.PutClientUpload(ctx, p, u.ContentPath, body, int64(len(data))); status != 403 || err == nil || body.Len() != len(data) {
+	if _, status, err := g.PutClientUpload(ctx, p, u.ContentPath, body, int64(len(data)), func() error { return nil }); status != 403 || err == nil || body.Len() != len(data) {
 		t.Fatal("revoked draft PUT", status, err)
 	}
 	denied.Store(false)
-	resp, status, err := g.PutClientUpload(ctx, p, u.ContentPath, body, int64(len(data)))
-	if resp != nil {
-		resp.Body.Close()
+	checks := 0
+	recheck := func() error {
+		checks++
+		if checks == 2 {
+			return project.ErrForbidden
+		}
+		return nil
 	}
-	if err != nil || status != 200 {
-		t.Fatal("put", status, err)
+	receipt, status, err := g.PutClientUpload(ctx, p, u.ContentPath, body, int64(len(data)), recheck)
+	if err != project.ErrForbidden || status != 403 || receipt != nil || checks != 2 {
+		t.Fatal("draft session changed after PUT", status, err)
 	}
 	if v := call("artifact.write", write); v.Status != "ready" || v.UploadID != u.UploadID {
 		t.Fatal(v)
@@ -561,7 +572,7 @@ func TestDraftMediaGateway(t *testing.T) {
 	download := call("artifact.read", read)
 	path, query, _ := strings.Cut(download.ContentPath, "?")
 	checked := false
-	resp, status, err = g.OpenClientDownload(ctx, p, path, query, 1<<20, func() error { checked = true; return nil })
+	resp, status, err := g.OpenClientDownload(ctx, p, path, query, 1<<20, func() error { checked = true; return nil })
 	if err != nil || status != 200 {
 		t.Fatal("download", status, err)
 	}

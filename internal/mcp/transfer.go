@@ -45,8 +45,8 @@ func TransferScope(method, path, query string) (string, error) {
 
 // PutClientUpload handles the public Studio binary route. The path contains
 // only a reservation ID. Resolve it as the verified owner before streaming.
-func (g *Gateway) PutClientUpload(ctx context.Context, p project.Principal, path string, body io.Reader, length int64) (*http.Response, int, error) {
-	if !p.Valid() {
+func (g *Gateway) PutClientUpload(ctx context.Context, p project.Principal, path string, body io.Reader, length int64, recheck func() error) ([]byte, int, error) {
+	if !p.Valid() || recheck == nil {
 		return nil, 403, project.ErrForbidden
 	}
 	if _, err := TransferScope(http.MethodPut, path, ""); err != nil || body == nil || length < 0 {
@@ -70,14 +70,42 @@ func (g *Gateway) PutClientUpload(ctx context.Context, p project.Principal, path
 	if scope.Size != length {
 		return nil, 400, project.ErrInvalid
 	}
-	if scope.DraftID != "" {
-		if status, err := g.checkDraftMedia(ctx, p, project.Access{WorldDraftID: scope.DraftID}, nil); err != nil {
-			return nil, status, err
+	authorize := func() (int, error) {
+		if scope.DraftID != "" {
+			if status, err := g.checkDraftMedia(ctx, p, project.Access{WorldDraftID: scope.DraftID}, nil); err != nil {
+				return status, err
+			}
+		} else if _, status, err := g.writableProject(ctx, p, scope.ProjectID); err != nil {
+			return status, err
 		}
-	} else if _, status, err := g.writableProject(ctx, p, scope.ProjectID); err != nil {
+		if err := recheck(); err != nil {
+			if errors.Is(err, project.ErrForbidden) {
+				return http.StatusForbidden, err
+			}
+			return http.StatusServiceUnavailable, err
+		}
+		return http.StatusOK, nil
+	}
+	if status, err := authorize(); err != nil {
 		return nil, status, err
 	}
-	return g.transfer(ctx, p, http.MethodPut, path, "", body, length, scope.ProjectID, scope.DraftID)
+	resp, status, err := g.transfer(ctx, p, http.MethodPut, path, "", body, length, scope.ProjectID, scope.DraftID)
+	if err != nil {
+		return nil, status, err
+	}
+	defer resp.Body.Close()
+	if status != http.StatusOK {
+		return nil, status, project.ErrDependency
+	}
+	// Only buffer the small receipt. The media itself streams to Artifact.
+	receipt, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
+	if err != nil || len(receipt) > 4096 {
+		return nil, http.StatusBadGateway, project.ErrDependency
+	}
+	if status, err := authorize(); err != nil {
+		return nil, status, err
+	}
+	return receipt, http.StatusOK, nil
 }
 
 // A task may be withdrawn or its output replaced while Artifact opens the

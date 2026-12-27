@@ -95,16 +95,18 @@ func (s *Server) artifactTransfer(c *gin.Context) {
 		return
 	}
 	var response *http.Response
+	var receipt []byte
 	var status int
+	recheck := func() error { return s.recheckArtifactIdentity(c, p) }
 	if r.Method == "PUT" {
-		response, status, err = gateway.PutClientUpload(r.Context(), p, r.URL.Path, http.MaxBytesReader(c.Writer, r.Body, maxSize), r.ContentLength)
+		receipt, status, err = gateway.PutClientUpload(r.Context(), p, r.URL.Path, http.MaxBytesReader(c.Writer, r.Body, maxSize), r.ContentLength, recheck)
 	} else {
-		response, status, err = gateway.OpenClientDownload(r.Context(), p, r.URL.Path, r.URL.RawQuery, maxSize, func() error { return s.recheckArtifactIdentity(c, p) })
+		response, status, err = gateway.OpenClientDownload(r.Context(), p, r.URL.Path, r.URL.RawQuery, maxSize, recheck)
 	}
 	if response != nil {
 		defer response.Body.Close()
 	}
-	if err != nil || response == nil || status != 200 {
+	if err != nil || status != 200 || r.Method != "PUT" && response == nil {
 		// Do not forward arbitrary downstream bodies or headers on rejection.
 		code := "DEPENDENCY_UNAVAILABLE"
 		switch status {
@@ -125,11 +127,7 @@ func (s *Server) artifactTransfer(c *gin.Context) {
 		return
 	}
 	if r.Method == "PUT" {
-		b, err := io.ReadAll(io.LimitReader(response.Body, 4097))
-		if err != nil || len(b) > 4096 {
-			fail(502, "DEPENDENCY_UNAVAILABLE")
-			return
-		}
+		b := receipt
 		var upload struct {
 			UploadID    string `json:"upload_id"`
 			VersionID   string `json:"version_id"`
