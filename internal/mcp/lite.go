@@ -257,7 +257,7 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 	if !validProductionArguments(name, inner) || !validWorldMediaArguments(name, inner) || !validSpeechArguments(name, inner) ||
 		!validImageArguments(name, inner) || !validVideoArguments(name, inner) ||
 		!validMusicArguments(name, inner) || !validPhotoArguments(name, inner) ||
-		publicTelaTool(name) && !validTelaArguments(name, inner) {
+		!validTelaInvocation(name, inner) {
 		return "", nil, nil, ErrInvalidMediaArguments
 	}
 	if preset, present := args["preset"]; present {

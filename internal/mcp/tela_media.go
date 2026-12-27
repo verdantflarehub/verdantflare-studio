@@ -72,6 +72,17 @@ func telaDefinition(tool ToolDefinition) ToolDefinition {
 	return tool
 }
 
+// Dynamic calls must validate the quoted operation before returning its
+// arguments. Dispatch separately checks the route owner and project scope.
+func validTelaInvocation(name string, args map[string]any) bool {
+	if name == "tela.budget" {
+		target, _ := args["tool"].(string)
+		input, _ := args["arguments"].(map[string]any)
+		return len(args) == 2 && publicTelaTool(target) && input != nil && validTelaArguments(target, input)
+	}
+	return !publicTelaTool(name) || validTelaArguments(name, args)
+}
+
 // Independently of the installed schema, do not forward native handles,
 // transport fields, or nested values to an older operator.
 func validTelaArguments(name string, args map[string]any) bool {
@@ -94,7 +105,7 @@ func validTelaArguments(name string, args map[string]any) bool {
 		}
 		switch field {
 		case "idempotency_key", "request_id", "parent_task_id", "example", "revision", "version", "prompt", "mode":
-			if !isString {
+			if !isString || !validBusinessValue(text, "tela", field) {
 				return false
 			}
 		case "width", "height", "seed", "seconds", "denoise", "window_frames":
