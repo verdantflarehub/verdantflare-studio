@@ -25,7 +25,10 @@ func validBusinessMedia(args map[string]any, domain string) bool {
 	return validBusinessValue(value, domain, "")
 }
 
-var inlineMedia = regexp.MustCompile(`(?i)data:[^,\s]*;\s*base64\s*,`)
+// Media data URIs can carry percent-encoded bytes without a base64 marker.
+const inlineMediaPattern = `data:\s*(?:(?:(?:audio|image|video)/[^,;\s]+|application/octet-stream)\s*(?:;[^,]*)?|[^,\s]*;\s*base64\s*),`
+
+var inlineMedia = regexp.MustCompile(`(?i)` + inlineMediaPattern)
 
 // Compare reserved names only. Never rewrite the user's keys before forwarding.
 func compactMediaKey(key string) string {

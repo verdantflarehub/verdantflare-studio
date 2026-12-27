@@ -154,11 +154,11 @@ func validSpeechArguments(name string, args map[string]any) bool {
 	return validSpeechValues(args)
 }
 
-var speechMediaURI = regexp.MustCompile(`(?i)data:\s*(?:audio|image|video)/[^,\s]+,`)
-
 func validSpeechText(text string, dialogue bool) bool {
-	return !inlineMedia.MatchString(text) && !speechMediaURI.MatchString(text) &&
-		(dialogue || !imageTransport.MatchString(text))
+	if dialogue {
+		return !inlineMedia.MatchString(text)
+	}
+	return !imageTransport.MatchString(text)
 }
 
 func validSpeechValues(args map[string]any) bool {

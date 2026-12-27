@@ -139,9 +139,41 @@ func videoReadResult(name string, args map[string]any, projectID string, raw jso
 	if reply.IsError && data["error"] == nil {
 		data["error"] = map[string]any{"code": "video_error"}
 	}
+	if !cleanVideoReceipt(data) {
+		return nil, false
+	}
 	text, _ := json.Marshal(data)
 	out, err := json.Marshal(map[string]any{"structuredContent": data, "content": []any{map[string]string{"type": "text", "text": string(text)}}, "isError": reply.IsError})
 	return out, err == nil
+}
+
+// Only presentation fields are dispensable. Never detach a task from its
+// project or submission key to turn a malformed receipt into a success.
+func cleanVideoReceipt(data map[string]any) bool {
+	for key, value := range data {
+		switch v := value.(type) {
+		case string:
+			if imageTransport.MatchString(v) {
+				switch key {
+				case "title", "label", "delivery", "collection", "video_codec":
+					delete(data, key)
+				default:
+					return false
+				}
+			}
+		case map[string]any:
+			if !cleanVideoReceipt(v) {
+				return false
+			}
+		case []any:
+			for _, item := range v {
+				if row, ok := item.(map[string]any); !ok || !cleanVideoReceipt(row) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // Legacy status replies can report progress without identifying the task.

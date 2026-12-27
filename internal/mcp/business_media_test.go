@@ -195,6 +195,19 @@ func TestBusinessMediaTransportSchema(t *testing.T) {
 	}
 }
 
+func TestBusinessInlineMedia(t *testing.T) {
+	for _, uri := range []string{"data:audio/wav,%41", "DATA:Image/png; charset=utf-8,%41", "data:video/mp4,%41", "data:application/octet-stream,%41", "data:;base64,QQ=="} {
+		for domain, field := range map[string]string{"music": "lyrics", "video": "prompt", "image": "title"} {
+			if validBusinessValue("example "+uri, domain, field) || !imageTransport.MatchString(uri) {
+				t.Fatal(domain, field, uri)
+			}
+		}
+	}
+	if !validBusinessValue("visit https://example.invalid", "video", "prompt") {
+		t.Fatal("ordinary prompt")
+	}
+}
+
 func TestBusinessMediaAdmission(t *testing.T) {
 	worldMediaTestEnv(t)
 	var hits atomic.Int32

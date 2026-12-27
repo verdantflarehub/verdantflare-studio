@@ -42,7 +42,7 @@ func schemaStringSet(value any, names ...string) bool {
 	return true
 }
 
-var imageTransport = regexp.MustCompile(`(?i)(?:https?|file|ftp|blob)://|data:[^,]*;base64,`)
+var imageTransport = regexp.MustCompile(`(?i)(?:https?|file|ftp|blob)://|data:[^,]*;base64,|` + inlineMediaPattern)
 
 func validImageArguments(name string, args map[string]any) bool {
 	domain, _, _ := strings.Cut(name, ".")

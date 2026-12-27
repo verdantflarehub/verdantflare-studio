@@ -136,6 +136,30 @@ func TestVideoMediaBoundaries(t *testing.T) {
 	}
 }
 
+func TestVideoReceiptText(t *testing.T) {
+	row := map[string]any{
+		"task_id": "one", "status": "running", "title": "https://example.invalid/private",
+		"collection": "data:video/mp4,private", "delivery": "file:///private",
+		"parameters": map[string]any{"label": "data:image/png,private"},
+		"media":      map[string]any{"video_codec": "blob://private"},
+	}
+	read := func() (json.RawMessage, bool) {
+		raw, _ := json.Marshal(map[string]any{"structuredContent": map[string]any{"tasks": []any{row}}})
+		return videoReadResult("video.list", nil, "", raw)
+	}
+	out, ok := read()
+	if !ok || strings.Contains(string(out), "private") || strings.Count(string(out), "running") != 2 {
+		t.Fatal(string(out))
+	}
+	for _, key := range []string{"project_id", "idempotency_key", "request_id", "task_id"} {
+		row[key] = "data:audio/wav,%41"
+		if _, ok := read(); ok {
+			t.Fatal(key)
+		}
+		delete(row, key)
+	}
+}
+
 func TestVideoPairedFiles(t *testing.T) {
 	pid, film, aux := desktopArtifactID(), "vfa1_"+desktopArtifactID(), "vfa1_"+desktopArtifactID()
 	for _, tc := range []struct{ prefix, role, preview string }{
