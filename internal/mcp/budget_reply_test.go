@@ -25,9 +25,13 @@ func TestPublicBudgetReply(t *testing.T) {
 
 func TestBudgetReplyFor(t *testing.T) {
 	const target = "image.create"
-	q := map[string]any{"tool": target, "points": nil, "basis": map[string]any{"count": 1}}
+	q := budgetTestResult(target)["structuredContent"].(map[string]any)
 	block := func(text string) []any { return []any{map[string]any{"type": "text", "text": text}} }
-	const same = `{"points":null,"basis":{"count":1},"tool":"image.create"}`
+	encoded, _ := json.Marshal(q)
+	same := string(encoded)
+	q2 := budgetTestResult(target)["structuredContent"].(map[string]any)
+	q2["points"] = "5"
+	changed, _ := json.Marshal(q2)
 	for _, tc := range []struct {
 		name   string
 		result map[string]any
@@ -36,7 +40,7 @@ func TestBudgetReplyFor(t *testing.T) {
 		{"both", map[string]any{"structuredContent": q, "content": block(same)}, true},
 		{"text", map[string]any{"content": block(same)}, true},
 		{"wrong target", map[string]any{"structuredContent": map[string]any{"tool": "image.edit"}}, false},
-		{"different cost", map[string]any{"structuredContent": q, "content": block(`{"tool":"image.create","points":"5","basis":{"count":1}}`)}, false},
+		{"different cost", map[string]any{"structuredContent": q, "content": block(string(changed))}, false},
 		{"empty", map[string]any{"content": []any{}}, false},
 		{"business error", map[string]any{"isError": true, "content": block("denied")}, true},
 		{"private error", map[string]any{"isError": true, "content": block(`{"token":"private"}`)}, false},
@@ -75,4 +79,39 @@ func TestDirectOperatorBudgetReply(t *testing.T) {
 	check(direct, false)
 	delete(direct, "content")
 	check(direct, false)
+}
+
+func TestBudgetQuoteContract(t *testing.T) {
+	const target = "speech.create"
+	priced := map[string]any{"source": "voice", "unit": "credits", "amount": "0.00"}
+	missing := map[string]any{"source": "other", "unit": nil, "amount": nil}
+	for _, tc := range []struct {
+		name   string
+		fields map[string]any
+		want   bool
+	}{
+		{"zero", map[string]any{"status": "estimated", "items": []any{priced}}, true},
+		{"mixed", map[string]any{"status": "partial", "items": []any{priced, missing}, "reason": "no rate"}, true},
+		{"unknown", map[string]any{"status": "unknown", "items": []any{missing}, "reason": "no rate"}, true},
+		{"partial without reason", map[string]any{"status": "partial", "items": []any{priced, missing}}, false},
+		{"unknown counted as free", map[string]any{"items": []any{missing}}, false},
+		{"estimate without unit", map[string]any{"status": "estimated", "items": []any{map[string]any{"source": "x", "unit": nil, "amount": "1"}}}, false},
+		{"missing amount", map[string]any{"status": "unknown", "items": []any{map[string]any{"source": "x", "unit": nil, "other": nil}}, "reason": "no rate"}, false},
+		{"bad timestamp", map[string]any{"estimated_at": "today"}, false},
+		{"invalid points", map[string]any{"points": "-1"}, false},
+		{"invalid count", map[string]any{"basis": map[string]any{"count": true}}, false},
+		{"extra field", map[string]any{"budget_limit": "1"}, false},
+	} {
+		q := budgetTestResult(target)["structuredContent"].(map[string]any)
+		for key, val := range tc.fields {
+			q[key] = val
+		}
+		text, _ := json.Marshal(q)
+		for _, result := range []any{q, map[string]any{"data": q}, map[string]any{"structuredContent": q, "content": []any{map[string]any{"type": "text", "text": string(text)}}}} {
+			b, _ := json.Marshal(map[string]any{"result": result})
+			if BudgetReplyFor(b, target) != tc.want {
+				t.Error(tc.name)
+			}
+		}
+	}
 }

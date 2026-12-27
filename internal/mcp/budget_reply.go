@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/strictjson"
 )
@@ -50,15 +52,7 @@ func budgetResultFor(result map[string]any, target string) bool {
 	// Independent operators return the seven quote fields directly in
 	// JSON-RPC result. Never treat a mixed envelope as a direct quote.
 	if _, direct := result["tool"]; direct {
-		if result["tool"] != target || len(result) != 7 {
-			return false
-		}
-		for _, key := range []string{"estimated_at", "basis", "status", "items", "reason", "points"} {
-			if _, present := result[key]; !present {
-				return false
-			}
-		}
-		return true
+		return validBudgetQuote(result, target)
 	}
 	for _, key := range []string{"structuredContent", "data"} {
 		if value, present := result[key]; present {
@@ -89,7 +83,7 @@ func budgetResultFor(result map[string]any, target string) bool {
 			quote = other
 		}
 	}
-	return quote != nil
+	return validBudgetQuote(quote, target)
 }
 
 func publicBudgetJSON(raw []byte, inspectText bool) bool {
@@ -162,4 +156,73 @@ func operatorBudgetResult(raw json.RawMessage) json.RawMessage {
 	out, _ := json.Marshal(map[string]any{"structuredContent": quote, "isError": false,
 		"content": []map[string]string{{"type": "text", "text": string(quote)}}})
 	return out
+}
+
+var budgetAmount = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
+var budgetTool = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
+
+// Apply the same public contract to direct operator results and MCP blocks.
+// Preserve decimal strings and source-specific units without converting costs.
+func validBudgetQuote(q map[string]any, target string) bool {
+	if len(q) != 7 || q["tool"] != target || !budgetTool.MatchString(target) || strings.HasSuffix(target, ".budget") {
+		return false
+	}
+	at, _ := q["estimated_at"].(string)
+	if _, err := time.Parse(time.RFC3339Nano, at); err != nil || !strings.HasSuffix(at, "Z") || strings.Contains(at, ",") {
+		return false
+	}
+	basis, _ := q["basis"].(map[string]any)
+	count, _ := basis["count"].(json.Number)
+	if n, err := count.Int64(); err != nil || n < 1 {
+		return false
+	}
+	points, ok := q["points"]
+	if !ok || !budgetDecimalOrNull(points) {
+		return false
+	}
+	reason, ok := q["reason"]
+	if !ok || !budgetTextOrNull(reason) {
+		return false
+	}
+	items, ok := q["items"].([]any)
+	if !ok {
+		return false
+	}
+	known := 0
+	for _, item := range items {
+		row, _ := item.(map[string]any)
+		source, hasSource := row["source"]
+		unit, hasUnit := row["unit"]
+		amount, hasAmount := row["amount"]
+		if len(row) != 3 || !hasSource || !hasUnit || !hasAmount || !budgetTextOrNull(source) || !budgetTextOrNull(unit) || !budgetDecimalOrNull(amount) {
+			return false
+		}
+		if amount != nil {
+			if unit == nil {
+				return false
+			}
+			known++
+		}
+	}
+	switch q["status"] {
+	case "estimated":
+		return known > 0 && known == len(items)
+	case "partial":
+		return reason != nil && known > 0 && known < len(items)
+	case "unknown":
+		return reason != nil && known == 0 && len(items) > 0
+	case "free":
+		return len(items) == 0
+	}
+	return false
+}
+
+func budgetTextOrNull(v any) bool {
+	s, _ := v.(string)
+	return v == nil || strings.TrimSpace(s) != ""
+}
+
+func budgetDecimalOrNull(v any) bool {
+	s, _ := v.(string)
+	return v == nil || budgetAmount.MatchString(s)
 }

@@ -120,7 +120,7 @@ func TestDesktopBlenderTLSOneConnectionScopesAndPinnedCalls(t *testing.T) {
 						if rpc.Params.Arguments["tool"] != "scene.get" {
 							t.Error("wrong target")
 						}
-						result = map[string]any{"content": []map[string]string{{"type": "text", "text": "quote"}}, "isError": false, "structuredContent": map[string]any{"tool": "scene.get", "estimated_at": "2026-12-26T00:00:00Z", "status": "unknown", "basis": map[string]any{"operation": "scene.get", "instance_alias": "blenderA"}, "items": []any{map[string]any{"source": "blender", "unit": nil, "amount": nil}}, "reason": "No rate", "points": nil}}
+						result = map[string]any{"isError": false, "structuredContent": map[string]any{"tool": "scene.get", "estimated_at": "2026-12-26T00:00:00Z", "status": "unknown", "basis": map[string]any{"count": 1, "operation": "scene.get", "instance_alias": "blenderA"}, "items": []any{map[string]any{"source": "blender", "unit": nil, "amount": nil}}, "reason": "No rate", "points": nil}}
 						break
 					}
 					writes.Add(1)
