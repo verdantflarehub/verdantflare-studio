@@ -150,10 +150,12 @@ func projectBusinessData(name string, obj, args map[string]any, failed bool) boo
 		return visitWorldFields(name, obj, true, 0)
 	}
 	video := strings.HasPrefix(name, "video.") || videoOperatorTool(name) && !strings.HasPrefix(name, "tela.")
+	scope := businessValues
 	if name == "video.capabilities" && !failed {
+		scope = videoDirectory
 		pruneVideoTransportRequirements(obj, 0)
 	}
-	if !cleanBusinessData(obj, musicTool(name), video, 0) {
+	if !cleanBusinessFields(obj, musicTool(name), video, 0, scope) {
 		return false
 	}
 	if name == "video.capabilities" && !failed {
@@ -228,13 +230,26 @@ func pruneVideoTransportRequirements(value any, depth int) {
 }
 
 func cleanBusinessData(value any, music, video bool, depth int) bool {
+	return cleanBusinessFields(value, music, video, depth, businessValues)
+}
+
+type businessFieldScope uint8
+
+const (
+	businessValues businessFieldScope = iota
+	videoDirectory
+	videoParameterSchema
+	videoParameterProperties
+)
+
+func cleanBusinessFields(value any, music, video bool, depth int, scope businessFieldScope) bool {
 	if depth > 64 {
 		return false
 	}
 	switch node := value.(type) {
 	case []any:
 		for _, child := range node {
-			if !cleanBusinessData(child, music, video, depth+1) {
+			if !cleanBusinessFields(child, music, video, depth+1, scope) {
 				return false
 			}
 		}
@@ -262,6 +277,15 @@ func cleanBusinessData(value any, music, video bool, depth int) bool {
 				continue
 			}
 			single, many := mediaIDFields(k, music)
+			// A property describes a future argument. Task results still require
+			// an actual fixed ID, never a schema object.
+			if scope == videoParameterProperties && (single || many) {
+				spec, _ := child.(map[string]any)
+				if single && !operatorArtifactSchema(child) || many && (spec["type"] != "array" || !operatorArtifactSchema(spec["items"])) {
+					return false
+				}
+				single, many = false, false
+			}
 			if single {
 				if !validMediaID(s) && !(report && k == "artifact_id" && VideoContentPath("/artifacts/"+s+"/content")) {
 					delete(node, key)
@@ -300,7 +324,23 @@ func cleanBusinessData(value any, music, video bool, depth int) bool {
 				}
 				continue
 			}
-			if !cleanBusinessData(child, music, video, depth+1) {
+			next := scope
+			switch scope {
+			case videoDirectory:
+				if key == "parameter_schema" || key == "channel_parameter_schema" {
+					next = videoParameterSchema
+				}
+			case videoParameterSchema:
+				if key == "properties" {
+					next = videoParameterProperties
+				}
+			case videoParameterProperties:
+				next = videoParameterSchema
+			}
+			if !cleanBusinessFields(child, music, video, depth+1, next) {
+				return false
+			}
+			if scope == videoDirectory && next == videoParameterSchema && !mediaTransportSchemaSafe("video.capabilities", child, depth+1) {
 				return false
 			}
 		}
