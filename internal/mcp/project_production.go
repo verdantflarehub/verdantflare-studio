@@ -12,10 +12,51 @@ func productionTool(name string) bool {
 }
 
 func validProductionArguments(name string, args map[string]any) bool {
-	if name == "project.budget" {
+	quote := name == "project.budget"
+	if quote {
 		name = textOf(args, "tool")
 	}
-	return !productionTool(name) || validBusinessMedia(args, "project")
+	if !productionTool(name) {
+		return true
+	}
+	data, ok := normalizedBusinessArgs(args)
+	if !ok || !validBusinessValue(data, "project", "") {
+		return false
+	}
+	if quote {
+		data, _ = data["arguments"].(map[string]any)
+	}
+	return name != "project.production_apply" || validProductionSources(data)
+}
+
+// Check required media slots after normalizing typed slices. The general
+// media walker permits null for optional fields in other operations.
+func validProductionSources(args map[string]any) bool {
+	switch args["action"] {
+	case "draft":
+		shot, _ := args["shot"].(map[string]any)
+		frame, _ := shot["frame"].(map[string]any)
+		return validMediaID(textOf(frame, "artifact_id"))
+	case "cut":
+		if raw, present := args["drama_clips"]; present {
+			return validDramaClipVersions(raw)
+		}
+	}
+	return true
+}
+
+func validDramaClipVersions(raw any) bool {
+	clips, ok := raw.([]any)
+	if !ok || len(clips) < 2 || len(clips) > 12 {
+		return false
+	}
+	for _, item := range clips {
+		clip, _ := item.(map[string]any)
+		if !validMediaID(textOf(clip, "artifact_id")) {
+			return false
+		}
+	}
+	return true
 }
 
 // Only the Project service's scoped snapshots can supply legacy coordinates.
@@ -151,17 +192,8 @@ func projectProductionData(name string, data, args map[string]any, failed bool) 
 		}
 		// A malformed drama list must not fall back to a creative video link.
 		// Each source already has its own fixed version in Project's receipt.
-		if raw, present := cut["drama_clips"]; present {
-			clips, ok := raw.([]any)
-			if !ok || len(clips) < 2 || len(clips) > 12 {
-				return false
-			}
-			for _, item := range clips {
-				clip, _ := item.(map[string]any)
-				if !validMediaID(textOf(clip, "artifact_id")) {
-					return false
-				}
-			}
+		if raw, present := cut["drama_clips"]; present && !validDramaClipVersions(raw) {
+			return false
 		}
 	}
 	shot, _ := prod["shot"].(map[string]any)

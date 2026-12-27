@@ -105,6 +105,25 @@ func TestProductionGateway(t *testing.T) {
 		}
 		delete(frame, key)
 	}
+	for _, item := range []any{nil, map[string]any{}, map[string]any{"artifact_id": nil}, map[string]any{"artifact_id": "art_old"}} {
+		for _, args := range []map[string]any{
+			{"action": "draft", "project_id": shotProject, "shot": map[string]any{"frame": item}},
+			{"action": "cut", "project_id": shotProject, "drama_clips": []any{frame, item}},
+		} {
+			if _, status, _ := g.CallVerified(t.Context(), apply, args, p, shotProject); status != 400 {
+				t.Fatal("verified", status)
+			}
+			if _, status, _ := g.call(t.Context(), apply, args, headers); status != 400 {
+				t.Fatal("proxy", status)
+			}
+			if _, _, _, err := UnwrapInvocation(tools, map[string]any{"name": apply, "arguments": args}); err != ErrInvalidMediaArguments {
+				t.Fatal("dynamic", err)
+			}
+		}
+	}
+	if !validProductionArguments(apply, map[string]any{"action": "cut", "clips": []any{}}) {
+		t.Fatal("take-based edit should not require media IDs")
+	}
 	if calls.Load() != before {
 		t.Fatal("invalid requests reached Project")
 	}

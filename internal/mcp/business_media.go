@@ -11,18 +11,21 @@ import (
 
 // In-process callers may use typed maps and slices. Validate the same JSON
 // representation as a remote call without mutating the forwarded arguments.
-func validBusinessMedia(args map[string]any, domain string) bool {
+func normalizedBusinessArgs(args map[string]any) (map[string]any, bool) {
 	raw, err := json.Marshal(args)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	var value any
-	if dec.Decode(&value) != nil {
-		return false
-	}
-	return validBusinessValue(value, domain, "")
+	var value map[string]any
+	err = dec.Decode(&value)
+	return value, err == nil
+}
+
+func validBusinessMedia(args map[string]any, domain string) bool {
+	value, ok := normalizedBusinessArgs(args)
+	return ok && validBusinessValue(value, domain, "")
 }
 
 // Media data URIs can carry percent-encoded bytes without a base64 marker.
