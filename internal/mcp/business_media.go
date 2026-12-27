@@ -62,7 +62,7 @@ func mediaTransportSchemaSafe(name string, value any, depth int) bool {
 				continue
 			}
 			key = strings.ToLower(key)
-			if transportField(key) || !validMusicSchemaField(name, key, spec) {
+			if transportField(key) || (videoMediaTool(name) && privateVideoBinding(key)) || !validMusicSchemaField(name, key, spec) {
 				return false
 			}
 		}
@@ -84,11 +84,10 @@ func mediaTransportSchemaSafe(name string, value any, depth int) bool {
 func fixedVisualDefinition(t ToolDefinition) bool {
 	domain, _, _ := strings.Cut(t.Name, ".")
 	switch domain {
-	case "image", "imagegen", "imageedit", "imagemoss", "imagesr", "facefusion",
-		"video", "videoh3", "h3charswap", "h3motion", "videolipsync":
+	case "image", "imagegen", "imageedit", "imagemoss", "imagesr", "facefusion":
 		return mediaTransportSchemaSafe(t.Name, t.InputSchema, 0)
 	}
-	return true
+	return !videoMediaTool(t.Name) || mediaTransportSchemaSafe(t.Name, t.InputSchema, 0)
 }
 
 func mediaIDFields(key string, music bool) (single, many bool) {

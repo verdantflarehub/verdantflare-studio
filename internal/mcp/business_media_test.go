@@ -273,6 +273,49 @@ func TestVideoPrivateBindingReply(t *testing.T) {
 	}
 }
 
+func TestVideoPrivateBindingDiscovery(t *testing.T) {
+	var hits atomic.Int32
+	peer := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer peer.Close()
+	p := project.Principal{SubjectID: desktopArtifactID(), OrganizationID: desktopArtifactID(), RequestID: desktopArtifactID()}
+	snapshot := desktopSnapshotFixture()
+	snapshot.AccessSources = []snapshotAccessSource{{Kind: "personal", Role: "owner"}}
+	pid := snapshot.ProjectID
+	projects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Request-Id", p.RequestID)
+		json.NewEncoder(w).Encode(snapshot)
+	}))
+	defer projects.Close()
+	worldMediaTestEnv(t)
+	t.Setenv("STUDIO_PROJECT_SERVICE_URL", projects.URL)
+	for _, name := range strings.Fields("video.preflight videoh3.generate h3motion.transfer h3charswap.swap videolipsync.sync") {
+		domain, _, _ := strings.Cut(name, ".")
+		g := NewGatewayWithClient(nil)
+		for _, key := range strings.Fields("source_artifact_id fixed_source_id fixedAudioId fixed-motion-inputs fixed_swap_inputs fixedInputs station_inputs inputSHA256") {
+			schema := map[string]any{"oneOf": []any{map[string]any{"properties": map[string]any{key: map[string]any{"type": "string"}}}}}
+			tools := []ToolDefinition{{Name: name, InputSchema: schema}}
+			g.services[domain] = ServiceRegistration{Domain: domain, Endpoint: peer.URL, Tools: tools}
+			safe := key == "source_artifact_id"
+			found, err := Discover(tools, map[string]any{"name": name})
+			if err != nil || (found.(map[string]any)["structuredContent"].(map[string]any)["total"] == 1) != safe ||
+				(len(g.ListTools()) == 1) != safe || (len(SiteTools(tools)) == 1) != safe {
+				t.Fatalf("discovery %s %s", name, key)
+			}
+			if safe {
+				continue
+			}
+			args := map[string]any{"project_id": pid}
+			_, direct, _ := g.CallVerified(t.Context(), name, args, p, pid)
+			_, proxy, _ := g.call(t.Context(), name, args, nil)
+			_, _, _, err = UnwrapInvocation(tools, map[string]any{"name": name, "arguments": args})
+			if direct != 404 || proxy != 404 || err == nil || hits.Load() != 0 {
+				t.Fatalf("%s %s direct=%d proxy=%d dynamic=%v upstream=%d", name, key, direct, proxy, err, hits.Load())
+			}
+		}
+	}
+}
+
 func TestVideoPrivateBindings(t *testing.T) {
 	var hits atomic.Int32
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -42,12 +42,16 @@ func validVideoArguments(name string, args map[string]any) bool {
 			}
 		}
 	}
+	return !videoMediaTool(name) || validBusinessMedia(args, "video")
+}
+
+func videoMediaTool(name string) bool {
 	domain, _, _ := strings.Cut(name, ".")
 	switch domain {
 	case "video", "videoh3", "h3charswap", "h3motion", "videolipsync":
-		return validBusinessMedia(args, "video")
+		return true
 	}
-	return true
+	return false
 }
 
 func videoFileTool(name string) bool {
