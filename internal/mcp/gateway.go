@@ -828,7 +828,7 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 			return projected, resp.StatusCode, nil
 		}
 		if domain == "speech" {
-			projected, ok := speechResult(name, result)
+			projected, ok := speechResult(name, args, result)
 			if !ok {
 				return fail("invalid Speech response", "protocol", "invalid_receipt", resp.StatusCode)
 			}

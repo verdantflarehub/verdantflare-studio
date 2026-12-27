@@ -342,7 +342,35 @@ func projectSpeechFields(kind string, data map[string]any) bool {
 	return true
 }
 
-func speechResult(name string, raw json.RawMessage) (json.RawMessage, bool) {
+// Speech can return the same output slots on create, status and both list
+// aliases. Filtered results may legitimately have an empty outputs array.
+func speechOutputsMatch(name string, args, data map[string]any) bool {
+	matches := func(row map[string]any) bool {
+		if _, present := row["outputs"]; !present {
+			return name != "speech.result"
+		}
+		task, _ := row["task_id"].(string)
+		pid, _ := row["project_id"].(string)
+		return row["status"] == "succeeded" && task != "" && project.ValidID(pid) &&
+			(name == "speech.list" && args["project_id"] == nil || args["project_id"] == pid) &&
+			(name != "speech.result" && args["task_id"] == nil || args["task_id"] == task)
+	}
+	if name == "speech.list" {
+		for _, key := range []string{"tasks", "items"} {
+			rows, _ := data[key].([]any)
+			for _, item := range rows {
+				row, _ := item.(map[string]any)
+				if !matches(row) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return matches(data)
+}
+
+func speechResult(name string, args map[string]any, raw json.RawMessage) (json.RawMessage, bool) {
 	var wrapper struct {
 		Failed  bool              `json:"isError"`
 		Data    map[string]any    `json:"structuredContent"`
@@ -359,7 +387,7 @@ func speechResult(name string, raw json.RawMessage) (json.RawMessage, bool) {
 	} else if kind == "speech.create" || kind == "speech.status" || kind == "speech.result" {
 		kind = "task"
 	}
-	if !projectSpeechFields(kind, wrapper.Data) {
+	if !projectSpeechFields(kind, wrapper.Data) || !wrapper.Failed && !speechOutputsMatch(name, args, wrapper.Data) {
 		return nil, false
 	}
 	out := map[string]any{"isError": wrapper.Failed}

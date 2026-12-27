@@ -436,7 +436,7 @@ func TestSpeechOperatorMedia(t *testing.T) {
 
 func TestSpeechOperatorProjection(t *testing.T) {
 	raw := json.RawMessage(`{"structuredContent":{"operators":[{"app_id":"speech-test","capabilities":["indextts2.synthesize"],"url":"private"}]}}`)
-	out, ok := speechResult("speech.capabilities", raw)
+	out, ok := speechResult("speech.capabilities", nil, raw)
 	if !ok || strings.Contains(string(out), "private") || strings.Count(string(out), "indextts2.synthesize") != 2 {
 		t.Fatalf("speech operator projection: %s", out)
 	}

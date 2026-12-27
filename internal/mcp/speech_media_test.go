@@ -172,18 +172,19 @@ func TestSpeechLegacyDirectory(t *testing.T) {
 }
 
 func TestSpeechOutputSlots(t *testing.T) {
-	if _, ok := speechResult("speech.voices", json.RawMessage(`{"structuredContent":{"voices":[{"path":"https://example.invalid/input.wav"}]}}`)); ok {
+	if _, ok := speechResult("speech.voices", nil, json.RawMessage(`{"structuredContent":{"voices":[{"path":"https://example.invalid/input.wav"}]}}`)); ok {
 		t.Fatal("external voice path")
 	}
-	if _, ok := speechResult("speech.result", json.RawMessage(`{"content":[{"type":"audio","data":"private"}]}`)); ok {
+	if _, ok := speechResult("speech.result", nil, json.RawMessage(`{"content":[{"type":"audio","data":"private"}]}`)); ok {
 		t.Fatal("unstructured audio")
 	}
 	fixed := "vfa1_" + desktopArtifactID()
 	clip := map[string]any{"artifact_id": fixed, "name": "original.wav", "size": 45, "mime": "audio/wav", "sha256": strings.Repeat("a", 64)}
 	check := func(items []any, want bool) {
 		t.Helper()
-		raw, _ := json.Marshal(map[string]any{"structuredContent": map[string]any{"outputs": items}})
-		if _, ok := speechResult("speech.result", raw); ok != want {
+		args := map[string]any{"project_id": desktopArtifactID(), "task_id": "one"}
+		raw, _ := json.Marshal(map[string]any{"structuredContent": map[string]any{"outputs": items, "project_id": args["project_id"], "task_id": "one", "status": "succeeded"}})
+		if _, ok := speechResult("speech.result", args, raw); ok != want {
 			t.Fatal(items, ok)
 		}
 	}
@@ -197,16 +198,56 @@ func TestSpeechOutputSlots(t *testing.T) {
 	check([]any{clip}, false)
 }
 
+func TestSpeechOutputScope(t *testing.T) {
+	pid := desktopArtifactID()
+	for _, name := range []string{"speech.result", "speech.status", "speech.create", "speech.list"} {
+		args := map[string]any{"project_id": pid}
+		if name == "speech.result" || name == "speech.status" {
+			args["task_id"] = "one"
+		}
+		for _, key := range []string{"tasks", "items"} {
+			row := map[string]any{"project_id": pid, "status": "succeeded", "task_id": "one", "outputs": []any{}}
+			data := row
+			if name == "speech.list" {
+				data = map[string]any{key: []any{row}}
+			}
+			check := func(want bool) {
+				t.Helper()
+				raw, _ := json.Marshal(map[string]any{"structuredContent": data})
+				if _, ok := speechResult(name, args, raw); ok != want {
+					t.Fatal(name, key, "output scope", ok)
+				}
+			}
+			check(true)
+			row["project_id"] = desktopArtifactID()
+			check(false)
+			row["project_id"], row["status"] = pid, "running"
+			check(false)
+			row["status"], row["task_id"] = "succeeded", "other"
+			check(args["task_id"] == nil)
+			delete(row, "task_id")
+			check(false)
+			if name != "speech.list" {
+				break
+			}
+		}
+	}
+}
+
 func TestSpeechResponseProjection(t *testing.T) {
 	for name := range speechInputs {
 		t.Run(name, func(t *testing.T) {
 			for _, failed := range []bool{false, true} {
 				data := map[string]any{"content_ref": "private", "audio_url": "private", "chunks": []any{"private"}}
+				args := map[string]any{"project_id": desktopArtifactID(), "task_id": "one"}
+				if name == "speech.result" {
+					data["project_id"], data["task_id"], data["status"], data["outputs"] = args["project_id"], "one", "succeeded", []any{}
+				}
 				if failed {
 					data["error"] = map[string]any{"code": "unavailable", "retryable": true, "data_b64": "private"}
 				}
 				raw, _ := json.Marshal(map[string]any{"isError": failed, "structuredContent": data, "content": []any{map[string]any{"type": "text", "text": "private"}}})
-				out, ok := speechResult(name, raw)
+				out, ok := speechResult(name, args, raw)
 				if !ok || strings.Contains(string(out), "private") || failed != strings.Contains(string(out), "unavailable") {
 					t.Fatal(string(out))
 				}
