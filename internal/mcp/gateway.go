@@ -346,6 +346,9 @@ func usesReceiptProject(name string, args map[string]any) bool {
 	switch {
 	case photoDomainTool(name), name == "image.import", name == "image.result", musicTaskRead(name):
 		return true
+	case name == "video.status" && hasVideoField(args, "idempotency_key"):
+		// Submission recovery uses the original project, never the default.
+		return true
 	case name == "video.status", videoFileTool(name):
 		return videoResultTask(args) != ""
 	}

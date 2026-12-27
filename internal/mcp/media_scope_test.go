@@ -213,6 +213,10 @@ func TestPersonalMediaRouting(t *testing.T) {
 			check(personal, "", 409)
 			check(map[string]any{"project_id": pid}, pid, 200)
 			check(map[string]any{}, "", 200)
+			if name == "video.status" {
+				check(map[string]any{"project_id": pid, "idempotency_key": "recover"}, "", 200)
+				check(map[string]any{"project_id": pid, "idempotency_key": "recover"}, id(), 400)
+			}
 			if name == "video.status" || name == "video.result" {
 				check(map[string]any{"video_task_id": id()}, "", 200)
 				check(map[string]any{"video_task_id": id(), "project_id": pid}, "", 200)

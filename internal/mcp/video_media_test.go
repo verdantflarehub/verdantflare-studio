@@ -340,7 +340,7 @@ func TestVideoStatusMediaScope(t *testing.T) {
 			if state == "task" || state == "key" {
 				want = 4
 			}
-			if !ok || strings.Count(string(out), fixed) != want {
+			if ok != (want > 0 || state == "error") || strings.Count(string(out), fixed) != want {
 				t.Fatalf("unexpected status media: %s", out)
 			}
 		})
@@ -373,6 +373,12 @@ func TestVideoHistoryProjection(t *testing.T) {
 			}
 			raw, _ := json.Marshal(map[string]any{"structuredContent": data, "isError": state == "error"})
 			out, ok := videoReadResult(name, args, pid, raw)
+			if state == "wrongProject" || state == "wrongTask" || state == "wrongAlias" {
+				if ok || len(out) != 0 {
+					t.Fatal("accepted mismatched task identity")
+				}
+				return
+			}
 			if !ok || strings.Contains(string(out), "private") {
 				t.Fatal(string(out))
 			}

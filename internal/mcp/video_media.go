@@ -84,8 +84,21 @@ func videoReadResult(name string, args map[string]any, projectID string, raw jso
 	if reply.Structured == nil && !reply.IsError {
 		return nil, false
 	}
-	statusMedia := name == "video.status" && !reply.IsError && matchesVideoStatus(args, reply.Structured, projectID)
+	statusMedia := false
+	if name == "video.status" && !reply.IsError {
+		raw := reply.Structured
+		if hasVideoField(raw, "task_id") || hasVideoField(raw, "video_task_id") {
+			if !matchesVideoStatus(args, raw, projectID) {
+				return nil, false
+			}
+			pid, _ := raw["project_id"].(string)
+			statusMedia = pid != "" && (raw["error"] == nil || raw["error"] == "")
+		}
+	}
 	data := projectVideoSummary(reply.Structured, name != "video.status" || statusMedia)
+	if name == "video.status" && reply.IsError {
+		data = videoFields(data, "error")
+	}
 	if statusMedia && projectID != "" && matchesHistoryTask(args, data, projectID) {
 		if refs := videoHistoryImages(reply.Structured["reference_mapping"]); len(refs) > 0 {
 			data["reference_mapping"] = refs
@@ -125,20 +138,19 @@ func videoReadResult(name string, args map[string]any, projectID string, raw jso
 }
 
 // Legacy status replies can report progress without identifying the task.
-// Only expose media when the receipt also identifies the requested operation.
+// Once an ID is present it can drive the next result lookup, even without media.
 func matchesVideoStatus(args, data map[string]any, pid string) bool {
 	task := videoResultTask(data)
 	project, _ := data["project_id"].(string)
-	if task == "" || project == "" || pid != "" && project != pid ||
-		hasVideoField(args, "project_id") && args["project_id"] != project ||
-		data["error"] != nil && data["error"] != "" {
+	if task == "" || pid != "" && project != pid ||
+		hasVideoField(args, "project_id") && args["project_id"] != project {
 		return false
 	}
 	if hasVideoField(args, "task_id") || hasVideoField(args, "video_task_id") {
 		return task == videoResultTask(args)
 	}
 	key, _ := args["idempotency_key"].(string)
-	if strings.TrimSpace(key) == "" {
+	if project == "" || strings.TrimSpace(key) == "" {
 		return false
 	}
 	if hasVideoField(data, "idempotency_key") && data["idempotency_key"] != "" {
