@@ -131,17 +131,20 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     if (medium !== 'video' || Object.keys(input).length !== 1) return denied()
     const row = record(record(record(manifest.extensions)['studio.workbench'])[object])
     const problem = record(row.requirement).value
-    if (typeof problem !== 'string' || problem.trim().length < 2 || Array.from(problem).length > 240)
-      return denied()
-    const locked = Object.entries(row)
-      .flatMap(([k, item]) => {
-        const field = record(item)
-        return field.human && ['camera', 'board', 'lighting', 'cast', 'retake', 'sound'].includes(k)
-          ? [k + '=' + field.value]
-          : []
+    if (typeof problem !== 'string' || Array.from(problem.trim()).length < 2) return denied()
+    // Never shorten an approved instruction to fit the guide. Keep its scope
+    // identical to the current shot's prompt and shooting sheet.
+    const sheet = sections[manifest.category === 'ai_short_drama' ? 'ai_short_drama' : 'creative_video']
+    const locked = ['prompt', ...Object.keys(sheet)]
+      .flatMap((key) => {
+        if (!Object.hasOwn(row, key)) return []
+        const field = record(row[key])
+        if (field.human !== true) return []
+        if (typeof field.value !== 'string') return denied()
+        return [key + '=' + (field.value.trim() ? field.value : '已明确清空')]
       })
       .join('；')
-    if (Array.from(locked).length > 240) throw Error('SCOPE_TOO_LARGE')
+    if (Array.from(problem).length > 240 || Array.from(locked).length > 240) throw Error('SCOPE_TOO_LARGE')
     const result = record(
       await host.call(
         'project.skill_guide',
@@ -152,15 +155,16 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     await host.authorize()
     if (!Array.isArray(result.tasks) || typeof result.director !== 'string') return denied()
     const tasks = result.tasks.map((task) => {
-      const { role, stage, question, field } = record(task)
+      const { role, stage, question, field, routine } = record(task)
       if (
         typeof role !== 'string' ||
         typeof stage !== 'string' ||
         typeof question !== 'string' ||
-        typeof field !== 'string'
+        typeof field !== 'string' ||
+        (routine !== undefined && typeof routine !== 'boolean')
       )
         return denied()
-      return { role, stage, question, field }
+      return { role, stage, question, field, ...(routine ? { routine: true } : {}) }
     })
     return { director: result.director, tasks }
   }

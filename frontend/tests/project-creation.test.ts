@@ -335,3 +335,65 @@ for (const medium of ['image', 'video']) {
     }
   })
 }
+
+test('director planning reads only the targeted human decisions and preserves routine checks', async () => {
+  for (const [category, key] of [['ai_short_drama', 'scene'], ['creative_video', 'brief'], ['video', 'brief']]) {
+    const { manifest, host, run } = setup('video')
+    manifest.category = category
+    const object = category === 'ai_short_drama' ? 'shot/E2/S1/SH003' : 'shot/SH003'
+    const human = (value: string) => ({ human: true, value })
+    const row = {
+      requirement: human('请安排接绳的镜头'),
+      prompt: human('露刀后停一拍'),
+      [key]: human('接住绳结'),
+      board: { human: false, value: '机器建议' },
+      camera: human('固定机位'),
+      lighting: human('风灯保持亮着'),
+      retake: human(''),
+      selected: human('unrelated-file'),
+    }
+    Object.assign(manifest.extensions['studio.workbench'], {
+      [object]: row,
+      'shot/E1/S1/SH003': { lighting: human('另一集的灯') },
+    })
+    const original = host.call, before = JSON.stringify(manifest)
+    const tasks = [
+      { stage: 'frame', role: 'crew-lighting', question: '哪里需要补光', field: 'composition' },
+      { stage: 'shoot', role: 'crew-shot', question: '确认接点', field: 'beats', routine: true },
+    ]
+    const seen = []
+    host.call = async (name, args, id) => {
+      seen.push(name)
+      if (name !== 'project.skill_guide') return original(name, args, id)
+      assert.deepEqual(args, {
+        stage: 'plan', project_id: projectId, revision: revisionId, problem: row.requirement.value,
+        locked: 'prompt=露刀后停一拍；' + key + '=接住绳结；camera=固定机位；lighting=风灯保持亮着；retake=已明确清空',
+      })
+      return { director: 'director-film', tasks }
+    }
+    assert.deepEqual((await run({ action: 'plan', object })).tasks, tasks)
+    assert.deepEqual(seen, ['project.open', 'project.skill_guide'])
+    assert.equal(JSON.stringify(manifest), before)
+  }
+})
+
+test('a long human decision is never dropped or truncated to request a director plan', async () => {
+  const { host, run, manifest } = setup('video')
+  const row = manifest.extensions['studio.workbench'].main
+  delete row.lighting
+  row.prompt = { value: '🌙'.repeat(233), human: true }
+  const original = host.call, queries = []
+  host.call = async (name, args, id) => {
+    if (name !== 'project.skill_guide') return original(name, args, id)
+    queries.push(args)
+    return { director: 'director-film', tasks: [] }
+  }
+  await run({ action: 'plan' })
+  assert.equal(queries[0].locked, 'prompt=' + row.prompt.value)
+  row.prompt.value += '亮'
+  await assert.rejects(run({ action: 'plan' }), /SCOPE_TOO_LARGE/)
+  row.requirement.value = '改'.repeat(241)
+  row.prompt.value = ''
+  await assert.rejects(run({ action: 'plan' }), /SCOPE_TOO_LARGE/)
+  assert.equal(queries.length, 1)
+})
