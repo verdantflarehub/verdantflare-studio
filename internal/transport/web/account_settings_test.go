@@ -415,11 +415,19 @@ func TestMCPCredentialProbeCountsRealToolDirectory(t *testing.T) {
 	server.mu.Lock()
 	gateway := server.mcpGateway
 	server.mu.Unlock()
-	want := len(server.mcpToolDirectory(gateway))
-	if want != len(mcp.BlenderBridgeTools()) || want == 0 {
-		t.Fatal("bridge tools missing from directory", want)
+	directory := server.mcpToolDirectory(gateway)
+	// The bridge also defines blender.budget for internal use only.
+	public := map[string]bool{"blender.instances": true, "blender.tools": true, "blender.call": true}
+	for _, tool := range directory {
+		if !public[tool.Name] {
+			t.Fatal("unexpected or duplicate public tool", tool.Name)
+		}
+		delete(public, tool.Name)
 	}
-	want = len(mcp.LiteTools(server.mcpToolDirectory(gateway)))
+	if len(public) != 0 {
+		t.Fatal("missing public bridge tools", public)
+	}
+	want := len(mcp.LiteTools(directory))
 	w := browserCall(router, "POST", probe, `{}`, nil)
 	assertSettingsHeaders(t, w)
 	var out struct {

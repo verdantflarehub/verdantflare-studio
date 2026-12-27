@@ -53,7 +53,7 @@ func transportField(key string) bool {
 		"audiobytes", "videobytes", "imagebytes", "filebytes", "mediabytes", "rawbytes", "contentbytes",
 		"audiob64", "videob64", "imageb64", "fileb64", "mediab64", "rawb64", "contentb64":
 		return true
-	case "content", "contentref", "sourcecontentref", "cref", "contentpath", "base64", "datab64", "bytes", "data",
+	case "content", "contentref", "sourcecontentref", "cref", "contentpath", "base64", "datab64", "bytes", "data", "blob",
 		"chunks", "chunk", "chunkindex", "chunksize", "chunkoffset", "chunkcount", "uploadid", "importid",
 		"original", "returnoriginal", "includeoriginal", "file", "filename", "url", "uri", "path", "dataurl",
 		"sourceurl", "downloadurl", "uploadurl", "audiourl", "videourl", "imageurl", "downloadpath", "filepath", "localpath", "storeid":

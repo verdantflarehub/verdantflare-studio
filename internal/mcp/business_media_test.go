@@ -180,7 +180,7 @@ func TestSpeechSharedSchemaReferences(t *testing.T) {
 
 func TestBusinessMediaTransportSchema(t *testing.T) {
 	for _, name := range []string{"image.create", "video.generate", "videoh3.generate", "music.generate"} {
-		for _, key := range []string{"audioBytes", "output_stream", "inputStream", "chunkData", "content_base64", "url"} {
+		for _, key := range []string{"audioBytes", "output_stream", "inputStream", "chunkData", "content_base64", "url", "blob"} {
 			props := map[string]any{key: map[string]any{"type": "string"}}
 			schema := map[string]any{"oneOf": []any{map[string]any{"properties": props}}}
 			tool := ToolDefinition{Name: name, InputSchema: schema}
@@ -259,7 +259,7 @@ func TestBusinessMediaAdmission(t *testing.T) {
 		t.Fatal("incomplete directory", len(tools))
 	}
 	fields := []string{"content_base64", "source_url", "data_b64", "audio_wav_base64", "chunk_index", "bytes", "file_path", "content_ref", "return_wav_base64", "original", "upload_id", "dataUrl", "artifact_ids"}
-	fields = append(fields, "input_stream", "outputStream", "audioBytes", "video-bytes", "imageB64", "raw_b64", "chunkData", "chunk-data", "uploadChunk", "fileStream")
+	fields = append(fields, "input_stream", "outputStream", "audioBytes", "video-bytes", "imageB64", "raw_b64", "chunkData", "chunk-data", "uploadChunk", "fileStream", "blob")
 	var verified, proxy, dynamic int
 	for _, tool := range tools {
 		name := tool.Name
@@ -375,6 +375,7 @@ func TestVideoPrivateBindingReply(t *testing.T) {
 		fields["sourceArtifactId"] = "art_private"
 		fields["fixedInputs"] = "private"
 		fields["upload-id"] = "private"
+		fields["blob"] = "private"
 		for _, key := range strings.Fields("FIXED_SOURCE_ID fixed_audio_id fixed_motion_inputs fixed_swap_inputs fixed_inputs station_inputs input_sha256") {
 			fields[key] = "private"
 		}
