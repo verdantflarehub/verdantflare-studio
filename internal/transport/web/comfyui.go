@@ -78,6 +78,10 @@ func (s *Server) comfyuiMCPForward(c *gin.Context, p project.Principal, orgAdmin
 		c.Status(413)
 		return
 	}
+	if strings.HasPrefix(path, "/internal/mcp/") && instanceBudgetCall(body) {
+		c.Status(404)
+		return
+	}
 	req, err := http.NewRequestWithContext(c.Request.Context(), c.Request.Method, u.String(), bytes.NewReader(body))
 	if err != nil {
 		c.Status(400)
@@ -124,6 +128,13 @@ func (s *Server) comfyuiMCPForward(c *gin.Context, p project.Principal, orgAdmin
 	if len(data) > 0 && (strings.Split(resp.Header.Get("Content-Type"), ";")[0] != "application/json" || !json.Valid(data)) {
 		c.Status(502)
 		return
+	}
+	if strings.HasPrefix(path, "/internal/mcp/") {
+		data, err = instanceDirectory(body, data)
+		if err != nil {
+			c.Status(502)
+			return
+		}
 	}
 	if strings.HasPrefix(path, "/internal/mcp/") && !validInstanceReply(body, data) {
 		c.Status(502)

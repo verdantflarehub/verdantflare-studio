@@ -159,7 +159,7 @@ func TestDesktopBlenderTLSOneConnectionScopesAndPinnedCalls(t *testing.T) {
 			}
 			t.Setenv("STUDIO_BLENDER_SERVICE_TOKEN", strings.Repeat("b", 32))
 			tools, err := d.Tools(t.Context(), f.resolve)
-			want := map[string]int{desktopconnection.WorkBuddyImageScope: 27, desktopconnection.WorkBuddyVideoScope: 27 + 39, desktopconnection.WorkBuddyMediaScope: 27 + 39 + 33 + 12}[scope]
+			want := map[string]int{desktopconnection.WorkBuddyImageScope: 27, desktopconnection.WorkBuddyVideoScope: 27 + 39, desktopconnection.WorkBuddyMediaScope: 27 + 39 + 33 + 11}[scope]
 			if err != nil || len(tools) != want {
 				t.Fatal("scope directory", len(tools), err)
 			}
@@ -171,9 +171,8 @@ func TestDesktopBlenderTLSOneConnectionScopesAndPinnedCalls(t *testing.T) {
 				return
 			}
 			quoted, status, err := call("blender.budget", `{"tool":"blender.call","arguments":{"instance_alias":"blenderA","tool_name":"scene.get","arguments":{}}}`)
-			reply, _ := json.Marshal(quoted)
-			if err != nil || status != 200 || writes.Load() != 0 || !strings.Contains(string(reply), `"tool":"blender.call"`) {
-				t.Fatal("budget dispatch", status, err)
+			if err == nil || status != 404 || quoted != nil || writes.Load() != 0 || requests.Load() != 0 {
+				t.Fatal("withdrawn Blender quote reached provider", status, err)
 			}
 			value, status, err := call("blender.instances", `{}`)
 			encoded, _ := json.Marshal(value)

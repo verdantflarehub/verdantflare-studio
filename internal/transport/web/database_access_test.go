@@ -83,29 +83,21 @@ func (f *budgetAccessFixture) DatabaseAccess(_ context.Context, token string, bo
 	}
 	return application.Result{Status: 200, Data: json.RawMessage(`[{"appId":"fixture","installed":true,"purpose":"private"}]`)}
 }
-func TestResourcesBudget(t *testing.T) {
+func TestResourcesBudgetWithdrawn(t *testing.T) {
 	f := newBlenderBridgeFixture(t)
 	acl := &budgetAccessFixture{}
 	f.server.databaseAccess = acl
 	dir := f.call(t, "tools/call", "studio.discover_tools", `{"domain":"resources"}`, "actual-member-token")
-	if !strings.Contains(dir.Body.String(), resourcesBudgetTool) {
-		t.Fatal("budget not discovered")
+	if strings.Contains(dir.Body.String(), "resources.budget") || !strings.Contains(dir.Body.String(), databaseRepairTool) {
+		t.Fatal("unexpected resources directory")
 	}
-	const envelope = `{"tool":"resources.repair_app_database","arguments":{"appId":"fixture"}}`
-	result := f.call(t, "tools/call", "studio.invoke_tool", `{"name":"resources.budget","arguments":`+envelope+`}`, "actual-member-token")
-	if result.Code != 200 || !strings.Contains(result.Body.String(), `"points":null`) || strings.Contains(result.Body.String(), "private") || acl.reads != 1 {
-		t.Fatal(result.Code, result.Body.String())
-	}
-	for _, bad := range []string{strings.ReplaceAll(envelope, "fixture", "other"), strings.ReplaceAll(envelope, "repair_app_database", "budget"), strings.ReplaceAll(envelope, `"appId"`, `"budget_limit":3,"appId"`)} {
-		if w := f.call(t, "tools/call", resourcesBudgetTool, bad, "actual-member-token"); w.Code == 200 {
-			t.Fatal("invalid quote", w.Body.String())
+	for _, name := range []string{"resources.budget", "project.budget", "artifact.budget", "imagesr.budget", "tela.budget", "tryon.budget", "unknown.budget"} {
+		w := f.call(t, "tools/call", name, `{"tool":"resources.repair_app_database","arguments":{"appId":"fixture"}}`, "actual-member-token")
+		if w.Code != 404 {
+			t.Fatal(name, w.Code)
 		}
 	}
-	acl.denied = true
-	if w := f.call(t, "tools/call", resourcesBudgetTool, envelope, "actual-member-token"); w.Code != 403 {
-		t.Fatal(w.Code)
-	}
-	if acl.writes != 0 {
-		t.Fatal("repair invoked")
+	if acl.reads+acl.writes != 0 {
+		t.Fatal("withdrawn quote reached database")
 	}
 }

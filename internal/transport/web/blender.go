@@ -129,6 +129,10 @@ func (s *Server) blenderForward(c *gin.Context, p project.Principal, path string
 		c.Status(413)
 		return
 	}
+	if strings.HasPrefix(path, "/internal/mcp/") && instanceBudgetCall(body) {
+		c.Status(404)
+		return
+	}
 	req, err := http.NewRequestWithContext(c.Request.Context(), c.Request.Method, u.String(), bytes.NewReader(body))
 	if err != nil {
 		c.Status(400)
@@ -176,6 +180,13 @@ func (s *Server) blenderForward(c *gin.Context, p project.Principal, path string
 		data, err = s.blenderResourceView(c, data)
 		if err != nil {
 			c.Status(http.StatusBadGateway)
+			return
+		}
+	}
+	if strings.HasPrefix(path, "/internal/mcp/") {
+		data, err = instanceDirectory(body, data)
+		if err != nil {
+			c.Status(502)
 			return
 		}
 	}

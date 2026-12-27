@@ -204,15 +204,15 @@ func TestStationBlenderBudget(t *testing.T) {
 	}
 	f.mode.Store("quote")
 	w = f.call(t, "tools/call", "blender.budget", args, "actual-member-token")
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"tool":"blender.call"`) || f.writes.Load() != 0 {
+	if w.Code != 404 || f.writes.Load() != 0 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
 
 func TestStationBlenderBridgeDiscoveryProjectionAndOriginalCall(t *testing.T) {
 	f := newBlenderBridgeFixture(t)
-	if w := f.call(t, "tools/call", "studio.discover_tools", `{"domain":"blender"}`, "actual-member-token"); w.Code != 200 || strings.Count(w.Body.String(), `"name":"blender.`) != 4 {
-		t.Fatal("four wrapper directory missing", w.Code, w.Body.String())
+	if w := f.call(t, "tools/call", "studio.discover_tools", `{"domain":"blender"}`, "actual-member-token"); w.Code != 200 || strings.Count(w.Body.String(), `"name":"blender.`) != 3 {
+		t.Fatal("three wrapper directory missing", w.Code, w.Body.String())
 	}
 	w := f.call(t, "tools/call", "blender.instances", `{}`, "actual-member-token")
 	if w.Code != 200 || strings.Contains(w.Body.String(), "PRIVATE_BACKEND") || strings.Contains(w.Body.String(), "capabilities") || w.Header().Get("Set-Cookie") != "" {
