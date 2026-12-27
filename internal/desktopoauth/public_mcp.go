@@ -46,8 +46,7 @@ func desktopContentBoundary(origin string, r *http.Request) bool {
 			return false
 		}
 	}
-	scope, err := mcp.TransferScope(r.Method, r.URL.Path, r.URL.RawQuery)
-	if err != nil || (len(r.Header.Values("X-Project-Id")) > 0 && (len(r.Header.Values("X-Project-Id")) != 1 || r.Header.Get("X-Project-Id") != scope)) {
+	if !mcp.ValidTransferScope(r) {
 		return false
 	}
 	return (r.Method == "GET" && r.ContentLength == 0) || (r.Method == "PUT" && r.ContentLength >= 0 && r.Body != nil)

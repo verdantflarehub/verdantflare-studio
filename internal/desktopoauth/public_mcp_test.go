@@ -37,6 +37,8 @@ func TestPublicContentBoundary(t *testing.T) {
 		t.Fatal("valid content boundary")
 	}
 	for _, mutate := range []func(*http.Request){
+		func(r *http.Request) { r.Header.Set("X-World-Draft-Id", browserTestID()) },
+		func(r *http.Request) { r.Header.Set("X-Project-Id", "") },
 		func(r *http.Request) { r.Host = "other.invalid" }, func(r *http.Request) { r.URL.RawPath = r.URL.Path },
 		func(r *http.Request) { r.URL.ForceQuery = true }, func(r *http.Request) { r.URL.RawQuery = "project_id=" + browserTestID() },
 		func(r *http.Request) { r.URL.Path = "/v2/artifacts/uploads/../content" }, func(r *http.Request) { r.Method = "POST" },

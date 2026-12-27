@@ -76,6 +76,8 @@ func TestDesktopArtifactTransferBoundary(t *testing.T) {
 		t.Fatal(e)
 	}
 	for _, change := range []func(*http.Request){
+		func(r *http.Request) { r.Header.Set("X-World-Draft-Id", desktopArtifactID()) },
+		func(r *http.Request) { r.Header.Set("X-Project-Id", "") },
 		func(r *http.Request) { r.Header["Range"] = []string{""} }, func(r *http.Request) { r.Header.Set("Content-Encoding", "gzip") },
 		func(r *http.Request) { r.ContentLength = -1 }, func(r *http.Request) { r.URL.RawQuery += "&store_id=" + ref.StoreID },
 		func(r *http.Request) { r.URL.RawPath = r.URL.Path }, func(r *http.Request) { r.TransferEncoding = []string{"chunked"} },

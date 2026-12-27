@@ -62,14 +62,12 @@ func (s *Server) artifactTransfer(c *gin.Context) {
 		return
 	}
 	r := c.Request
-	scope, err := mcp.TransferScope(r.Method, r.URL.Path, r.URL.RawQuery)
-	draft := r.Header.Values("X-World-Draft-Id")
-	if err != nil || r.URL.RawPath != "" || r.URL.ForceQuery || len(r.Header.Values("Content-Encoding")) != 0 || len(r.Header.Values("Range")) != 0 ||
-		(r.Header.Get("X-Project-Id") != "" && r.Header.Get("X-Project-Id") != scope) || (r.Method == "GET" && r.ContentLength != 0) ||
-		len(draft) > 0 && (len(draft) != 1 || draft[0] == "" || draft[0] != r.URL.Query().Get("world_draft_id")) {
+	if !mcp.ValidTransferScope(r) || r.URL.RawPath != "" || r.URL.ForceQuery || len(r.Header.Values("Content-Encoding")) != 0 ||
+		len(r.Header.Values("Range")) != 0 || (r.Method == "GET" && r.ContentLength != 0) {
 		fail(400, "INVALID_ARGUMENT")
 		return
 	}
+	var err error
 	maxSize := int64(1 << 30)
 	if raw := os.Getenv("STUDIO_ARTIFACT_MAX_CONTENT_BYTES"); raw != "" {
 		maxSize, err = strconv.ParseInt(raw, 10, 64)

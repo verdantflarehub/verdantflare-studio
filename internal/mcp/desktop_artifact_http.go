@@ -26,8 +26,7 @@ func desktopArtifactRequest(r *http.Request) (project.ContentRef, project.Access
 		len(r.Header.Values("Range")) != 0 || len(r.Header.Values("Content-Encoding")) != 0 {
 		return project.ContentRef{}, project.Access{}, project.ErrInvalid
 	}
-	scope, e := TransferScope(r.Method, r.URL.Path, r.URL.RawQuery)
-	if e != nil || (len(r.Header.Values("X-Project-Id")) > 0 && (len(r.Header.Values("X-Project-Id")) != 1 || r.Header.Get("X-Project-Id") != scope)) {
+	if !ValidTransferScope(r) {
 		return project.ContentRef{}, project.Access{}, project.ErrInvalid
 	}
 	if r.Method == "PUT" {

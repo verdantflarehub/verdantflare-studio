@@ -32,6 +32,7 @@ func TestArtifactWebDownload(t *testing.T) {
 		name         string
 		size, status int
 	}{
+		{"matchingDraft", 4, 200}, {"emptyProject", 4, 400}, {"duplicateProject", 4, 400},
 		{"valid", 40000, 200}, {"empty", 0, 200}, {"revoke", 4, 403}, {"revokePartial", 40000, 200}, {"corrupt", 4, 502}, {"wrongVersion", 4, 502}, {"wrongScope", 4, 400},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -73,7 +74,15 @@ func TestArtifactWebDownload(t *testing.T) {
 			server := newArtifactWebServer(t, backend)
 			req, _ := http.NewRequest("GET", server.URL+path+query, nil)
 			req.Header.Set("Authorization", "Bearer fixture")
-			if tc.name == "wrongScope" {
+			switch tc.name {
+			case "matchingDraft":
+				req.Header.Set("X-World-Draft-Id", draft)
+			case "emptyProject", "duplicateProject":
+				req.Header.Set("X-Project-Id", "")
+				if tc.name == "duplicateProject" {
+					req.Header.Add("X-Project-Id", id())
+				}
+			case "wrongScope":
 				req.Header.Set("X-World-Draft-Id", id())
 			}
 			resp, err := server.Client().Do(req)
@@ -83,8 +92,11 @@ func TestArtifactWebDownload(t *testing.T) {
 			defer resp.Body.Close()
 			body, err := io.ReadAll(resp.Body)
 			wantReads := int32(1)
-			if tc.name == "wrongScope" {
+			if tc.status == 400 {
 				wantReads = 0
+				if checks.Load() != 0 {
+					t.Errorf("unexpected draft authorizations: %d", checks.Load())
+				}
 			}
 			if resp.StatusCode != tc.status || reads.Load() != wantReads {
 				t.Fatalf("status %d reads %d checks %d bytes %d", resp.StatusCode, reads.Load(), checks.Load(), len(body))

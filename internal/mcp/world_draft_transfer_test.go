@@ -14,6 +14,20 @@ func TestWorldDraftTransferScope(t *testing.T) {
 	path := "/v2/artifacts/" + id + "/content"
 	base := "store_id=" + id + "&artifact_id=" + id
 	good := base + "&world_draft_id=" + id + "&world_draft_revision_id=" + id
+	for header, query := range map[string]string{
+		"X-World-Draft-Id": good,
+		"X-Project-Id":     base + "&project_id=" + id + "&project_revision_id=" + id,
+	} {
+		req, _ := http.NewRequest("GET", path+"?"+query, nil)
+		req.Header.Set(header, id)
+		if !ValidTransferScope(req) {
+			t.Fatal("matching scope rejected", header)
+		}
+		req.Header.Add(header, id)
+		if ValidTransferScope(req) {
+			t.Fatal("duplicate scope accepted", header)
+		}
+	}
 	if project, err := TransferScope("GET", path, good); err != nil || project != "" {
 		t.Fatal("valid draft read requires a fake project")
 	}

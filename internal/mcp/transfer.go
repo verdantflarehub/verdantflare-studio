@@ -43,6 +43,23 @@ func TransferScope(method, path, query string) (string, error) {
 	return q.Get("project_id"), nil
 }
 
+// ValidTransferScope checks optional client headers against the public route.
+// PUT has no scope in its URL. Only the upload reservation supplies it.
+func ValidTransferScope(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	pid, err := TransferScope(r.Method, r.URL.Path, r.URL.RawQuery)
+	if err != nil {
+		return false
+	}
+	if ids := r.Header.Values("X-Project-Id"); len(ids) != 0 && (len(ids) != 1 || pid == "" || ids[0] != pid) {
+		return false
+	}
+	drafts := r.Header.Values("X-World-Draft-Id")
+	return len(drafts) == 0 || len(drafts) == 1 && drafts[0] != "" && drafts[0] == r.URL.Query().Get("world_draft_id")
+}
+
 // PutClientUpload handles the public Studio binary route. The path contains
 // only a reservation ID. Resolve it as the verified owner before streaming.
 func (g *Gateway) PutClientUpload(ctx context.Context, p project.Principal, path string, body io.Reader, length int64, recheck func() error) ([]byte, int, error) {
