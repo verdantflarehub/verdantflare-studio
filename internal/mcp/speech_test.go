@@ -39,7 +39,9 @@ func TestSpeechBudgetUsesNestedScopeWithoutDispatchingTarget(t *testing.T) {
 	}))
 	defer provider.Close()
 	g := NewGatewayWithClient(nil)
-	g.services["speech"] = ServiceRegistration{Domain: "speech", Endpoint: provider.URL, Tools: []ToolDefinition{{Name: "speech.budget"}}}
+	g.services["speech"] = ServiceRegistration{Domain: "speech", Endpoint: provider.URL, Tools: []ToolDefinition{
+		{Name: "speech.budget"}, {Name: "speech.list"}, {Name: "speech.capabilities"}, speechRegistrationTool("speech.create"), {Name: "speech.status"},
+	}}
 	for _, tc := range []struct {
 		target string
 		args   map[string]any
@@ -50,6 +52,7 @@ func TestSpeechBudgetUsesNestedScopeWithoutDispatchingTarget(t *testing.T) {
 		{"speech.capabilities", map[string]any{}, "", 200},
 		{"speech.create", map[string]any{"project_id": pid}, "", 200},
 		{"speech.status", map[string]any{"project_id": pid}, pid, 200},
+		{"speech.voices", map[string]any{"project_id": pid}, pid, 404},
 		{"speech.status", map[string]any{"project_id": pid}, id(), 400},
 		{"speech.list", map[string]any{}, pid, 400},
 		{"speech.capabilities", map[string]any{"project_id": pid}, "", 400},
@@ -60,6 +63,25 @@ func TestSpeechBudgetUsesNestedScopeWithoutDispatchingTarget(t *testing.T) {
 		args := map[string]any{"tool": tc.target, "arguments": tc.args}
 		if _, status, err := g.CallVerified(t.Context(), "speech.budget", args, p, tc.header); status != tc.status {
 			t.Errorf("%s: got %d %v", tc.target, status, err)
+		}
+	}
+	// An old creation schema filtered out of the catalog must not be quotable.
+	g.services["speech"] = ServiceRegistration{Domain: "speech", Endpoint: provider.URL, Tools: []ToolDefinition{
+		{Name: "speech.budget"}, {Name: "speech.create"},
+	}}
+	args := map[string]any{"tool": "speech.create", "arguments": map[string]any{"project_id": pid}}
+	if _, status, err := g.CallVerified(t.Context(), "speech.budget", args, p, ""); status != 404 {
+		t.Errorf("filtered speech target: got %d %v", status, err)
+	}
+}
+
+func TestPinnedSpeechBudgetChecksTarget(t *testing.T) {
+	defs := map[string]ToolDefinition{
+		"speech.budget": {}, "speech.create": {}, "image.create": {}, "speech.old.budget": {},
+	}
+	for _, target := range []string{"speech.create", "speech.voices", "speech.budget", "speech.old.budget", "image.create"} {
+		if pinnedBudgetTarget(defs, "speech.budget", map[string]any{"tool": target}) != (target == "speech.create") {
+			t.Errorf("unexpected admission for %s", target)
 		}
 	}
 }

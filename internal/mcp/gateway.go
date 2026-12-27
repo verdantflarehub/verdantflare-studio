@@ -650,10 +650,10 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	if !validPreflightProject(route.tool, args, headers["X-Project-Id"]) {
 		return nil, 400, project.ErrInvalid
 	}
-	if name == "artifact.budget" {
+	if name == "artifact.budget" || name == "speech.budget" {
 		target, _ := args["tool"].(string)
 		op, exists := routes[target]
-		if !exists || target == name || !strings.HasPrefix(target, "artifact.") || op.ownerKey != route.ownerKey || op.service.Endpoint != svc.Endpoint {
+		if !exists || target == name || !strings.HasPrefix(target, domain+".") || op.ownerKey != route.ownerKey || op.service.Endpoint != svc.Endpoint {
 			return nil, 404, project.ErrNotFound
 		}
 	}

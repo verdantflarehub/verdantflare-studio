@@ -54,7 +54,7 @@ func pinnedMediaNames(definitions map[string]ToolDefinition) []string {
 }
 
 func pinnedBudgetTarget(definitions map[string]ToolDefinition, name string, args map[string]any) bool {
-	if !mediaBudgetTool(name) {
+	if !strings.HasSuffix(name, ".budget") {
 		return true
 	}
 	target, _ := args["tool"].(string)
@@ -67,5 +67,5 @@ func pinnedBudgetTarget(definitions map[string]ToolDefinition, name string, args
 		target = registeredBusinessName(target)
 	}
 	_, ok := definitions[target]
-	return ok && !mediaBudgetTool(target) && strings.HasPrefix(target, strings.TrimSuffix(name, "budget"))
+	return ok && !strings.HasSuffix(target, ".budget") && strings.HasPrefix(target, strings.TrimSuffix(name, "budget"))
 }
