@@ -346,6 +346,8 @@ func usesReceiptProject(name string, args map[string]any) bool {
 	switch {
 	case photoDomainTool(name), name == "image.import", name == "image.result", musicTaskRead(name):
 		return true
+	case name == "video.preflight":
+		return hasVideoField(args, "project_id")
 	case name == "image.wait", name == "image.status" && args["task_id"] != nil:
 		return true
 	case name == "image.status" && args["idempotency_key"] != nil,
@@ -645,6 +647,9 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		return nil, 404, errors.New("tool not registered")
 	}
 	svc := route.service
+	if !validPreflightProject(route.tool, args, headers["X-Project-Id"]) {
+		return nil, 400, project.ErrInvalid
+	}
 	if name == "artifact.budget" {
 		target, _ := args["tool"].(string)
 		op, exists := routes[target]

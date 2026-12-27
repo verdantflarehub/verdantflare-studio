@@ -364,6 +364,51 @@ func TestWorldMediaDirectoryAndReceipts(t *testing.T) {
 	}
 }
 
+func TestVideoPreflightProjectScope(t *testing.T) {
+	const name = "video.preflight"
+	var args map[string]any
+	if err := json.Unmarshal([]byte(singleFrameInput), &args); err != nil {
+		t.Fatal(err)
+	}
+	pid := args["project_id"].(string)
+	p := project.Principal{SubjectID: desktopArtifactID(), OrganizationID: desktopArtifactID(), RequestID: desktopArtifactID()}
+	var hits atomic.Int32
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.Header.Get("X-Project-Id") != pid {
+			t.Error("preflight did not use the supplied project")
+		}
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"structuredContent": map[string]any{"status": "ready"}}})
+	}))
+	defer peer.Close()
+	g := NewGatewayWithClient(nil)
+	tools := []ToolDefinition{{Name: name, InputSchema: map[string]any{"type": "object", "required": []any{"project_id"}}}}
+	g.services["video"] = ServiceRegistration{Domain: "video", Endpoint: peer.URL, Tools: tools}
+	check := func(header string, want int, dynamic bool) {
+		t.Helper()
+		_, _, _, err := UnwrapInvocation(tools, map[string]any{"name": name, "arguments": args})
+		_, direct, _ := g.CallVerified(t.Context(), name, args, p, header)
+		_, proxy, _ := g.call(t.Context(), name, args, map[string]string{"X-Project-Id": header, "X-Request-Id": p.RequestID})
+		if (err == nil) != dynamic || direct != want || proxy != want {
+			t.Fatalf("dynamic=%v direct=%d proxy=%d", err, direct, proxy)
+		}
+	}
+	check(pid, 200, true)
+	check(desktopArtifactID(), 400, true)
+	for _, bad := range []any{nil, "", "legacy", 1} {
+		args["project_id"] = bad
+		check(pid, 400, false)
+	}
+	delete(args, "project_id")
+	check(pid, 400, false)
+	check("", 400, false)
+	args["project_id"] = pid
+	_, status, _ := g.CallVerified(t.Context(), name, args, p, "")
+	if status != 200 || hits.Load() != 3 {
+		t.Fatalf("single frame status=%d upstream=%d", status, hits.Load())
+	}
+}
+
 func TestVideoPrivateBindingReply(t *testing.T) {
 	if _, ok := businessMediaResult([]byte(`{"structuredContent":{"items":["data:image/png; base64,AA=="]}}`), "video.preflight"); ok {
 		t.Fatal("inline media in result array")

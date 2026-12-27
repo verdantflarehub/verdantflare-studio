@@ -237,16 +237,18 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 	if _, nested := inner[DirectorExpectation]; !ok || inner == nil || nested || !siteBusinessTool(name) || len(name) > 160 {
 		return "", nil, nil, errLite
 	}
-	available := func(target string) bool {
-		for _, tool := range tools {
-			if tool.Name == target && fixedBusinessDefinition(tool) {
-				return true
-			}
+	var selected ToolDefinition
+	for _, tool := range tools {
+		if tool.Name == name && fixedBusinessDefinition(tool) {
+			selected = tool
+			break
 		}
-		return false
 	}
-	if !available(name) {
+	if selected.Name == "" {
 		return "", nil, nil, errLite
+	}
+	if !validPreflightProject(selected, inner, "") {
+		return "", nil, nil, ErrInvalidMediaArguments
 	}
 	if !BudgetTargetVisible(tools, name, inner) {
 		return "", nil, nil, ErrBudgetTargetNotFound

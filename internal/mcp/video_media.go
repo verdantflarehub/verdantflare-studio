@@ -4,8 +4,31 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
+
+func validPreflightProject(tool ToolDefinition, args map[string]any, header string) bool {
+	if tool.Name != "video.preflight" || HasMediaScope(tool.Name, args) {
+		return true
+	}
+	raw, supplied := args["project_id"]
+	if supplied {
+		id, ok := raw.(string)
+		return ok && project.ValidID(id) && (header == "" || header == id)
+	}
+	// Legacy registrations may not require a project. A header alone
+	// cannot satisfy a required argument on the current Video service.
+	switch required := tool.InputSchema["required"].(type) {
+	case []any:
+		return !slices.Contains(required, any("project_id"))
+	case []string:
+		return !slices.Contains(required, "project_id")
+	}
+	return true
+}
 
 func legacyVideoImport(name string) bool {
 	switch name {
