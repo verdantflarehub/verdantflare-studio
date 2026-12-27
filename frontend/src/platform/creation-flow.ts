@@ -1,7 +1,7 @@
 import type { CreationCandidate } from './creation-catalog'
 import type { creationSpaceClient } from './creation-space'
 import { type ReferenceWriter, digest, readReference, uploadReference, referencePreview } from './creation-reference.ts'
-import { creationInput, fields, record, verifiedChannel, verifiedOutput, type Medium, type Row } from './creation-request.ts'
+import { creationInput, fields, record, verifiedChannel, verifiedOutput, type ImageReference, type Medium, type Row } from './creation-request.ts'
 import { fixedID, mossOutput, projectResult, receipt, resultSummary, validTask } from './creation-receipt.ts'
 
 type Context = { stationId: string; organizationId: string; userId: string; installationId: string; appId: string }
@@ -90,6 +90,65 @@ async function videoImages(call: Dependencies['call'], project: string, id: unkn
         typeof r.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(r.sha256)) throw Error('REFERENCE_MISMATCH')
     return { artifactId:r.artifact_id, sha256:r.sha256 }
   })
+}
+
+// Authorize history before writing any local file. Preserve selection order even
+// when an edit base and its references come from different sources.
+async function prepareImages(deps: Dependencies, project: string, sources: ImageReference[]) {
+  const ids: string[] = []
+  const selected = new Map<string, File>()
+  const local: { index: number; file: File }[] = []
+  const history: (() => Promise<void>)[] = []
+  const hashes = new Set<string>()
+  function unique(sha: string) {
+    if (hashes.has(sha)) throw Error('REFERENCE_MISMATCH')
+    hashes.add(sha)
+  }
+  function verifySelection() {
+    for (const [handle, file] of selected) {
+      if (deps.pickedImages?.get(handle) !== file) throw Error('REFERENCE_EXPIRED')
+    }
+  }
+  for (const [index, source] of sources.entries()) {
+    if (source.source === 'picked') {
+      const file = deps.pickedImages?.get(source.handle)
+      if (!file) throw Error('REFERENCE_EXPIRED')
+      selected.set(source.handle, file)
+      const prior = historyFiles.get(file)
+      if (!prior) {
+        local.push({index, file})
+        continue
+      }
+      if (prior.project !== project) throw Error('CREATION_SPACE_CHANGED')
+      ids[index] = prior.artifactId
+      unique(prior.sha256)
+      history.push(async () => {
+        const current = (await videoImages(deps.call, project, prior.task))[prior.index]
+        if (current?.artifactId !== prior.artifactId || current.sha256 !== prior.sha256) throw Error('REFERENCE_MISMATCH')
+      })
+    } else {
+      unique(source.sha256)
+      history.push(async () => {
+        const group = await readImage(deps.call, project, source.taskId)
+        const current = group.outputs.find(o => 'index' in o && o.index === source.index && o.sha256 === source.sha256)
+        if (!current || !fixedID.test(current.artifactId) || (ids[index] && ids[index] !== current.artifactId)) {
+          throw Error('REFERENCE_MISMATCH')
+        }
+        ids[index] = current.artifactId
+      })
+    }
+  }
+  for (const check of history) await check()
+  for (const {index, file} of local) {
+    const input = await readReference(file)
+    unique(input.sha256)
+    verifySelection()
+    ids[index] = (await uploadReference(deps, project, input)).artifactID
+  }
+  if (local.length) {
+    for (const check of history) await check()
+  }
+  return {ids, verifySelection}
 }
 
 function checkCapacity(store: Map<string, File>, files: readonly File[]) {
@@ -295,33 +354,9 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     } else if (reference) {
       args.reference_artifact_ids = [reference.artifactID]
     }
-    if (request.images) {
-      const ids: string[] = []
-      const hashes = new Set<string>()
-      for (const source of request.images) {
-        let original
-        if (source.source === 'picked') {
-          const chosen = deps.pickedImages?.get(source.handle)
-          if (!chosen) throw Error('REFERENCE_EXPIRED')
-          const prior = historyFiles.get(chosen)
-          if (prior) {
-            if (prior.project !== project) throw Error('CREATION_SPACE_CHANGED')
-            original = (await videoImages(call, project, prior.task))[prior.index]
-            if (!original || original.artifactId !== prior.artifactId || original.sha256 !== prior.sha256) {
-              throw Error('REFERENCE_MISMATCH')
-            }
-          } else {
-            const uploaded = await uploadReference(deps, project, await readReference(chosen))
-            original = {artifactId:uploaded.artifactID, sha256:uploaded.sha256}
-          }
-        } else {
-          const group = await readImage(call, project, source.taskId)
-          original = group.outputs.find(o => 'index' in o && o.index === source.index && o.sha256 === source.sha256)
-        }
-        if (!original || !fixedID.test(original.artifactId) || hashes.has(original.sha256)) throw Error('REFERENCE_MISMATCH')
-        hashes.add(original.sha256)
-        ids.push(original.artifactId)
-      }
+    const images = request.images && await prepareImages(deps, project, request.images)
+    if (images) {
+      const ids = images.ids
       if (request.editing) args.source_artifact_id = ids.shift()
       if (ids.length) args.reference_artifact_ids = ids
     }
@@ -329,6 +364,7 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     const key = deps.uuid() + ':' + await digest(payload)
     const confirmed = await space.lookup()
     if (confirmed.state !== 'ready' || confirmed.projectID !== project) throw new Error('CREATION_SPACE_CHANGED')
+    images?.verifySelection()
     // Persist before dispatch. There is deliberately no retry on timeout or a malformed receipt.
     ledger.save({ intentId, key })
     try {
