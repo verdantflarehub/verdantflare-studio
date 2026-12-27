@@ -321,7 +321,7 @@ func (d *DesktopBlender) Call(ctx context.Context, resolve DesktopArtifactIdenti
 			return nil, 502, err
 		}
 	}
-	if _, err = decodeDesktopImageResult(result); err != nil {
+	if _, err = ValidateBlenderBridgeResult(result); err != nil {
 		return nil, 502, err
 	}
 	return result, status, nil

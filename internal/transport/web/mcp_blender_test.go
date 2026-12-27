@@ -135,6 +135,14 @@ func newBlenderBridgeFixture(t *testing.T) *blenderBridgeFixture {
 			if f.mode.Load().(string) == "business-error" {
 				result = map[string]any{"content": []map[string]string{{"type": "text", "text": `{"code":"INSTANCE_EDIT_LEASE_HELD"}`}}, "isError": true}
 			}
+			switch f.mode.Load().(string) {
+			case "image-block":
+				result = map[string]any{"content": []any{map[string]any{"type": "image", "data": "AA==", "mimeType": "image/png"}}, "isError": false}
+			case "nested-text":
+				result = map[string]any{"content": []any{map[string]any{"type": "text", "text": `{"files":[{"content_base64":"AA=="}]}`}}, "isError": false}
+			case "nested-structured":
+				result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "{}"}}, "isError": true, "structuredContent": map[string]any{"files": []any{map[string]any{"download_url": "https://example.invalid/a"}}}}
+			}
 			if f.mode.Load().(string) == "malformed-result" {
 				result = map[string]bool{"ok": true}
 			}
@@ -279,11 +287,17 @@ func TestStationBlenderBridgeContinuousIdentityAndTarget(t *testing.T) {
 }
 
 func TestStationBlenderBridgeProtocolAndBusinessFailure(t *testing.T) {
-	for _, mode := range []string{"redirect", "wrong-id", "duplicate-json", "wrong-type", "compressed", "oversize", "malformed-result", "business-error"} {
+	for _, mode := range []string{"redirect", "wrong-id", "duplicate-json", "wrong-type", "compressed", "oversize", "malformed-result", "business-error", "image-block", "nested-text", "nested-structured"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newBlenderBridgeFixture(t)
 			f.mode.Store(mode)
 			w := f.call(t, "tools/call", "blender.call", bridgeCreateArguments, "actual-member-token")
+			switch mode {
+			case "image-block", "nested-text", "nested-structured":
+				if f.writes.Load() != 1 {
+					t.Fatal("expected one upstream write", f.writes.Load())
+				}
+			}
 			if mode == "business-error" {
 				if w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":true`) || !strings.Contains(w.Body.String(), "INSTANCE_EDIT_LEASE_HELD") || f.writes.Load() != 1 {
 					t.Fatal("original business error lost or replayed", w.Code, w.Body.String())

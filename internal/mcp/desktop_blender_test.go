@@ -76,7 +76,7 @@ func TestDesktopBlenderTLSOneConnectionScopesAndPinnedCalls(t *testing.T) {
 				t.Fatal(dirErr)
 			}
 			var writes, requests atomic.Int32
-			var drift, revoke, protocolError atomic.Bool
+			var drift, revoke, protocolError, invalidMedia atomic.Bool
 			base, g := desktopPeer(t, f, func(w http.ResponseWriter, r *http.Request) {
 				requests.Add(1)
 				if r.Header.Get("Authorization") != "Bearer "+strings.Repeat("b", 32) || r.Header.Get("X-User-Id") != f.identity.SubjectID || r.Header.Get("X-Organization-Id") != f.identity.OrganizationID || r.Header.Get("X-Request-Id") != f.requestID || r.Header.Get("Cookie") != "" || r.Header.Get("X-Project-Id") != "" {
@@ -133,6 +133,9 @@ func TestDesktopBlenderTLSOneConnectionScopesAndPinnedCalls(t *testing.T) {
 						f.core.mu.Unlock()
 					}
 					result = json.RawMessage(`{"content":[{"type":"text","text":"{\"operation_id\":\"original-operation\",\"state\":\"completed\"}"}],"isError":false}`)
+					if invalidMedia.Load() {
+						result = json.RawMessage(`{"content":[{"type":"text","text":"{\"error\":{\"data\":{\"bytes\":[0]}}}"}],"isError":true}`)
+					}
 				default:
 					t.Error("unexpected method", rpc.Method)
 				}
@@ -186,6 +189,11 @@ func TestDesktopBlenderTLSOneConnectionScopesAndPinnedCalls(t *testing.T) {
 			if _, status, err = call("blender.call", raw); err != nil || status != 200 || writes.Load() != 1 {
 				t.Fatal("original call", status, err)
 			}
+			invalidMedia.Store(true)
+			if value, status, err = call("blender.call", raw); err == nil || status != 502 || value != nil || writes.Load() != 2 {
+				t.Fatal("invalid failure returned or replayed", status, err, writes.Load())
+			}
+			invalidMedia.Store(false)
 			before := writes.Load()
 			if _, _, err = call("blender.call", strings.Replace(raw, `"primitive":"cube"`, `"primitive":"unknown"`, 1)); err == nil || writes.Load() != before {
 				t.Fatal("invalid original parameters dispatched")

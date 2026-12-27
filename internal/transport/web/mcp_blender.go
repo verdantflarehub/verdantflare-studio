@@ -307,17 +307,14 @@ func (s *Server) callBlenderBridge(c *gin.Context, request mcprpc.Request, princ
 			return
 		}
 	}
-	var resultShape struct {
-		Content []json.RawMessage `json:"content"`
-		IsError *bool             `json:"isError"`
-	}
-	if json.Unmarshal(result, &resultShape) != nil || len(resultShape.Content) == 0 || resultShape.IsError == nil {
+	failed, err := mcp.ValidateBlenderBridgeResult(result)
+	if err != nil {
 		reject(502, "Invalid Blender tool result")
 		return
 	}
 	// Keep the original MCP content and isError, including recoverable business
 	// failures. A 200 envelope is never rewritten into a successful operation.
-	if site != nil && !*resultShape.IsError {
+	if site != nil && !failed {
 		site.RecordCall(c.Request.Context())
 	}
 	c.Status(200)
