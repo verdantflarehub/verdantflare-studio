@@ -2,7 +2,7 @@ import type { CreationCandidate } from './creation-catalog'
 import type { creationSpaceClient } from './creation-space'
 import { type ReferenceWriter, digest, readReference, uploadReference, referencePreview } from './creation-reference.ts'
 import { creationInput, fields, record, verifiedChannel, verifiedOutput, type Medium, type Row } from './creation-request.ts'
-import { fixedID, mossOutput, receipt, resultSummary, validTask } from './creation-receipt.ts'
+import { fixedID, mossOutput, projectResult, receipt, resultSummary, validTask } from './creation-receipt.ts'
 
 type Context = { stationId: string; organizationId: string; userId: string; installationId: string; appId: string }
 interface Dependencies {
@@ -256,7 +256,9 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       if (!known.taskId) journal(deps, medium, scope, project).save({ intentId, key: known.key, taskId })
       if (action === 'recover') return current
       const detail = record(await call(medium + '.' + action, { task_id: taskId }, project))
-      if (action === 'result') return resultSummary(medium, detail, project, taskId)
+      if (action === 'result') return deps.project
+        ? projectResult(medium, detail, project, taskId)
+        : resultSummary(medium, detail, project, taskId)
       return receipt(medium, detail, project, taskId)
     }
     if (action !== 'submit') throw new Error('NO_CREATION_RECEIPT')

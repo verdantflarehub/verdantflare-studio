@@ -263,3 +263,38 @@ test('failed final music permission check releases only the unsent reservation',
   await assert.rejects(run(submit), /SONG_PENDING/)
   assert.equal(saved.size, 1)
 })
+
+for (const medium of ['image', 'video']) {
+  test('project ' + medium + ' obtains the archive order only from the original task result', async () => {
+    const { run, manifest, host } = setup(medium)
+    const taskId = medium === 'image' ? 'imgtask-0123456789abcdef' : 'video_task_' + 'b'.repeat(32)
+    const orderId = medium + '_order_' + 'a'.repeat(32)
+    manifest.extensions['studio.workbench'].main.generation = { value: JSON.stringify({ intentId, taskId }) }
+    const artifact_id = 'vfa1_' + revisionId, sha256 = 'b'.repeat(64)
+    const raw = { task_id: taskId, project_id: projectId, artifact_id, order_id: orderId,
+      ...(medium === 'image'
+        ? { sha256, received_count: 1, outputs: [{ index: 0, size_bytes: 120, artifact_id, sha256 }] }
+        : { status: 'succeeded', media: { mime: 'video/mp4', sha256, size: 120 } }) }
+    const initial = host.call
+    host.call = async (tool, args, scope) => {
+      if (tool !== medium + '.result') return initial(tool, args, scope)
+      assert.deepEqual(args, { task_id: taskId })
+      assert.equal(scope, projectId)
+      return raw
+    }
+    const read = () => run({ action: 'result', intentId })
+    const out = await read()
+    assert.equal(out.taskId, taskId)
+    assert.equal(out.orderId, orderId)
+    assert.equal(out.outputs[0].artifactId, artifact_id)
+    raw.order_id = (medium === 'image' ? 'video' : 'image') + '_order_' + 'a'.repeat(32)
+    await assert.rejects(read, /INVALID_GENERATION_ORDER/)
+    raw.order_id = orderId
+    raw.task_id = 'unrelated'
+    await assert.rejects(read, /RESULT_MISMATCH/)
+    raw.task_id = taskId
+    delete raw.order_id
+    assert.equal((await read()).orderId, undefined)
+    await assert.rejects(run({ action: 'result', intentId, orderId }))
+  })
+}

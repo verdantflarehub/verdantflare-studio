@@ -1,7 +1,7 @@
 import type { AppContext, Json } from '../app-dashboard/types'
 import { record, type Row } from './creation-request.ts'
 import { readCreationCatalog } from './creation-catalog.ts'
-import { receipt, resultSummary, validTask } from './creation-receipt.ts'
+import { receipt, projectResult, validTask } from './creation-receipt.ts'
 import { runCreation } from './creation-flow.ts'
 import { runMusicCreation } from './creation-music.ts'
 
@@ -239,7 +239,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     const data = record(await call(kind + '.' + action, { task_id: taskId }, project))
     if (data.project_id !== project) return denied()
     return action === 'result'
-      ? resultSummary(kind, data, project, taskId)
+      ? projectResult(kind, data, project, taskId)
       : receipt(kind, data, project, taskId)
   }
   let result: unknown

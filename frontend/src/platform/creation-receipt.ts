@@ -67,6 +67,19 @@ export function resultSummary(medium: Medium, row: Row, project: string, taskId:
   return { taskId, outputs: [{ ...output, duration: Number(media.duration_ms) / 1000 }] }
 }
 
+// Some providers archive task outputs under a generation order. Only
+// forward the order paired with this verified Project result, never input.
+export function projectResult(medium: Medium, row: Row, project: string, taskId: string) {
+  const result = resultSummary(medium, row, project, taskId)
+  const orderId = row.order_id
+  if (orderId == null || orderId === '') return result
+  const format = medium === 'image' ? /^image_order_[0-9a-f]{32}$/ : /^video_order_[0-9a-f]{32}$/
+  if (typeof orderId !== 'string' || !format.test(orderId) || !validTask(medium, taskId)) {
+    throw Error('INVALID_GENERATION_ORDER')
+  }
+  return { ...result, orderId }
+}
+
 export function mossOutput(row: Row, project: string, task: string) {
   const { outputs } = resultSummary('image', row, project, task)
   const first = outputs[0]
