@@ -12,11 +12,15 @@ import (
 
 type telaStub struct {
 	*contentGatewayStub
-	deny bool
+	deny          bool
+	afterTransfer func()
 }
 
 func (g *telaStub) TelaMedia(_ context.Context, p project.Principal, a project.Access, task, role, fixed string) (project.ContentVersion, string, int, error) {
 	g.calls++
+	if g.transfers > 0 && g.afterTransfer != nil {
+		g.afterTransfer()
+	}
 	if g.deny || !p.Valid() || p.OrganizationID != g.version.OrganizationID || a.ProjectID != g.version.Source.ProjectID || task != "tela-20261225000000-0001" || role != "first" || fixed != "vfa1_"+g.version.VersionID {
 		return project.ContentVersion{}, "", 403, project.ErrForbidden
 	}
@@ -63,6 +67,26 @@ func TestTelaSessionContent(t *testing.T) {
 		t.Fatal(got.Status)
 	}
 	r.Body.Close()
+	for _, change := range []string{"deny", "digest", "revision"} {
+		original := *stub
+		g.afterTransfer = func() {
+			switch change {
+			case "deny":
+				g.deny = true
+			case "digest":
+				g.version.SHA256 = strings.Repeat("0", 64)
+			case "revision":
+				g.input.Access.RevisionID = g.version.VersionID
+			}
+		}
+		g.transfers = 0
+		if body, got := f.service.DownloadContent(ctx, "test-session", sid, key, g); got.Status != 403 || body != nil || g.transfers != 1 {
+			t.Fatal("stale transfer", change, got.Status)
+		}
+		*stub = original
+		g.afterTransfer = nil
+		g.deny = false
+	}
 	g.deny = true
 	if _, got = f.service.DownloadContent(ctx, "test-session", sid, key, g); got.Status != 403 || g.transfers != 1 {
 		t.Fatal("revoked read", got.Status)

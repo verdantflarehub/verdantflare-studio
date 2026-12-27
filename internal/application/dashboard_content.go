@@ -318,17 +318,24 @@ func (d *Dashboards) DownloadContent(ctx context.Context, token, sessionID, hand
 		q.Set("world_draft_revision_id", a.WorldDraftRevisionID)
 	}
 	p := project.Principal{OrganizationID: actor.OrganizationID, SubjectID: actor.UserID, RequestID: result.RequestID}
+	var checkTela func() Result
 	if launch.AppID == "tela" || item.TelaTask != "" {
 		reader, ok := gateway.(telaMediaReader)
 		if !ok || launch.AppID != "tela" || item.TelaTask == "" {
 			return nil, contentFailure(403, result.RequestID)
 		}
-		current, rev, status, err := reader.TelaMedia(ctx, p, a, item.TelaTask, item.TelaRole, "vfa1_"+v.VersionID)
-		if err != nil || status != 200 {
-			return nil, contentFailure(status, result.RequestID)
+		checkTela = func() Result {
+			current, rev, status, err := reader.TelaMedia(ctx, p, a, item.TelaTask, item.TelaRole, "vfa1_"+v.VersionID)
+			if err != nil || status != 200 {
+				return contentFailure(status, result.RequestID)
+			}
+			if rev != a.RevisionID || current.ContentRef != v.ContentRef || current.SHA256 != v.SHA256 || current.MIME != v.MIME || current.Size != v.Size {
+				return contentFailure(403, result.RequestID)
+			}
+			return result
 		}
-		if rev != a.RevisionID || current.ContentRef != v.ContentRef || current.SHA256 != v.SHA256 || current.MIME != v.MIME || current.Size != v.Size {
-			return nil, contentFailure(403, result.RequestID)
+		if out := checkTela(); out.Status != 200 {
+			return nil, out
 		}
 	}
 	var resp *http.Response
@@ -360,6 +367,13 @@ func (d *Dashboards) DownloadContent(ctx context.Context, token, sessionID, hand
 	if resp.ContentLength != v.Size || resp.ContentLength > DashboardContentLimit || parseErr != nil || mt != wantMT || resp.Header.Get("Content-Encoding") != "" {
 		resp.Body.Close()
 		return nil, contentFailure(503, result.RequestID)
+	}
+	// Task ownership or the selected output may change while Artifact opens the stream.
+	if checkTela != nil {
+		if out := checkTela(); out.Status != 200 {
+			resp.Body.Close()
+			return nil, out
+		}
 	}
 	if _, err := d.resolver.Inspect(ctx, actor, sessionID); err != nil {
 		resp.Body.Close()
