@@ -394,6 +394,29 @@ func TestVideoPreflightProjectScope(t *testing.T) {
 		}
 	}
 	check(pid, 200, true)
+	refs := args["references"].(map[string]any)
+	first := refs["images"].([]any)[0]
+	last := map[string]any{"purpose": "last_frame", "artifact_id": "vfa1_" + desktopArtifactID()}
+	for _, images := range [][]any{
+		{map[string]any{"purpose": "first_frame"}},
+		{first, map[string]any{"purpose": "last_frame"}},
+		{first, map[string]any{"purpose": "last_frame", "artifact_id": nil}},
+		{last}, {first, first}, {first, last, last},
+	} {
+		refs["images"] = images
+		check(pid, 400, false)
+		for _, tool := range []string{"video.create", "video.generate"} {
+			if validVideoArguments(tool, args) || validVideoArguments("video.budget", map[string]any{"tool": tool, "arguments": args}) {
+				t.Fatal("invalid explicit frame accepted", tool)
+			}
+		}
+	}
+	if hits.Load() != 2 {
+		t.Fatal("invalid frames reached upstream")
+	}
+	refs["images"] = []any{last, first}
+	check(pid, 200, true)
+	refs["images"] = []any{first}
 	check(desktopArtifactID(), 400, true)
 	for _, bad := range []any{nil, "", "legacy", 1} {
 		args["project_id"] = bad
@@ -404,7 +427,7 @@ func TestVideoPreflightProjectScope(t *testing.T) {
 	check("", 400, false)
 	args["project_id"] = pid
 	_, status, _ := g.CallVerified(t.Context(), name, args, p, "")
-	if status != 200 || hits.Load() != 3 {
+	if status != 200 || hits.Load() != 5 {
 		t.Fatalf("single frame status=%d upstream=%d", status, hits.Load())
 	}
 }

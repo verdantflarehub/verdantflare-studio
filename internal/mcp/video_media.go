@@ -38,6 +38,35 @@ func legacyVideoImport(name string) bool {
 	return false
 }
 
+// The shared reference schema allows arbitrary string fields. An explicit
+// frame still needs its own fixed ID, even inside a budget request.
+func validExplicitVideoFrames(refs map[string]any) bool {
+	images, _ := refs["images"].([]any)
+	var first, last bool
+	for _, item := range images {
+		frame, _ := item.(map[string]any)
+		switch frame["purpose"] {
+		case "first_frame":
+			if first {
+				return false
+			}
+			first = true
+		case "last_frame":
+			if last {
+				return false
+			}
+			last = true
+		default:
+			continue
+		}
+		id, _ := frame["artifact_id"].(string)
+		if !validMediaID(id) {
+			return false
+		}
+	}
+	return !last || first
+}
+
 func validVideoArguments(name string, args map[string]any) bool {
 	if name == "h3motion.result" && !validResultLocator(args, "task_id") {
 		return false

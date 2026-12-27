@@ -187,6 +187,11 @@ func privateVideoBinding(key string) bool {
 }
 
 func validBusinessValue(value any, domain, field string) bool {
+	if domain == "video" && field == "references" {
+		if refs, ok := value.(map[string]any); ok && !validExplicitVideoFrames(refs) {
+			return false
+		}
+	}
 	// Shot keys are user-chosen asset names. Each value must be one fixed
 	// image version, including in the arguments of a budget request.
 	if domain == "video-shot" && field == "bindings" {

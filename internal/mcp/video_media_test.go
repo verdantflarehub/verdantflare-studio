@@ -39,6 +39,10 @@ func TestVideoFixedOnlyCatalog(t *testing.T) {
 	if _, err = d.arguments("video.preflight", []byte(singleFrameInput)); err != nil {
 		t.Fatal(err)
 	}
+	missing := strings.Replace(singleFrameInput, `}]}`, `},{"purpose":"last_frame"}]}`, 1)
+	if _, err = d.arguments("video.preflight", []byte(missing)); err == nil {
+		t.Fatal("desktop accepted an unbound last frame")
+	}
 	for _, tool := range previews {
 		if _, err := d.arguments(tool.Name, []byte(`{"video_task_id":"shot"}`)); err == nil {
 			t.Fatal(tool.Name)
