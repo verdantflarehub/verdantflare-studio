@@ -196,6 +196,10 @@ func DiscoverCatalog(tools []ToolDefinition, args map[string]any, siteReview boo
 					data["workflow"] = filmCommission + " 横版自然景物 15 秒、两到三镜，先查“自然多镜”，须逐镜拍摄后在项目内硬切交付。"
 				}
 			}
+		case "人物单镜":
+			if rehearsalAvailable(tools) {
+				data["workflow"] = portraitWorkflow
+			}
 		case "导演派单", "完整短片", "短片前期":
 			if rehearsalAvailable(tools) {
 				data["workflow"] = directorWorkflow

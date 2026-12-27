@@ -43,6 +43,9 @@ func directorPlan(problem, locked string, tasks []any) map[string]any {
 			"questions": []map[string]any{{"action": "read", "stage": "story", "role": "director-film", "problem": "分场剧本怎样审稿，何时可以备料和排分镜？", "check": "核实回文包含本次流程判断，只有相似案例时保留缺口。"}},
 		}
 	}
+	if advice := portraitPlan(problem, locked, pending, tasks); advice != nil {
+		return advice
+	}
 	next := deskPlan(problem, locked, tasks, pending)
 	if next != nil && next["action"] != nil {
 		return next
