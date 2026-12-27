@@ -84,8 +84,9 @@ func videoReadResult(name string, args map[string]any, projectID string, raw jso
 	if reply.Structured == nil && !reply.IsError {
 		return nil, false
 	}
-	data := videoSummary(reply.Structured)
-	if name == "video.status" && !reply.IsError && reply.Structured["error"] == nil && projectID != "" && data["project_id"] == projectID && matchesHistoryTask(args, data, projectID) {
+	statusMedia := name == "video.status" && !reply.IsError && matchesVideoStatus(args, reply.Structured, projectID)
+	data := projectVideoSummary(reply.Structured, name != "video.status" || statusMedia)
+	if statusMedia && projectID != "" && matchesHistoryTask(args, data, projectID) {
 		if refs := videoHistoryImages(reply.Structured["reference_mapping"]); len(refs) > 0 {
 			data["reference_mapping"] = refs
 		}
@@ -121,6 +122,29 @@ func videoReadResult(name string, args map[string]any, projectID string, raw jso
 	text, _ := json.Marshal(data)
 	out, err := json.Marshal(map[string]any{"structuredContent": data, "content": []any{map[string]string{"type": "text", "text": string(text)}}, "isError": reply.IsError})
 	return out, err == nil
+}
+
+// Legacy status replies can report progress without identifying the task.
+// Only expose media when the receipt also identifies the requested operation.
+func matchesVideoStatus(args, data map[string]any, pid string) bool {
+	task := videoResultTask(data)
+	project, _ := data["project_id"].(string)
+	if task == "" || project == "" || pid != "" && project != pid ||
+		hasVideoField(args, "project_id") && args["project_id"] != project ||
+		data["error"] != nil && data["error"] != "" {
+		return false
+	}
+	if hasVideoField(args, "task_id") || hasVideoField(args, "video_task_id") {
+		return task == videoResultTask(args)
+	}
+	key, _ := args["idempotency_key"].(string)
+	if strings.TrimSpace(key) == "" {
+		return false
+	}
+	if hasVideoField(data, "idempotency_key") && data["idempotency_key"] != "" {
+		return data["idempotency_key"] == key
+	}
+	return data["request_id"] == key
 }
 
 func hasVideoField(data map[string]any, key string) bool {
@@ -247,11 +271,15 @@ func fixedVideoMedia(value any) (map[string]any, bool) {
 }
 
 func videoSummary(data map[string]any) map[string]any {
+	return projectVideoSummary(data, true)
+}
+
+func projectVideoSummary(data map[string]any, includeMediaIDs bool) map[string]any {
 	out := map[string]any{}
 	for key, value := range data {
 		switch key {
 		case "artifact_id", "output_artifact_id":
-			if id, ok := value.(string); ok && validMediaID(id) {
+			if id, ok := value.(string); includeMediaIDs && ok && validMediaID(id) {
 				out[key] = id
 			}
 		case "delivery", "collection":
@@ -262,14 +290,14 @@ func videoSummary(data map[string]any) map[string]any {
 			fallthrough
 		case "order", "error", "media", "parameters":
 			if obj, ok := value.(map[string]any); ok {
-				out[key] = videoSummary(obj)
+				out[key] = projectVideoSummary(obj, includeMediaIDs)
 			}
 		case "tasks", "orders", "outputs", "inputs", "image_guides":
 			if rows, ok := value.([]any); ok {
 				items := []any{}
 				for _, item := range rows {
 					if obj, ok := item.(map[string]any); ok {
-						items = append(items, videoSummary(obj))
+						items = append(items, projectVideoSummary(obj, includeMediaIDs))
 					}
 				}
 				out[key] = items

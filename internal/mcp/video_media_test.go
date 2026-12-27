@@ -311,6 +311,42 @@ func TestVideoProofRelay(t *testing.T) {
 	}
 }
 
+func TestVideoStatusMediaScope(t *testing.T) {
+	pid, task, fixed := desktopArtifactID(), "shot", "vfa1_"+desktopArtifactID()
+	for _, state := range []string{"task", "key", "foreign", "missing", "alias", "other", "error", "wrongKey", "conflict"} {
+		t.Run(state, func(t *testing.T) {
+			args := map[string]any{"video_task_id": task}
+			data := map[string]any{"project_id": pid, "task_id": task, "status": "succeeded", "artifact_id": fixed,
+				"outputs": []any{map[string]any{"output_artifact_id": fixed}}}
+			switch state {
+			case "foreign":
+				data["project_id"] = desktopArtifactID()
+			case "missing":
+				delete(data, "project_id")
+			case "alias":
+				data["video_task_id"] = "wrong"
+			case "other":
+				args["video_task_id"] = "other"
+			case "key", "wrongKey", "conflict":
+				args = map[string]any{"idempotency_key": "key"}
+				data["request_id"] = state
+				if state == "conflict" {
+					data["request_id"], data["idempotency_key"] = "key", "other"
+				}
+			}
+			raw, _ := json.Marshal(map[string]any{"structuredContent": data, "isError": state == "error"})
+			out, ok := videoReadResult("video.status", args, pid, raw)
+			want := 0
+			if state == "task" || state == "key" {
+				want = 4
+			}
+			if !ok || strings.Count(string(out), fixed) != want {
+				t.Fatalf("unexpected status media: %s", out)
+			}
+		})
+	}
+}
+
 func TestVideoHistoryProjection(t *testing.T) {
 	pid, task := desktopArtifactID(), "vec-20261201000000-0012"
 	first, second := "vfa1_"+desktopArtifactID(), "vfa1_"+desktopArtifactID()
