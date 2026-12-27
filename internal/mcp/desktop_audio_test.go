@@ -320,6 +320,37 @@ func TestDesktopAudioCapabilityActualProductionAndSpeechSamples(t *testing.T) {
 	}
 }
 
+func TestMusicCapabilityMediaDeclarations(t *testing.T) {
+	const name = "music.production_capabilities"
+	data := desktopAudioCapabilityExample(t, name)
+	original, err := json.Marshal(map[string]any{"structuredContent": data, "content": []any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := businessMediaReply(original, name, nil); !ok {
+		t.Fatal("gateway rejected original music capability")
+	}
+	schemas := data["schemas"].(map[string]any)
+	for _, declaration := range []string{
+		`{"type":"object","properties":{"blob":{"type":"string"}}}`,
+		`{"type":"object","allOf":[{"required":["blob"]}]}`,
+		`{"type":"object","properties":{"tracks":{"type":"array","items":{"type":"string","format":"binary"}}}}`,
+		`{"type":"object","$defs":{"sample":{"type":"string","contentEncoding":"base64"}}}`,
+	} {
+		schemas["mix.render"] = json.RawMessage(declaration)
+		raw, err := json.Marshal(map[string]any{"structuredContent": data, "content": []any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := businessMediaReply(raw, name, nil); ok {
+			t.Errorf("gateway admitted %s", declaration)
+		}
+		if _, err := projectDesktopAudioCapabilities(raw, name); err == nil {
+			t.Errorf("desktop admitted %s", declaration)
+		}
+	}
+}
+
 func TestSpeechBudgetRequiresExpandedPin(t *testing.T) {
 	regs := desktopAudioRegistrations(t, "https://audio.test/mcp")
 	d := DesktopAudio{policy: desktopAudioFixturePolicy(t, regs)}

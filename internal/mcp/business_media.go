@@ -11,18 +11,21 @@ import (
 
 // In-process callers may use typed maps and slices. Validate the same JSON
 // representation as a remote call without mutating the forwarded arguments.
-func validBusinessMedia(args map[string]any, domain string) bool {
+func normalizedBusinessArgs(args map[string]any) (map[string]any, bool) {
 	raw, err := json.Marshal(args)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	var value any
-	if dec.Decode(&value) != nil {
-		return false
-	}
-	return validBusinessValue(value, domain, "")
+	var value map[string]any
+	err = dec.Decode(&value)
+	return value, err == nil
+}
+
+func validBusinessMedia(args map[string]any, domain string) bool {
+	value, ok := normalizedBusinessArgs(args)
+	return ok && validBusinessValue(value, domain, "")
 }
 
 // Media data URIs can carry percent-encoded bytes without a base64 marker.
@@ -53,7 +56,7 @@ func transportField(key string) bool {
 		"audiobytes", "videobytes", "imagebytes", "filebytes", "mediabytes", "rawbytes", "contentbytes",
 		"audiob64", "videob64", "imageb64", "fileb64", "mediab64", "rawb64", "contentb64":
 		return true
-	case "content", "contentref", "sourcecontentref", "cref", "contentpath", "base64", "datab64", "bytes", "data",
+	case "content", "contentref", "sourcecontentref", "cref", "contentpath", "base64", "datab64", "bytes", "data", "blob",
 		"chunks", "chunk", "chunkindex", "chunksize", "chunkoffset", "chunkcount", "uploadid", "importid",
 		"original", "returnoriginal", "includeoriginal", "file", "filename", "url", "uri", "path", "dataurl",
 		"sourceurl", "downloadurl", "uploadurl", "audiourl", "videourl", "imageurl", "downloadpath", "filepath", "localpath", "storeid":

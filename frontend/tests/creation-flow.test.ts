@@ -137,6 +137,36 @@ test('image: selected candidate is checked on a new browser and only edit uses t
   }
 })
 
+test('mixed edit rechecks history after upload and keeps the selected base on retry', async () => {
+  for (const historyFirst of [true, false]) {
+    const {deps, calls, overrides} = fixture()
+    const options = await deps.catalog()
+    Object.assign(options[0], {edit:{max:2, scene:true, inheritAspect:false}})
+    const host = {...deps, catalog:async () => options, pickedImages:new Map([[intentId, local]])}
+    const fixed = 'vfa1_' + project
+    const output = {index:0, artifact_id:fixed, sha256:hash, size_bytes:42}
+    overrides['image.result'] = () => ({project_id:project, task_id:imageId, received_count:1,
+      artifact_id:output.artifact_id, sha256:hash, outputs:[output]})
+    overrides['image.edit'] = () => ({task_id:imageId, status:'queued'})
+    const references = [{source:'history', taskId:imageId, index:0, sha256:hash}, {source:'picked', handle:intentId}]
+    if (!historyFirst) references.reverse()
+    const submit = () => runCreation('image', {...image, edit:true, references}, host)
+    overrides.write = meta => {
+      output.artifact_id = 'vfa1_' + intentId
+      return {status:'hit', artifact_id:videoArtifact, sha256:meta.sha256, size:meta.size, mime:meta.mime}
+    }
+    await assert.rejects(submit(), /REFERENCE_MISMATCH/)
+    assert.equal(calls.some(([name]) => name === 'image.edit'), false)
+    output.artifact_id = fixed
+    delete overrides.write
+    await submit()
+    const sent = calls.filter(([name]) => name === 'image.edit')
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0][1].source_artifact_id, historyFirst ? fixed : videoArtifact)
+    assert.deepEqual(sent[0][1].reference_artifact_ids, [historyFirst ? videoArtifact : fixed])
+  }
+})
+
 test('image: reject missing base, unsupported edit and caller supplied file paths before writing', async () => {
   const f=fixture()
   await assert.rejects(f.op({...image,edit:true}),/EDIT_UNAVAILABLE/)

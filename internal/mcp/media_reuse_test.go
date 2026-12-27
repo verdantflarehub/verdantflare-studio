@@ -14,8 +14,98 @@ import (
 	"testing"
 	"time"
 
+	"github.com/verdantflarehub/verdantflare-studio/internal/desktopconnection"
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
+
+func TestDesktopStationMediaReceipt(t *testing.T) {
+	p := project.Principal{OrganizationID: desktopArtifactID(), SubjectID: desktopArtifactID(), RequestID: desktopArtifactID()}
+	ref := project.ContentRef{StoreID: desktopArtifactID(), ArtifactID: desktopArtifactID(), VersionID: desktopArtifactID()}
+	i := desktopconnection.UploadIntent{ProjectID: desktopArtifactID(), WriteID: desktopArtifactID(), SHA256: strings.Repeat("a", 64), Size: 17}
+	i.RequestSHA256 = artifactWriteSHA(i, "user_import", "audio/wav", "")
+	u := desktopconnection.UploadRegistration{State: "uploading", UploadID: desktopArtifactID(), Intent: i, ContentRef: &ref, OrganizationID: p.OrganizationID, SubjectID: p.SubjectID}
+	v := project.ContentVersion{SchemaVersion: 2, ContentRef: ref, OrganizationID: p.OrganizationID, CreatedBy: p.SubjectID, SHA256: i.SHA256, Size: i.Size, MIME: "audio/wav", VersionNo: 1, CreatedAt: time.Now().UTC(), Source: project.Source{Kind: "user_import", ProjectID: i.ProjectID}}
+	hit := mediaFromVersion(v)
+	for _, tc := range []struct {
+		name               string
+		completed, success bool
+		commits, resolves  int32
+	}{
+		{"registered", false, true, 1, 1},
+		{"retry", true, true, 0, 1},
+		{"ordinary", false, false, 1, 0},
+		{"ordinary-retry", true, false, 0, 1},
+		{"wrong-size", false, false, 1, 1},
+		{"wrong-id", false, false, 1, 0},
+		{"non-media", false, false, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var commits, resolves atomic.Int32
+			peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Header.Get("X-Project-Id") != i.ProjectID || r.Header.Get("X-User-Id") != p.SubjectID || r.Header.Get("X-Organization-Id") != p.OrganizationID {
+					t.Error("lost project or principal")
+				}
+				switch r.URL.Path {
+				case "/mcp":
+					commits.Add(1)
+					var req struct {
+						Params struct {
+							Name      string
+							Arguments map[string]string
+						}
+					}
+					if json.NewDecoder(r.Body).Decode(&req) != nil || req.Params.Name != "artifact.write" || req.Params.Arguments["mode"] != "commit_media" || req.Params.Arguments["upload_id"] != u.UploadID || req.Params.Arguments["project_id"] != i.ProjectID {
+						t.Error("unexpected commit")
+					}
+					out := hit
+					switch tc.name {
+					case "wrong-size":
+						out.Size++
+					case "wrong-id":
+						out.ArtifactID = "vfa1_" + desktopArtifactID()
+					case "non-media":
+						out.MIME = "text/plain"
+					}
+					var data any = out
+					if tc.name == "ordinary" {
+						data = map[string]string{"code": "PERMISSION_DENIED", "request_id": p.RequestID}
+					}
+					json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": tc.name == "ordinary", "structuredContent": data}})
+				case "/v2/artifacts/media/resolve":
+					resolves.Add(1)
+					if tc.name == "ordinary-retry" {
+						w.WriteHeader(404)
+						json.NewEncoder(w).Encode(map[string]string{"code": "NOT_FOUND", "message": "missing", "request_id": p.RequestID})
+						return
+					}
+					json.NewEncoder(w).Encode(v)
+				default:
+					t.Error("unexpected fallback")
+					w.WriteHeader(404)
+				}
+			}))
+			defer peer.Close()
+			t.Setenv("STUDIO_CONTENT_SERVICE_MODE", "split")
+			t.Setenv("STUDIO_ARTIFACT_URL", peer.URL)
+			t.Setenv("STUDIO_ARTIFACT_SERVICE_TOKEN", strings.Repeat("a", 32))
+			g := NewGatewayWithClient(nil)
+			g.services["artifact"] = ServiceRegistration{Domain: "artifact", Endpoint: peer.URL + "/mcp", Tools: []ToolDefinition{{Name: "artifact.write"}}}
+			d := DesktopArtifact{gateway: g, storeID: ref.StoreID}
+			reg := u
+			if tc.completed {
+				reg.State = "completed"
+			}
+			got, err := d.stationMediaReceipt(t.Context(), p, reg)
+			if tc.name == "ordinary" && err != project.ErrForbidden {
+				t.Fatal("Station permission denial lost")
+			}
+			if (err == nil) != tc.success || tc.success && got != hit || !tc.success && got != (mediaReceipt{}) || commits.Load() != tc.commits || resolves.Load() != tc.resolves {
+				t.Fatalf("error=%v commits=%d resolves=%d", err, commits.Load(), resolves.Load())
+			}
+		})
+	}
+}
 
 func TestProjectMediaRevokedDuringDispatch(t *testing.T) {
 	p := project.Principal{OrganizationID: desktopArtifactID(), SubjectID: desktopArtifactID(), RequestID: desktopArtifactID()}

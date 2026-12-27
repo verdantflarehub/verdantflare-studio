@@ -117,6 +117,48 @@ func TestVideoChannelInlineImage(t *testing.T) {
 	}
 }
 
+func TestVideoCapabilityParameterSchemas(t *testing.T) {
+	const pattern = `^vfa1_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`
+	type obj = map[string]any
+	fixed := obj{"type": "string", "pattern": pattern}
+	for _, key := range []string{"parameter_schema", "channel_parameter_schema"} {
+		data := videoCapabilitiesExample()
+		row := data["routes"].([]any)[0].(obj)
+		props := obj{"artifact_id": fixed, "artifact_ids": obj{"type": "array", "items": fixed}}
+		row[key] = obj{"properties": obj{"first_frame": obj{"type": "object", "properties": props, "required": []string{"artifact_id"}}}}
+		row["artifact_id"] = fixed
+		for _, textOnly := range []bool{true, false} {
+			web, ok := businessMediaReply(videoCapabilitiesEnvelope(t, data, textOnly, false), "video.capabilities", nil)
+			if !ok {
+				t.Fatal(key, "single frame rejected")
+			}
+			out := web["structuredContent"].(obj)
+			r := out["routes"].([]any)[0].(obj)
+			frame := r[key].(obj)["properties"].(obj)["first_frame"].(obj)
+			got := frame["properties"].(obj)
+			if r["artifact_id"] != nil || !operatorArtifactSchema(got["artifact_id"]) || !operatorArtifactSchema(got["artifact_ids"].(obj)["items"]) || frame["required"].([]any)[0] != "artifact_id" {
+				t.Fatal(key, "fixed ID declaration confused with result value")
+			}
+			b, _ := json.Marshal(out)
+			if web["content"].([]map[string]string)[0]["text"] != string(b) {
+				t.Fatal(key, "text mismatch")
+			}
+		}
+		for _, bad := range []obj{
+			{"artifact_id": obj{"type": "string"}},
+			{"artifact_ids": obj{"type": "array", "items": obj{"type": "string"}}},
+			{"payload": obj{"type": "string", "format": "byte"}},
+			{"payload": obj{"type": "array", "items": obj{"format": "binary"}}},
+			{"payload": obj{"oneOf": []any{obj{"contentEncoding": "base64"}}}},
+		} {
+			row[key] = obj{"properties": bad}
+			if _, ok := businessMediaReply(videoCapabilitiesEnvelope(t, data, false, false), "video.capabilities", nil); ok {
+				t.Fatal(key, "invalid media schema accepted", bad)
+			}
+		}
+	}
+}
+
 func TestVideoCapabilitiesFixedReferences(t *testing.T) {
 	data := videoCapabilitiesExample()
 	data["reference_media_limits"] = map[string]any{"max_file_bytes": 1024, "reference_audio_duration_seconds": map[string]any{"minimum": 2, "maximum": 15}}

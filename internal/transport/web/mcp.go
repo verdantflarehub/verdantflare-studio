@@ -162,6 +162,10 @@ func (s *Server) mcpHandler(c *gin.Context) {
 				return
 			}
 		}
+		if !mcp.PublicTool(name) {
+			mcprpc.Reject(c.Writer, c.Request, request, 404, -32602, "tool_not_found")
+			return
+		}
 		if actor != nil {
 			found := false
 			visible := directoryTools()
@@ -186,7 +190,7 @@ func (s *Server) mcpHandler(c *gin.Context) {
 			mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Unexpected project header")
 			return
 		}
-		if (name == resourcesBudgetTool || name == databaseRepairTool) && s.databaseAccess == nil {
+		if name == databaseRepairTool && s.databaseAccess == nil {
 			mcprpc.Reject(c.Writer, c.Request, request, 403, -32602, "Tool unavailable")
 			return
 		}
@@ -198,10 +202,6 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		defer func() { usage.Record(c.Request.Context(), principal, name, c.Writer.Status()) }()
 		if mcp.IsShotFallback(name, args) {
 			mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Reserved shot key: use video.production_shoot for the original attempt. Do not change the key or use reference fallback.")
-			return
-		}
-		if name == resourcesBudgetTool {
-			s.resourcesBudget(c, request, args)
 			return
 		}
 		if name == databaseRepairTool && s.databaseAccess != nil {

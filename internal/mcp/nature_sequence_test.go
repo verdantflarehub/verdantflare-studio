@@ -47,6 +47,9 @@ func TestNatureSequence(t *testing.T) {
 		t.Fatal("cut capability mismatch")
 	}
 	clips := make([]any, 6)
+	for i := range clips {
+		clips[i] = map[string]any{"artifact_id": "vfa1_" + desktopArtifactID()}
+	}
 	args := map[string]any{"action": "cut", "target_frames": 1008, "drama_clips": clips}
 	name, in, _, err := UnwrapInvocation(onlyProject, map[string]any{"name": "project.production_apply", "arguments": args})
 	if err != nil || name != "project.production_apply" || len(in["drama_clips"].([]any)) != 6 {

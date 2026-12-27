@@ -355,7 +355,7 @@ func (d *Desktop) Tools(ctx context.Context, resolve DesktopArtifactIdentity) ([
 	if _, e = d.Check(ctx, resolve, a); e != nil {
 		return nil, e
 	}
-	return tools, nil
+	return PublicTools(tools), nil
 }
 
 func (d *Desktop) arguments(name string, raw []byte) (map[string]any, error) {
@@ -405,6 +405,9 @@ func (d *Desktop) admitted(name string) bool {
 }
 
 func (d *Desktop) Call(ctx context.Context, resolve DesktopArtifactIdentity, name string, raw []byte) (any, int, error) {
+	if !PublicTool(name) {
+		return nil, 404, ErrBudgetTargetNotFound
+	}
 	// Exact admission precedes all business dispatch. Image owns its original
 	// signature checks; all other tools use the approved original JSON Schema.
 	var args map[string]any

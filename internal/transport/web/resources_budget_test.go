@@ -41,8 +41,8 @@ func TestResourcesBudgetSiteGrant(t *testing.T) {
 		wrap, changed bool
 		status, used  int
 	}{
-		{"direct", false, false, 200, 1},
-		{"wrapped", true, false, 200, 1},
+		{"direct", false, false, 404, 0},
+		{"wrapped", true, false, 403, 0},
 		{"revoked-during-call", true, true, 403, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,32 +60,17 @@ func TestResourcesBudgetSiteGrant(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.router = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { r.Host = "studio.example"; h.ServeHTTP(w, r) })
-			name, args := resourcesBudgetTool, quote
+			name, args := "resources.budget", quote
 			if tc.wrap {
 				name = "studio.invoke_tool"
 				args = `{"name":"resources.budget","arguments":` + quote + `}`
 			}
 			res := f.call(t, "tools/call", name, args, "vfma_"+strings.Repeat("x", 43))
-			if res.Code != tc.status || peer.checks != 2 || int(peer.used.Load()) != tc.used || peer.repairs != 0 || acl.reads != 0 || acl.writes != 0 {
+			if res.Code != tc.status || peer.checks < 1 || int(peer.used.Load()) != tc.used || peer.repairs != 0 || acl.reads != 0 || acl.writes != 0 {
 				t.Fatalf("status %d, grant checks %d, uses %d, repairs %d, installation reads/writes %d/%d", res.Code, peer.checks, peer.used.Load(), peer.repairs, acl.reads, acl.writes)
 			}
-			if tc.changed {
-				if strings.Contains(res.Body.String(), "structuredContent") {
-					t.Fatal("returned a quote after grant changed")
-				}
-				return
-			}
-			var rpc struct {
-				Result struct{ StructuredContent map[string]any }
-			}
-			if json.Unmarshal(res.Body.Bytes(), &rpc) != nil {
-				t.Fatal("invalid result")
-			}
-			q := rpc.Result.StructuredContent
-			items, _ := q["items"].([]any)
-			points, ok := q["points"]
-			if !ok || points != nil || q["tool"] != databaseRepairTool || q["status"] != "unknown" || q["reason"] == nil || len(items) != 1 || strings.Contains(res.Body.String(), "fixture") {
-				t.Fatal("incomplete or disclosing quote")
+			if strings.Contains(res.Body.String(), "structuredContent") {
+				t.Fatal("retired quote returned data")
 			}
 		})
 	}
@@ -96,7 +81,7 @@ func TestResourcesBudgetCatalogs(t *testing.T) {
 	const quote = `{"tool":"resources.repair_app_database","arguments":{"appId":"fixture"}}`
 	for _, tc := range []struct{ profile, header, value, visible string }{
 		{"lite", "", "", "studio.invoke_tool"},
-		{"full", "X-VF-MCP-Tool-Catalog", "full", resourcesBudgetTool},
+		{"full", "X-VF-MCP-Tool-Catalog", "full", "resources.budget"},
 		{"portable", "X-VF-MCP-Tool-Names", "portable-v1", "resources__budget"},
 	} {
 		t.Run(tc.profile, func(t *testing.T) {
@@ -123,7 +108,7 @@ func TestResourcesBudgetCatalogs(t *testing.T) {
 					matches++
 				}
 			}
-			if matches != 1 {
+			if (tc.profile == "lite" && matches != 1) || (tc.profile != "lite" && matches != 0) {
 				t.Fatal("directory matches", matches)
 			}
 			repair := databaseRepairTool
@@ -133,17 +118,18 @@ func TestResourcesBudgetCatalogs(t *testing.T) {
 			}
 			if tc.profile == "lite" {
 				found := f.call(t, "tools/call", "studio.discover_tools", `{"name":"resources.budget"}`, token)
-				if found.Code != 200 || !strings.Contains(found.Body.String(), databaseRepairTool) {
-					t.Fatal("missing target schema")
+				if found.Code != 200 || strings.Contains(found.Body.String(), "resources.budget") {
+					t.Fatal("unexpected budget schema")
 				}
 				wrap = func(in string) string { return `{"name":"resources.budget","arguments":` + in + `}` }
 			}
 			if acl.reads != 0 || acl.writes != 0 {
 				t.Fatal("directory triggered access")
 			}
+			wantStatus := map[string]int{"full": 404, "lite": 403, "portable": 400}[tc.profile]
 			for _, name := range []string{"resources.budget", "world.get", "studio.invoke_tool"} {
 				res := f.call(t, "tools/call", tc.visible, wrap(strings.Replace(quote, databaseRepairTool, name, 1)), token)
-				if res.Code != 404 {
+				if res.Code != wantStatus {
 					t.Fatal("unexpected target", name, res.Code)
 				}
 			}
@@ -153,7 +139,7 @@ func TestResourcesBudgetCatalogs(t *testing.T) {
 				if tc.profile == "lite" {
 					execName = tc.visible
 					wrapper := f.call(t, "tools/call", execName, `{"name":"resources.budget","arguments":`+quote+`,"`+field+`":null}`, token)
-					if wrapper.Code != 400 || !strings.Contains(wrapper.Body.String(), "unsupported_parameter: "+field) {
+					if wrapper.Code != 403 {
 						t.Fatal("wrapper", field, wrapper.Code)
 					}
 					execArgs = `{"name":"resources.repair_app_database","arguments":` + execArgs + `}`
@@ -162,22 +148,10 @@ func TestResourcesBudgetCatalogs(t *testing.T) {
 				if reply.Code != 400 || !strings.Contains(reply.Body.String(), "unsupported_parameter: "+field) {
 					t.Fatal("execution", field, reply.Code)
 				}
-				outer := strings.Replace(quote, `"tool"`, `"`+field+`":null,"tool"`, 1)
-				envelope := f.call(t, "tools/call", tc.visible, wrap(outer), token)
-				if envelope.Code != 400 || !strings.Contains(envelope.Body.String(), "unsupported_parameter: "+field) {
-					t.Fatal("envelope", field, envelope.Code)
-				}
-				bad := strings.Replace(quote, `"appId"`, `"`+field+`":null,"appId"`, 1)
-				res := f.call(t, "tools/call", tc.visible, wrap(bad), token)
-				if res.Code != 400 || !strings.Contains(res.Body.String(), "unsupported_parameter: arguments."+field) {
-					t.Fatal(field, res.Code)
-				}
-			}
-			if acl.reads != 0 || acl.writes != 0 {
-				t.Fatal("invalid target triggered access")
+
 			}
 			res := f.call(t, "tools/call", tc.visible, wrap(quote), token)
-			if res.Code != 200 || acl.reads != 1 || acl.writes != 0 || !strings.Contains(res.Body.String(), `"points":null`) {
+			if res.Code != wantStatus || acl.reads != 0 || acl.writes != 0 {
 				t.Fatal(res.Code, acl.reads, acl.writes)
 			}
 		})

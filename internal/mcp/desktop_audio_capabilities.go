@@ -61,7 +61,7 @@ func projectDesktopAudioCapabilities(raw []byte, name string) (any, error) {
 		selected := map[string]any{}
 		for _, operation := range []string{"voice.tune", "voice.process", "music.instrument_render", "mix.render"} {
 			schema, ok := all[operation].(map[string]any)
-			if !ok || schema["type"] != "object" {
+			if !ok || schema["type"] != "object" || !mediaTransportSchemaSafe(operation, schema, 0) {
 				return nil, project.ErrDependency
 			}
 			compiler := desktopSchemaCompiler()
