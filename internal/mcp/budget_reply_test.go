@@ -30,7 +30,8 @@ func TestBudgetReplyFor(t *testing.T) {
 	encoded, _ := json.Marshal(q)
 	same := string(encoded)
 	q2 := budgetTestResult(target)["structuredContent"].(map[string]any)
-	q2["points"] = "5"
+	q2["status"] = "estimated"
+	q2["items"] = []any{map[string]any{"source": "channel", "amount": "5", "unit": "credits"}}
 	changed, _ := json.Marshal(q2)
 	for _, tc := range []struct {
 		name   string
@@ -95,6 +96,9 @@ func TestBudgetQuoteContract(t *testing.T) {
 		{"unknown", map[string]any{"status": "unknown", "items": []any{missing}, "reason": "no rate"}, true},
 		{"partial without reason", map[string]any{"status": "partial", "items": []any{priced, missing}}, false},
 		{"unknown counted as free", map[string]any{"items": []any{missing}}, false},
+		{"free with missing rate", map[string]any{"reason": "rate_unknown"}, false},
+		{"free with platform charge", map[string]any{"points": "2"}, false},
+		{"free before platform pricing", map[string]any{"points": "0"}, false},
 		{"estimate without unit", map[string]any{"status": "estimated", "items": []any{map[string]any{"source": "x", "unit": nil, "amount": "1"}}}, false},
 		{"missing amount", map[string]any{"status": "unknown", "items": []any{map[string]any{"source": "x", "unit": nil, "other": nil}}, "reason": "no rate"}, false},
 		{"bad timestamp", map[string]any{"estimated_at": "today"}, false},

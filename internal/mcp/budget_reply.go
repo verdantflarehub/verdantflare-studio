@@ -212,7 +212,7 @@ func validBudgetQuote(q map[string]any, target string) bool {
 	case "unknown":
 		return reason != nil && known == 0 && len(items) > 0
 	case "free":
-		return len(items) == 0
+		return len(items) == 0 && reason == nil && points == nil
 	}
 	return false
 }
