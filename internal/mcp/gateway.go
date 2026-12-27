@@ -408,7 +408,7 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	} else if mediaBudgetTool(name) || name == "world.budget" {
 		// Keep the supplied scope until both routes are resolved from one snapshot.
 		projectID = projectHeader
-	} else if photoDomainTool(name) {
+	} else if photoDomainTool(name) || (name == "video.status" || videoFileTool(name)) && videoResultTask(args) != "" {
 		// Operation/task lookups resolve their own project. A synthetic default
 		// would be mistaken for a caller-supplied scope on the way back.
 		if pid, exists := args["project_id"]; exists {
