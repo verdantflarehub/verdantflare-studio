@@ -149,7 +149,7 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 			wantCalls := int32(5)
 			if domain == "project" {
 				svc := g.services[domain]
-				svc.Tools = append(svc.Tools, ToolDefinition{Name: "project.review_append"})
+				svc.Tools = append(svc.Tools, ToolDefinition{Name: "project.review_append"}, ToolDefinition{Name: "project.review_open"})
 				g.services[domain] = svc
 				a := map[string]any{"tool": "project.review.append", "arguments": map[string]any{"scope": "shot", "target_locator": map[string]any{"kind": "project", "project_id": pid}}}
 				for header, want := range map[string]int{pid: 200, id(): 400} {
@@ -158,11 +158,47 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 					}
 				}
 				wantCalls++
+				for _, target := range []string{"project.review.open", "project.review.append"} {
+					for _, field := range []string{"projectId", "owner_id", "organizationId", "subject_id", "userId"} {
+						values := map[string]any{"target_locator": map[string]any{"kind": "project", "project_id": pid}, field: nil}
+						quote := map[string]any{"tool": target, "arguments": values}
+						if _, status, _ := g.CallVerified(t.Context(), name, quote, p, pid); status != 400 {
+							t.Errorf("%s accepted %s: %d", target, field, status)
+						}
+					}
+				}
 			}
 			if count.Load() != wantCalls {
 				t.Errorf("unexpected request count %d", count.Load())
 			}
 		})
+	}
+}
+
+func TestGatewayRejectsBudgetControlsBeforeLookup(t *testing.T) {
+	id := func() string { return uuid.Must(uuid.NewV7()).String() }
+	p := project.Principal{OrganizationID: id(), SubjectID: id(), RequestID: id()}
+	g := NewGatewayWithClient(nil)
+	for _, field := range []string{"budget_limit", "budget_unit", "price_ceiling", "budget_per_call", "total_budget", "points",
+		"platform_points", "budget", "quote_id", "approval", "approved", "approval_id", "budget_approved"} {
+		for _, tc := range []struct {
+			name string
+			args map[string]any
+			path string
+		}{
+			{"image.create", map[string]any{field: nil}, field},
+			{"project.budget", map[string]any{"tool": "project.list", "arguments": map[string]any{}, field: nil}, field},
+			{"artifact.budget", map[string]any{"tool": "artifact.read", "arguments": map[string]any{field: "private_marker"}}, "arguments." + field},
+		} {
+			_, code, err := g.CallVerified(t.Context(), tc.name, tc.args, p, "")
+			if code != 400 || err != UnsupportedControl(tc.path) {
+				t.Fatalf("verified %s: %d %v", tc.path, code, err)
+			}
+			_, code, err = g.callPinned(t.Context(), tc.name, tc.args, nil, "1.0.0", "pinned")
+			if code != 400 || err != UnsupportedControl(tc.path) {
+				t.Fatalf("pinned %s: %d %v", tc.path, code, err)
+			}
+		}
 	}
 }
 

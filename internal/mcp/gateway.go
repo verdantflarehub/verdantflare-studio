@@ -365,6 +365,11 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	if privateTelaTool(name) {
 		return nil, 404, errors.New("tool not registered")
 	}
+	// Native desktop calls can enter here without going through the HTTP
+	// envelope checks. Reject controls before project or media lookups.
+	if field := BudgetControlField(name, args); field != "" {
+		return nil, 400, UnsupportedControl(field)
+	}
 	args = canonicalBudgetArgs(name, args)
 	if !validProductionArguments(name, args) {
 		return nil, 400, errors.New("invalid production media arguments")
@@ -578,6 +583,9 @@ func (g *Gateway) callPinned(ctx context.Context, name string, args map[string]a
 // credential is supplied only by the verified multi-domain Music consumer.
 // It is never taken from tool parameters or caller headers.
 func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args map[string]any, headers map[string]string, expectedVersion, expectedDefinition, credential string) (any, int, error) {
+	if field := BudgetControlField(name, args); field != "" {
+		return nil, 400, UnsupportedControl(field)
+	}
 	args = canonicalBudgetArgs(name, args)
 	if !validProductionArguments(name, args) {
 		return nil, 400, errors.New("invalid production media arguments")

@@ -81,6 +81,15 @@ func mediaBudgetProject(routes map[string]resolvedToolRoute, quote resolvedToolR
 	if !exists || !strings.HasPrefix(target, strings.TrimSuffix(name, "budget")) || strings.HasSuffix(target, ".budget") || op.ownerKey != quote.ownerKey || op.service.Endpoint != quote.service.Endpoint {
 		return "", 404, errors.New("budget target not registered")
 	}
+	for _, key := range []string{"projectId", "organization_id", "organizationId", "user_id", "userId", "subject_id", "subjectId", "owner_id", "ownerId", "scope"} {
+		// Review scope describes the record, never the caller.
+		if key == "scope" && target == "project.review_append" {
+			continue
+		}
+		if _, present := values[key]; present {
+			return "", 400, errors.New("invalid budget scope")
+		}
+	}
 	if name == "project.budget" && (target == "project.review_open" || target == "project.review_append") {
 		locator, _ := values["target_locator"].(map[string]any)
 		pid, _ := locator["project_id"].(string)
@@ -89,11 +98,6 @@ func mediaBudgetProject(routes map[string]resolvedToolRoute, quote resolvedToolR
 			return "", 400, project.ErrInvalid
 		}
 		return pid, 200, nil
-	}
-	for _, key := range []string{"projectId", "organization_id", "organizationId", "user_id", "userId", "subject_id", "subjectId", "owner_id", "ownerId", "scope"} {
-		if _, present := values[key]; present {
-			return "", 400, errors.New("invalid budget scope")
-		}
 	}
 	var schema struct {
 		Properties map[string]json.RawMessage
