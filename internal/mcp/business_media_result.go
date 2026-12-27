@@ -105,6 +105,20 @@ func businessMediaReply(raw json.RawMessage, name string, args map[string]any) (
 }
 
 func projectBusinessData(name string, obj, args map[string]any, failed bool) bool {
+	if name == "music.production_capabilities" {
+		// Check declarations before cleanup can remove properties but leave required names.
+		if value, present := obj["schemas"]; present {
+			schemas, ok := value.(map[string]any)
+			if !ok {
+				return false
+			}
+			for operation, schema := range schemas {
+				if !mediaTransportSchemaSafe(operation, schema, 0) {
+					return false
+				}
+			}
+		}
+	}
 	if productionTool(name) && !projectProductionData(name, obj, args, failed) {
 		return false
 	}
