@@ -254,12 +254,13 @@ export function createDashboardWebClient(
       const extraHeaders = resolveIncludeNsfw() ? { 'X-VF-Include-NSFW': '1' } : undefined
       return call(sessionPath(sessionId) + '/requests', 'POST', input, signal, extraHeaders)
     },
-    async referencePreview(sid: string, project: string, task: string, fixed: string, sha: string, signal: AbortSignal, index?: number, speech?: import('../platform/creation-speech').SpeechPreview) {
+    async referencePreview(sid: string, project: string, task: string, fixed: string, sha: string, signal: AbortSignal, index?: number | {image: number}, speech?: import('../platform/creation-speech').SpeechPreview) {
       const path = sessionPath(sid) + '/artifacts/reference-preview'
       const res = await fetcher(new URL(path, base).href, {
         method:'POST', credentials:'same-origin', cache:'no-store', redirect:'error', signal,
         headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({project_id:speech && 'history' in speech ? undefined : project,task_id:task,artifact_id:fixed,sha256:sha,video_index:index,speech})
+        body:JSON.stringify({project_id:speech && 'history' in speech ? undefined : project,task_id:task,artifact_id:fixed,sha256:sha,
+          ...(typeof index === 'object' ? {image_index:index.image} : {video_index:index}),speech})
       })
       const size = Number(res.headers.get('Content-Length'))
       const type = res.headers.get('Content-Type')

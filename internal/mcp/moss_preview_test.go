@@ -13,17 +13,26 @@ import (
 )
 
 func TestMossPreview(t *testing.T) {
-	t.Run("moss", func(t *testing.T) { checkReferencePreview(t, false) })
-	t.Run("video", func(t *testing.T) { checkReferencePreview(t, true) })
+	for _, kind := range []string{"moss", "video", "original"} {
+		t.Run(kind, func(t *testing.T) { checkReferencePreview(t, kind) })
+	}
 }
-func checkReferencePreview(t *testing.T, video bool) {
+func checkReferencePreview(t *testing.T, kind string) {
+	video := kind == "video"
+	writeID := desktopArtifactID()
 	const videoTask = "vec-20261201000000-0012"
 	p := project.Principal{SubjectID: desktopArtifactID(), OrganizationID: desktopArtifactID(), RequestID: desktopArtifactID()}
 	pid, task := desktopArtifactID(), "imgtask-0123456789abcdef"
 	sha := fmt.Sprintf("%x", sha256.Sum256([]byte("image")))
 	v := project.ContentVersion{SchemaVersion: 2, ContentRef: project.ContentRef{StoreID: desktopArtifactID(), ArtifactID: desktopArtifactID(), VersionID: desktopArtifactID()}, OrganizationID: p.OrganizationID, VersionNo: 1, CreatedAt: time.Now(), CreatedBy: p.SubjectID, Size: 5, MIME: "image/png", SHA256: sha, Source: project.Source{Kind: "task_output", ServiceID: "image", RunID: task, ProjectID: pid}}
 	fixed := "vfa1_" + v.VersionID
-	for _, state := range []string{"valid", "wrongTask", "wrongEngine", "wrongSource", "wrongSlot", "revoked", "damaged", "wrongUser"} {
+	states := []string{"valid", "wrongTask", "wrongSource", "wrongSlot", "revoked", "damaged", "wrongUser"}
+	if kind == "original" {
+		states = append(states, "duplicateIndex", "duplicateID", "worker", "workerMismatch", "missingWrite")
+	} else {
+		states = append(states, "wrongEngine")
+	}
+	for _, state := range states {
 		t.Run(state, func(t *testing.T) {
 			reads, checks := 0, 0
 			peer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -52,6 +61,20 @@ func checkReferencePreview(t *testing.T, video bool) {
 					if state == "wrongTask" {
 						d["task_id"] = "other"
 					}
+					if kind == "original" {
+						first := map[string]any{"index": 0, "artifact_id": "vfa1_" + desktopArtifactID(), "sha256": sha, "size_bytes": 5, "media_type": v.MIME}
+						for k, val := range first {
+							d[k] = val
+						}
+						slot["index"] = 2
+						d["received_count"], d["engine"], d["order_id"], d["outputs"] = 2, "", "order", []any{first, slot}
+						if state == "duplicateIndex" {
+							slot["index"] = 0
+						}
+						if state == "duplicateID" {
+							first["artifact_id"], d["artifact_id"] = fixed, fixed
+						}
+					}
 					if state == "wrongEngine" {
 						d["engine"] = "other"
 					}
@@ -61,6 +84,19 @@ func checkReferencePreview(t *testing.T, video bool) {
 					json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": state == "revoked" && checks > 1, "structuredContent": d}})
 				case "/v2/artifacts/media/resolve":
 					ver := v
+					if kind == "original" {
+						ver.Source.TaskID = writeID
+						ver.Source.RunID = "order"
+						if state == "worker" || state == "workerMismatch" {
+							ver.Source.ServiceID, ver.Source.RunID = "comfyui", writeID
+							if state == "workerMismatch" {
+								ver.Source.TaskID = "other"
+							}
+						}
+						if state == "missingWrite" {
+							ver.Source.TaskID = ""
+						}
+					}
 					if video {
 						ver.Source = project.Source{Kind: "user_import", ProjectID: pid}
 					}
@@ -101,10 +137,12 @@ func checkReferencePreview(t *testing.T, video bool) {
 				g.services["video"] = ServiceRegistration{Domain: "video", Endpoint: peer.URL + "/mcp", Tools: []ToolDefinition{{Name: "video.status"}}}
 				t.Setenv("STUDIO_VIDEO_TOKEN", strings.Repeat("v", 48))
 				data, mime, err = g.VideoReferencePreview(t.Context(), p, pid, videoTask, fixed, sha, 0)
+			} else if kind == "original" {
+				data, mime, err = g.ImageOriginalPreview(t.Context(), p, pid, task, fixed, sha, 2)
 			} else {
 				data, mime, err = g.MossPreview(t.Context(), p, pid, task, fixed, sha)
 			}
-			if state == "valid" {
+			if state == "valid" || state == "worker" {
 				if err != nil || string(data) != "image" || mime != v.MIME || reads != 1 || checks != 2 {
 					t.Fatal(err, reads, checks)
 				}

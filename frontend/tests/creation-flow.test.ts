@@ -76,6 +76,22 @@ function fixture(medium: 'image' | 'video' = 'image') {
   return { op, overrides, context, calls, deps, data }
 }
 
+test('personal image originals bind the space, fixed candidate and digest without accepting caller projects', async()=>{
+  const f=fixture()
+  const file=new Blob(['image'],{type:'image/png'})
+  const sha256=await digest(await file.arrayBuffer())
+  const request={action:'imageOriginal',taskId:imageId,artifactId:videoArtifact,index:2,sha256}
+  const reads:unknown[][]=[]
+  Object.assign(f.deps,{imageOriginal:async (...args:unknown[])=>{reads.push(args);return file}})
+  await assert.rejects(f.op(request),/REFERENCE_UNAVAILABLE/)
+  f.overrides['project.creation_space']=()=>({state:'ready',project_id:project})
+  for (const patch of [{project_id:project},{index:-1},{index:1.5},{artifactId:imageArtifact},{taskId:videoId}])
+    await assert.rejects(f.op({...request,...patch}),/INVALID_/)
+  assert.equal(await f.op(request),file)
+  assert.deepEqual(reads,[[project,imageId,videoArtifact,sha256,2]])
+  await assert.rejects(f.op({...request,sha256:hash}),/REFERENCE_MISMATCH/)
+})
+
 test('image: a proven pre-dispatch rejection does not survive as an unresolved intent', async () => {
   const f=fixture()
   f.overrides['image.create']=()=>({isError:true,status:'failed',code:'channel_unavailable',error_code:'APP_STOPPED'})

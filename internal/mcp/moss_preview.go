@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 
+	"github.com/google/uuid"
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
@@ -23,6 +24,10 @@ type mossOutput struct {
 // A creation-space output need not be published in a project revision.
 // Match the visible Image task with the original Station record on every read.
 func (g *Gateway) mossVersion(ctx context.Context, p project.Principal, pid, task, fixed, sha string) (project.ContentVersion, error) {
+	return g.imageOutputVersion(ctx, p, pid, task, fixed, sha, 0, true)
+}
+
+func (g *Gateway) imageOutputVersion(ctx context.Context, p project.Principal, pid, task, fixed, sha string, index int, mossOnly bool) (project.ContentVersion, error) {
 	var zero project.ContentVersion
 	result, status, err := g.CallVerified(ctx, "image.result", map[string]any{"task_id": task}, p, pid)
 	if err != nil || status != 200 {
@@ -35,6 +40,7 @@ func (g *Gateway) mossVersion(ctx context.Context, p project.Principal, pid, tas
 			Task     string          `json:"task_id"`
 			Project  string          `json:"project_id"`
 			Engine   string          `json:"engine"`
+			Order    string          `json:"order_id"`
 			Status   string          `json:"status"`
 			Received int             `json:"received_count"`
 			Outputs  []mossOutput    `json:"outputs"`
@@ -46,21 +52,59 @@ func (g *Gateway) mossVersion(ctx context.Context, p project.Principal, pid, tas
 		return zero, project.ErrForbidden
 	}
 	d := reply.Data
-	if d.Error != nil || d.Task != task || d.Project != pid || d.Engine != "moss-image" || d.Status != "completed" || d.Received != 1 || len(d.Outputs) != 1 || d.ID != fixed || d.SHA != sha || d.Index == nil || *d.Index != 0 || d.Size < 1 || d.Size > 20<<20 || (d.MIME != "image/png" && d.MIME != "image/jpeg" && d.MIME != "image/webp") {
+	if d.Error != nil || d.Task != task || d.Project != pid || d.Status != "completed" || d.Received < 1 || d.Received != len(d.Outputs) ||
+		(mossOnly && (d.Engine != "moss-image" || d.Received != 1)) {
 		return zero, project.ErrForbidden
 	}
-	o := d.Outputs[0]
-	if o.ID != fixed || o.SHA != sha || o.Index == nil || *o.Index != 0 || o.MIME != d.MIME || o.Size != d.Size {
+	first := d.Outputs[0]
+	if d.Index == nil || first.Index == nil || *d.Index != *first.Index || d.ID != first.ID || d.SHA != first.SHA || d.MIME != first.MIME || d.Size != first.Size {
+		return zero, project.ErrForbidden
+	}
+	seen, ids := map[int]bool{}, map[string]bool{}
+	var selected mossOutput
+	for _, o := range d.Outputs {
+		if o.Index == nil || *o.Index < 0 || seen[*o.Index] || ids[o.ID] || !validMediaID(o.ID) {
+			return zero, project.ErrForbidden
+		}
+		seen[*o.Index], ids[o.ID] = true, true
+		if *o.Index == index {
+			selected = o
+		}
+	}
+	if selected.ID != fixed || selected.SHA != sha || selected.Size < 1 || selected.Size > 20<<20 ||
+		(selected.MIME != "image/png" && selected.MIME != "image/jpeg" && selected.MIME != "image/webp") {
 		return zero, project.ErrForbidden
 	}
 	v, err := g.resolveMediaID(ctx, p, pid, fixed)
 	if err != nil {
 		return zero, err
 	}
-	if v.CreatedBy != p.SubjectID || v.Source != (project.Source{Kind: "task_output", ProjectID: pid, ServiceID: "image", RunID: task}) || v.SHA256 != sha || v.Size != d.Size || v.MIME != d.MIME {
+	source := project.Source{Kind: "task_output", ProjectID: pid, ServiceID: "image", RunID: task}
+	if !mossOnly && d.Engine != "moss-image" {
+		if d.Order != "" {
+			source.RunID = d.Order
+		}
+		source.TaskID = v.Source.TaskID
+		// Image verifies the worker binding against the committed slot before exposing its fixed ID.
+		if v.Source.ServiceID == "comfyui" && v.Source.RunID != "" && (source.TaskID == "" || source.TaskID == v.Source.RunID) {
+			source.ServiceID, source.RunID = "comfyui", v.Source.RunID
+		} else if id, parseErr := uuid.Parse(source.TaskID); parseErr != nil || id == uuid.Nil || id.String() != source.TaskID {
+			return zero, project.ErrForbidden
+		}
+	}
+	if v.CreatedBy != p.SubjectID || v.Source != source || v.SHA256 != sha || v.Size != selected.Size || v.MIME != selected.MIME {
 		return zero, project.ErrForbidden
 	}
 	return v, nil
+}
+
+func (g *Gateway) ImageOriginalPreview(ctx context.Context, p project.Principal, pid, task, fixed, sha string, index int) ([]byte, string, error) {
+	if !p.Valid() || !project.ValidID(pid) || !imageTransferTask.MatchString(task) || !validMediaID(fixed) || !projectTransferSHA(sha) || index < 0 {
+		return nil, "", project.ErrInvalid
+	}
+	return g.previewReference(ctx, p, sha, func() (project.ContentVersion, error) {
+		return g.imageOutputVersion(ctx, p, pid, task, fixed, sha, index, false)
+	})
 }
 
 func (g *Gateway) MossPreview(ctx context.Context, p project.Principal, pid, task, fixed, sha string) ([]byte, string, error) {

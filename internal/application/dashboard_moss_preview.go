@@ -15,6 +15,10 @@ type speechPreviewReader interface {
 	SpeechPreview(ctx context.Context, p project.Principal, pid, task, revision, voice, name, fixed, sha string) ([]byte, string, error)
 }
 
+type imageOriginalReader interface {
+	ImageOriginalPreview(context.Context, project.Principal, string, string, string, string, int) ([]byte, string, error)
+}
+
 type videoReferenceReader interface {
 	VideoReferencePreview(context.Context, project.Principal, string, string, string, string, int) ([]byte, string, error)
 }
@@ -32,11 +36,12 @@ func (d *Dashboards) PreviewReference(ctx context.Context, token, session string
 			History  bool   `json:"history,omitempty"`
 			Size     int64  `json:"size,omitempty"`
 		} `json:"speech,omitempty"`
-		Index   *int   `json:"video_index,omitempty"`
-		Project string `json:"project_id,omitempty"`
-		Task    string `json:"task_id"`
-		ID      string `json:"artifact_id"`
-		SHA     string `json:"sha256"`
+		Index      *int   `json:"video_index,omitempty"`
+		ImageIndex *int   `json:"image_index,omitempty"`
+		Project    string `json:"project_id,omitempty"`
+		Task       string `json:"task_id"`
+		ID         string `json:"artifact_id"`
+		SHA        string `json:"sha256"`
 	}
 	if strictjson.Decode(body, 4096, &in) != nil || !contentHash.MatchString(in.SHA) {
 		return nil, "", Error(400, "INVALID_CONTENT_REQUEST")
@@ -60,6 +65,12 @@ func (d *Dashboards) PreviewReference(ctx context.Context, token, session string
 		}
 		expected = "speech-mcp"
 	} else if in.Index != nil {
+		expected = "image-mcp"
+	}
+	if in.ImageIndex != nil {
+		if in.Speech != nil || in.Index != nil || *in.ImageIndex < 0 {
+			return nil, "", Error(400, "INVALID_CONTENT_REQUEST")
+		}
 		expected = "image-mcp"
 	}
 	ctx, actor, launch, out := d.contentBeginCapability(ctx, token, session, mediaCapability(expected))
@@ -97,6 +108,12 @@ func (d *Dashboards) PreviewReference(ctx context.Context, token, session string
 			return nil, "", contentFailure(503, out.RequestID)
 		}
 		data, mime, err = reader.SpeechPreview(ctx, p, in.Project, in.Task, in.Speech.Revision, in.Speech.Voice, in.Speech.Name, in.ID, in.SHA)
+	} else if in.ImageIndex != nil {
+		reader, ok := g.(imageOriginalReader)
+		if !ok {
+			return nil, "", contentFailure(503, out.RequestID)
+		}
+		data, mime, err = reader.ImageOriginalPreview(ctx, p, in.Project, in.Task, in.ID, in.SHA, *in.ImageIndex)
 	} else if in.Index != nil {
 		reader, ok := g.(videoReferenceReader)
 		if !ok {

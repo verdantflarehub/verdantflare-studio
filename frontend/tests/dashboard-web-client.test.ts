@@ -424,6 +424,16 @@ test('MOSS preview binds task and fixed version to the current session and rejec
   }
 })
 
+test('image original preview preserves the output index separately from video references', async()=>{
+  const task='imgtask-0123456789abcdef', fixed='vfa1_'+installationId, sha='a'.repeat(64)
+  const client=createDashboardWebClient('https://studio.invalid',async(url,init)=>{
+    assert.equal(String(url),'https://studio.invalid/studio/dashboards/'+sessionId+'/artifacts/reference-preview')
+    assert.deepEqual(JSON.parse(String(init?.body)),{project_id:installationId,task_id:task,artifact_id:fixed,sha256:sha,image_index:2})
+    return new Response('image',{headers:{'Content-Length':'5','Content-Type':'image/png'}})
+  })
+  await client.referencePreview(sessionId,installationId,task,fixed,sha,new AbortController().signal,{image:2})
+})
+
 test('video history preview includes the exact zero-based reference position', async()=>{
   const task='vec-20261201000000-0012', fixed='vfa1_'+installationId, sha='a'.repeat(64)
   const client=createDashboardWebClient('https://studio.invalid',async(url,init)=>{

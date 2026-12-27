@@ -93,7 +93,7 @@ const transfer = imageTransfer()
 export async function callDashboardCreation(name: 'image.creation' | 'video.creation' | 'speech.creation' | 'music.creation', input: Json,
   context: AppContext, signal: AbortSignal, authorize: () => Promise<void>, pick: () => Promise<File>,
   pickedImages?: Map<string, File>, pickImages?: () => Promise<readonly File[]>, writeReference?: ReferenceWriter,
-  previewReference?: (project: string, task: string, fixed: string, sha: string, index?: number, speech?: SpeechPreview) => Promise<Blob>): Promise<Json> {
+  previewReference?: (project: string, task: string, fixed: string, sha: string, index?: number | {image: number}, speech?: SpeechPreview) => Promise<Blob>): Promise<Json> {
   const medium = name === 'image.creation' ? 'image' : name === 'video.creation' ? 'video' : name === 'music.creation' ? 'music' : 'speech'
   function active() {
     if (signal.aborted || isMockEnabled() || context.appId !== medium + '-mcp' ||
@@ -179,6 +179,11 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
       await authorize()
       active()
     },
+    async imageOriginal(project, task, id, sha, index) {
+      active()
+      if (!previewReference || medium !== 'image') throw Error('CAPABILITY_DENIED')
+      return previewReference(project, task, id, sha, {image:index})
+    },
     async videoFile(id, project, task, sha, index) {
       active()
       if (!previewReference || medium !== 'image') throw Error('CAPABILITY_DENIED')
@@ -200,6 +205,12 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
   // Local picks were reauthorized immediately before publishing their handles.
   if (record(input).action !== 'pick') await authorize()
   active()
+  if (medium === 'image' && record(input).action === 'imageOriginal' && response instanceof Blob) {
+    const url = URL.createObjectURL(response)
+    // The panel revokes after consumption. Bound the lifetime if it closes before delivery.
+    setTimeout(() => URL.revokeObjectURL(url), 30000)
+    return {url}
+  }
   return forApp(response)
 }
 

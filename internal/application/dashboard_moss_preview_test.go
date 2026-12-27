@@ -154,13 +154,25 @@ func (f *previewFixture) SpeechPreview(ctx context.Context, p project.Principal,
 	return []byte("wave"), "audio/wav", err
 }
 
-func TestDashboardMossPreview(t *testing.T) {
-	t.Run("speech", func(t *testing.T) { checkPreview(t, "speech-mcp", "image-mcp", "speech.creation") })
-	t.Run("moss", func(t *testing.T) { checkPreview(t, "video-mcp", "image-mcp", "video.creation") })
-	t.Run("video", func(t *testing.T) { checkPreview(t, "image-mcp", "video-mcp", "image.creation") })
+func (f *previewFixture) ImageOriginalPreview(ctx context.Context, p project.Principal, pid, task, id, sha string, index int) ([]byte, string, error) {
+	if index != 2 {
+		f.t.Fatal("wrong image slot")
+	}
+	return f.MossPreview(ctx, p, pid, task, id, sha)
 }
-func checkPreview(t *testing.T, expected, other, capability string) {
-	for _, state := range []string{"valid", "revoked", "wrongApp", "wrongSpace", "changedSpace", "extra", "noGrant"} {
+
+func TestDashboardMossPreview(t *testing.T) {
+	t.Run("original", func(t *testing.T) { checkPreview(t, "image-mcp", "video-mcp", "image.creation", true) })
+	t.Run("speech", func(t *testing.T) { checkPreview(t, "speech-mcp", "image-mcp", "speech.creation", false) })
+	t.Run("moss", func(t *testing.T) { checkPreview(t, "video-mcp", "image-mcp", "video.creation", false) })
+	t.Run("video", func(t *testing.T) { checkPreview(t, "image-mcp", "video-mcp", "image.creation", false) })
+}
+func checkPreview(t *testing.T, expected, other, capability string, original bool) {
+	states := []string{"valid", "revoked", "wrongApp", "wrongSpace", "changedSpace", "extra", "noGrant"}
+	if original {
+		states = append(states, "negative", "mixedVideo", "mixedSpeech")
+	}
+	for _, state := range states {
 		t.Run(state, func(t *testing.T) {
 			f, _, source, stub, _ := uploadFixture(t)
 			app := expected
@@ -189,7 +201,17 @@ func checkPreview(t *testing.T, expected, other, capability string) {
 				}
 			}
 			req := map[string]any{"task_id": "imgtask-0123456789abcdef", "project_id": stub.in.Source.ProjectID, "artifact_id": "vfa1_" + stub.u.VersionID, "sha256": stub.in.SHA256}
-			if expected == "image-mcp" {
+			if original {
+				req["image_index"] = 2
+				switch state {
+				case "negative":
+					req["image_index"] = -1
+				case "mixedVideo":
+					req["video_index"] = 0
+				case "mixedSpeech":
+					req["speech"] = map[string]any{"name": "original.wav"}
+				}
+			} else if expected == "image-mcp" {
 				req["task_id"] = "vec-20261201000000-0012"
 				req["video_index"] = 0
 			}
