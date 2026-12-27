@@ -222,12 +222,18 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
       return denied()
     },
   }
-  const original = () => {
-    const row = record(record(record(manifest.extensions)['studio.workbench'])[object as string])
-    if (!row.generation) throw Error('NO_CREATION_RECEIPT')
+  const generation = (source: Row) => {
+    const extensions = record(source.extensions ?? {})
+    const board = record(extensions['studio.workbench'] ?? {})
+    const row = record(board[object as string] ?? {})
+    if (!row.generation) return
     const raw = record(row.generation).value
     if (typeof raw !== 'string') return denied()
-    const saved = record(JSON.parse(raw))
+    return record(JSON.parse(raw))
+  }
+  const original = () => {
+    const saved = generation(manifest)
+    if (!saved) throw Error('NO_CREATION_RECEIPT')
     if (!id.test(String(input.intentId)) || saved.intentId !== input.intentId) return denied()
     return saved
   }
@@ -314,6 +320,27 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     } catch (error) {
       if (write || !(error instanceof Error) || error.message !== 'NO_CREATION_RECEIPT') throw error
       result = await readSaved(medium)
+    }
+    if (input.action === 'result') {
+      // Local recovery and cross-device reads must honor the same persisted slots.
+      const current = record(result)
+      const outputs = current.outputs
+      if (!Array.isArray(outputs)) return denied()
+      const before = generation(manifest)
+      const after = generation(await check())
+      if (before?.intentId === input.intentId && after?.intentId !== input.intentId) return denied()
+      for (const saved of [before, after]) {
+        if (!saved || saved.intentId !== input.intentId) continue
+        if ((saved.taskId && saved.taskId !== current.taskId) ||
+            (saved.orderId && saved.orderId !== current.orderId)) throw Error('RESULT_MISMATCH')
+        if (saved.outputs === undefined) continue
+        if (!Array.isArray(saved.outputs) || saved.outputs.length > outputs.length) throw Error('RESULT_MISMATCH')
+        saved.outputs.forEach((item, i) => {
+          const prior = record(item)
+          const next = record(outputs[i])
+          if (prior.artifactId !== next.artifactId || prior.sha256 !== next.sha256) throw Error('RESULT_MISMATCH')
+        })
+      }
     }
   }
   await host.authorize()

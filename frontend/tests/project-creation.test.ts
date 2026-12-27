@@ -266,8 +266,8 @@ test('failed final music permission check releases only the unsent reservation',
 
 for (const medium of ['image', 'video']) {
   test('project ' + medium + ' obtains the archive order only from the original task result', async () => {
-    const { run, manifest, host } = setup(medium)
-    const taskId = medium === 'image' ? 'imgtask-0123456789abcdef' : 'video_task_' + 'b'.repeat(32)
+    const { run, manifest, host, opened, saved, calls } = setup(medium)
+    const taskId = medium === 'image' ? 'imgtask-0123456789abcdef' : 'video_task_' + 'a'.repeat(32)
     const orderId = medium + '_order_' + 'a'.repeat(32)
     manifest.extensions['studio.workbench'].main.generation = { value: JSON.stringify({ intentId, taskId }) }
     const artifact_id = 'vfa1_' + revisionId, sha256 = 'b'.repeat(64)
@@ -276,10 +276,12 @@ for (const medium of ['image', 'video']) {
         ? { sha256, received_count: 1, outputs: [{ index: 0, size_bytes: 120, artifact_id, sha256 }] }
         : { status: 'succeeded', media: { mime: 'video/mp4', sha256, size: 120 } }) }
     const initial = host.call
+    let revoke = false
     host.call = async (tool, args, scope) => {
       if (tool !== medium + '.result') return initial(tool, args, scope)
       assert.deepEqual(args, { task_id: taskId })
       assert.equal(scope, projectId)
+      if (revoke) opened.can_write = false
       return raw
     }
     const read = () => run({ action: 'result', intentId })
@@ -296,5 +298,40 @@ for (const medium of ['image', 'video']) {
     delete raw.order_id
     assert.equal((await read()).orderId, undefined)
     await assert.rejects(run({ action: 'result', intentId, orderId }))
+    const bind = value => {
+      manifest.extensions['studio.workbench'].main.generation.value = JSON.stringify({ intentId, ...value })
+    }
+    bind(out)
+    await assert.rejects(read, /RESULT_MISMATCH/)
+    raw.order_id = medium + '_order_' + 'c'.repeat(32)
+    await assert.rejects(read, /RESULT_MISMATCH/)
+    raw.order_id = orderId
+    assert.deepEqual(await read(), out)
+    for (const change of [{ artifactId: 'vfa1_' + intentId }, { sha256: 'c'.repeat(64) }]) {
+      bind({ ...out, outputs: [{ ...out.outputs[0], ...change }] })
+      await assert.rejects(read, /RESULT_MISMATCH/)
+    }
+    bind({ taskId })
+    const [model] = await run({ action: 'catalog' })
+    await run({ action: 'submit', intentId, prompt: medium === 'video' ? 'test\n灯光 · 保留' : 'test',
+      model: model.model, path: model.path, revision: model.revision, aspectRatio: model.aspectRatios[0],
+      ...(medium === 'video' ? { durationSeconds: 6 } : {}) })
+    assert.ok(saved.size)
+    bind({ ...out, orderId: medium + '_order_' + 'c'.repeat(32) })
+    await assert.rejects(read, /RESULT_MISMATCH/)
+    bind(out)
+    assert.deepEqual(await read(), out)
+    assert.equal(calls.filter(tool => tool === medium + '.create').length, 1)
+    revoke = true
+    await assert.rejects(read, /PROJECT_CREATION_DENIED/)
+    opened.can_write = true
+    revoke = false
+    if (medium === 'image') {
+      raw.outputs.push({ ...raw.outputs[0], index: 1, artifact_id: 'vfa1_' + intentId })
+      raw.received_count++
+      assert.equal((await read()).outputs.length, 2)
+      raw.outputs[0].artifact_id = raw.artifact_id = 'art-0123456789abcdef'
+      await assert.rejects(read, /UNVERIFIED_ARTIFACT/)
+    }
   })
 }

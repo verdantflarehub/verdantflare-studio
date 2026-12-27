@@ -71,10 +71,13 @@ export function resultSummary(medium: Medium, row: Row, project: string, taskId:
 // forward the order paired with this verified Project result, never input.
 export function projectResult(medium: Medium, row: Row, project: string, taskId: string) {
   const result = resultSummary(medium, row, project, taskId)
+  if (!validTask(medium, taskId) || result.outputs.some(o => !fixedID.test(o.artifactId))) {
+    throw Error('UNVERIFIED_ARTIFACT')
+  }
   const orderId = row.order_id
   if (orderId == null || orderId === '') return result
   const format = medium === 'image' ? /^image_order_[0-9a-f]{32}$/ : /^video_order_[0-9a-f]{32}$/
-  if (typeof orderId !== 'string' || !format.test(orderId) || !validTask(medium, taskId)) {
+  if (typeof orderId !== 'string' || !format.test(orderId)) {
     throw Error('INVALID_GENERATION_ORDER')
   }
   return { ...result, orderId }
