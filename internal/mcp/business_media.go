@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+
+	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
 // In-process callers may use typed maps and slices. Validate the same JSON
@@ -30,8 +32,19 @@ func compactMediaKey(key string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(key, "_", ""), "-", "")
 }
 
+func validResultLocator(args map[string]any, key string) bool {
+	id, ok := args[key].(string)
+	if !ok || strings.TrimSpace(id) == "" {
+		return false
+	}
+	pid, _ := args["project_id"].(string)
+	return len(args) == 1 || key == "task_id" && len(args) == 2 && project.ValidID(pid)
+}
+
 func transportField(key string) bool {
 	switch compactMediaKey(key) {
+	case "returnfile", "includefile", "returnmedia", "includemedia":
+		return true
 	case "inputstream", "outputstream", "filestream", "bytestream", "mediastream", "audiostream", "videostream", "imagestream",
 		"chunkdata", "uploadchunk", "downloadchunk", "chunkbytes", "chunkb64",
 		"audiobytes", "videobytes", "imagebytes", "filebytes", "mediabytes", "rawbytes", "contentbytes",

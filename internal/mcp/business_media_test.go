@@ -67,6 +67,51 @@ func TestMusic3LegacyRegistration(t *testing.T) {
 	}
 }
 
+func TestResultReadFields(t *testing.T) {
+	for _, name := range strings.Fields("image.result music.result h3motion.result world.job_result") {
+		key := "task_id"
+		if name == "world.job_result" {
+			key = "job_id"
+		}
+		for _, field := range []string{"return_file", "includeFile", "return-media", "include_media"} {
+			props := map[string]any{field: map[string]any{"type": "boolean"}}
+			if fixedBusinessDefinition(ToolDefinition{Name: name, InputSchema: map[string]any{"properties": props}}) {
+				t.Error("advertised file selector", name, field)
+			}
+		}
+		tools := []ToolDefinition{{Name: name}}
+		for _, args := range []map[string]any{
+			{key: "one", "options": map[string]any{"extra": true}},
+			{key: map[string]any{"value": "one"}}, {key: "one", "extra": true},
+		} {
+			if _, _, _, err := UnwrapInvocation(tools, map[string]any{"name": name, "arguments": args}); err != ErrInvalidMediaArguments {
+				t.Error("invalid result arguments", name, err)
+			}
+		}
+	}
+	args := map[string]any{"task_id": "one", "output_index": 0, "turn": json.Number("1"), "original": true}
+	if !validImageArguments("image.result", args) {
+		t.Fatal("lost original version selection")
+	}
+	args["scope"] = "personal"
+	if !validImageArguments("image.result", args) {
+		t.Fatal("lost personal scope")
+	}
+	args["project_id"] = desktopArtifactID()
+	if validImageArguments("image.result", args) {
+		t.Fatal("mixed scope")
+	}
+	delete(args, "scope")
+	if !validImageArguments("image.result", args) {
+		t.Fatal("lost project scope")
+	}
+	for k, v := range map[string]any{"turn": 0, "output_index": -1, "execution_proof_only": "false"} {
+		if validImageArguments("image.result", map[string]any{"task_id": "one", k: v}) {
+			t.Error("invalid selector", k)
+		}
+	}
+}
+
 func TestBusinessMediaRequiredOnly(t *testing.T) {
 	for _, name := range strings.Fields("image.create video.generate videoh3.generate music.generate") {
 		for _, required := range []any{[]any{"prompt", "inputStream"}, []string{"chunk_data"}} {
@@ -639,7 +684,7 @@ func TestBusinessMediaReplies(t *testing.T) {
 					}
 				}
 			}
-			if name == "music.result" {
+			if name == "music.result" || name == "h3motion.result" {
 				args = map[string]any{"task_id": "one"}
 			}
 			result, status, err := g.call(t.Context(), name, args, nil)

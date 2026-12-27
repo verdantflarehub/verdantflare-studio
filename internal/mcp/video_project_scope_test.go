@@ -114,6 +114,9 @@ func TestVideoGenerationProjectScope(t *testing.T) {
 	projectCalls, videoCalls = 0, 0
 	for _, name := range reads {
 		args := map[string]any{"project_id": snapshot.ProjectID}
+		if name == "h3motion.result" {
+			args["task_id"] = "t"
+		}
 		if name == "tela.status" {
 			args["task_id"] = "tela-20261225000000-0001"
 		}

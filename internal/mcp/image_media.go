@@ -57,10 +57,37 @@ func validImageArguments(name string, args map[string]any) bool {
 	// Image uses this top-level boolean to select a fixed version. Keep the
 	// transport filter on every other field, including nested switches.
 	if name == "image.result" {
+		task, _ := args["task_id"].(string)
+		if strings.TrimSpace(task) == "" {
+			return false
+		}
+		for key, v := range args {
+			switch key {
+			case "task_id", "original":
+			case "project_id":
+				if pid, _ := v.(string); !project.ValidID(pid) {
+					return false
+				}
+			case "scope":
+				if !validPersonalMediaCall(name, args) {
+					return false
+				}
+			case "execution_proof_only":
+				if _, ok := v.(bool); !ok {
+					return false
+				}
+			case "output_index", "turn":
+				n := frameNumber(v)
+				if n < 0 || key == "turn" && n == 0 {
+					return false
+				}
+			default:
+				return false
+			}
+		}
 		if value, present := args["original"]; present {
 			original, ok := value.(bool)
-			task, _ := args["task_id"].(string)
-			if !ok || task == "" || original && args["execution_proof_only"] == true {
+			if !ok || original && args["execution_proof_only"] == true {
 				return false
 			}
 			args = maps.Clone(args)

@@ -70,7 +70,11 @@ func TestWorldBusinessReplies(t *testing.T) {
 		g := NewGatewayWithClient(nil)
 		for _, name := range worldOtherNames {
 			g.services["world"] = ServiceRegistration{Domain: "world", Endpoint: peer.URL, Tools: []ToolDefinition{{Name: name}}}
-			result, status, err := g.call(t.Context(), name, nil, map[string]string{"X-Request-Id": desktopArtifactID()})
+			var args map[string]any
+			if name == "world.job_result" {
+				args = map[string]any{"job_id": "one"}
+			}
+			result, status, err := g.call(t.Context(), name, args, map[string]string{"X-Request-Id": desktopArtifactID()})
 			raw, _ := json.Marshal(result)
 			if strings.Contains(string(raw), "private") {
 				leaked++

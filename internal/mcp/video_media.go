@@ -16,6 +16,9 @@ func legacyVideoImport(name string) bool {
 }
 
 func validVideoArguments(name string, args map[string]any) bool {
+	if name == "h3motion.result" && !validResultLocator(args, "task_id") {
+		return false
+	}
 	if videoFileTool(name) && name != "video.result" {
 		task, _ := args["video_task_id"].(string)
 		return len(args) == 1 && videoTaskID.MatchString(task)

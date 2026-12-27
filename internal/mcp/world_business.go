@@ -60,6 +60,9 @@ func worldSchemaFields(schema map[string]any, at string, depth int) bool {
 // Only draft commit accepts a package manifest. Resolving an existing file
 // instead uses its World or project locator, never a caller-provided ref.
 func validWorldBusinessInput(name string, args map[string]any) bool {
+	if name == "world.job_result" && !validResultLocator(args, "job_id") {
+		return false
+	}
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return false

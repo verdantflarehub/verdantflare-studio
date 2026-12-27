@@ -103,6 +103,9 @@ func musicWAVLabel(value any) bool {
 }
 
 func validMusicArguments(name string, args map[string]any) bool {
+	if name == "music.result" && !validResultLocator(args, "task_id") {
+		return false
+	}
 	if !musicTool(name) {
 		return true
 	}
