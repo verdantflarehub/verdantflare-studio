@@ -199,6 +199,10 @@ func TestDesktopMCPHTTPProtocolAndNativeBusinessError(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "project.list") {
 		t.Fatal("tool discovery", w.Code)
 	}
+	w = desktopMCPServe(h, desktopMCPRequest(path, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"project.list","arguments":{"approval_id":null}}}`))
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "unsupported_parameter: approval_id") || d.calls != 0 {
+		t.Fatal("control reached dispatch", w.Code, d.calls)
+	}
 	w = desktopMCPServe(h, desktopMCPRequest(path, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"project.list","arguments":{}}}`))
 	if w.Code != 403 || w.Result().Header.Get("Content-Type") != "application/json" || !strings.Contains(w.Body.String(), `"isError":true`) || d.calls != 1 {
 		t.Fatal("native error changed", w.Code)

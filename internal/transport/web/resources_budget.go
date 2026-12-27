@@ -19,15 +19,6 @@ func resourcesBudgetDefinition() mcp.ToolDefinition {
 		"properties": map[string]any{"tool": map[string]any{"type": "string", "enum": []string{databaseRepairTool}}, "arguments": map[string]any{"type": "object"}}}}
 }
 
-func removedResourceControl(args map[string]any) string {
-	for _, key := range []string{"budget_limit", "budget_unit", "price_ceiling", "budget_per_call", "total_budget", "points", "platform_points", "budget", "quote_id", "approval", "approved", "approval_id", "budget_approved"} {
-		if _, ok := args[key]; ok {
-			return key
-		}
-	}
-	return ""
-}
-
 func (s *Server) resourcesBudget(c *gin.Context, request mcprpc.Request, args map[string]any) {
 	reject := func(status int, message string) { mcprpc.Reject(c.Writer, c.Request, request, status, -32602, message) }
 	if args["tool"] != databaseRepairTool {
@@ -35,10 +26,6 @@ func (s *Server) resourcesBudget(c *gin.Context, request mcprpc.Request, args ma
 		return
 	}
 	inner, _ := args["arguments"].(map[string]any)
-	if field := removedResourceControl(inner); field != "" {
-		reject(400, "unsupported_parameter: arguments."+field)
-		return
-	}
 	app, _ := inner["appId"].(string)
 	if len(args) != 2 || len(inner) != 1 || strings.TrimSpace(app) == "" || strings.TrimSpace(app) != app {
 		reject(400, "invalid_argument: arguments.appId")

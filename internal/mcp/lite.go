@@ -212,6 +212,12 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 	if !BudgetTargetVisible(tools, name, inner) {
 		return "", nil, nil, ErrBudgetTargetNotFound
 	}
+	if field := removedControl(args); field != "" {
+		return "", nil, nil, UnsupportedControl(field)
+	}
+	if field := BudgetControlField(name, inner); field != "" {
+		return "", nil, nil, UnsupportedControl(field)
+	}
 	inner = canonicalBudgetArgs(name, inner)
 	if !validProductionArguments(name, inner) || !validWorldMediaArguments(name, inner) || !validSpeechArguments(name, inner) ||
 		!validImageArguments(name, inner) || !validVideoArguments(name, inner) ||

@@ -11,6 +11,37 @@ import (
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
+func removedControl(args map[string]any) string {
+	for _, key := range []string{"budget_limit", "budget_unit", "price_ceiling", "budget_per_call", "total_budget", "points", "platform_points", "budget", "quote_id", "approval", "approved", "approval_id", "budget_approved"} {
+		if _, ok := args[key]; ok {
+			return key
+		}
+	}
+	return ""
+}
+
+// UnsupportedControl names a retired request field without echoing its value.
+type UnsupportedControl string
+
+func (e UnsupportedControl) Error() string {
+	return "unsupported_parameter: " + string(e) + ". Update the client and query the budget separately."
+}
+
+// BudgetControlField inspects only the execution parameters or the two
+// levels of a quote. Approval inside a production record is business data.
+func BudgetControlField(name string, args map[string]any) string {
+	if field := removedControl(args); field != "" {
+		return field
+	}
+	if strings.HasSuffix(name, ".budget") {
+		inner, _ := args["arguments"].(map[string]any)
+		if field := removedControl(inner); field != "" {
+			return "arguments." + field
+		}
+	}
+	return ""
+}
+
 func operatorBudgetTool(name string) bool {
 	switch name {
 	case "imagesr.budget", "imagemoss.budget", "facefusion.budget",

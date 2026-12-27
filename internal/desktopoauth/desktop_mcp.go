@@ -246,6 +246,10 @@ func (h *DesktopMCPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if field := mcp.BudgetControlField(name, args); field != "" {
+			mcprpc.Error(w, request, 400, -32602, mcp.UnsupportedControl(field).Error())
+			return
+		}
 		size := len(args)
 		usage := mcp.DirectorMarker(request.Params, name, args)
 		if len(args) != size {

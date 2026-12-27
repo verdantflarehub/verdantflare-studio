@@ -152,6 +152,10 @@ func TestResourcesBudgetCatalogs(t *testing.T) {
 				execName := repair
 				if tc.profile == "lite" {
 					execName = tc.visible
+					wrapper := f.call(t, "tools/call", execName, `{"name":"resources.budget","arguments":`+quote+`,"`+field+`":null}`, token)
+					if wrapper.Code != 400 || !strings.Contains(wrapper.Body.String(), "unsupported_parameter: "+field) {
+						t.Fatal("wrapper", field, wrapper.Code)
+					}
 					execArgs = `{"name":"resources.repair_app_database","arguments":` + execArgs + `}`
 				}
 				reply := f.call(t, "tools/call", execName, execArgs, token)

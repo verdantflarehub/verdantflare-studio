@@ -309,6 +309,33 @@ func checkOperatorBudgetDispatch(t *testing.T, target string) {
 	}
 }
 
+func TestBudgetControlsBeforeMediaValidation(t *testing.T) {
+	tools := []ToolDefinition{{Name: "world.budget"}, {Name: "world.reconstruct"}}
+	for _, tc := range []struct {
+		name  string
+		args  map[string]any
+		field string
+	}{
+		{"world.reconstruct", map[string]any{"budget_limit": nil}, "budget_limit"},
+		{"world.budget", map[string]any{"tool": "world.reconstruct", "arguments": map[string]any{"quote_id": "secret"}}, "arguments.quote_id"},
+		{"world.budget", map[string]any{"tool": "world.reconstruct", "arguments": map[string]any{}, "points": 0}, "points"},
+	} {
+		env := map[string]any{"name": tc.name, "arguments": tc.args}
+		if _, _, _, err := UnwrapInvocation(tools, env); err != UnsupportedControl(tc.field) {
+			t.Fatal(tc.name, err)
+		}
+		if tc.name == "world.budget" {
+			if _, _, _, err := UnwrapInvocation(tools[:1], env); err != ErrBudgetTargetNotFound {
+				t.Fatal("hidden target", err)
+			}
+		}
+	}
+	record := map[string]any{"production": map[string]any{"approval": "approved"}}
+	if BudgetControlField("project.production_apply", record) != "" || BudgetControlField("project.budget", map[string]any{"arguments": record}) != "" {
+		t.Fatal("business approval rejected")
+	}
+}
+
 func TestBudgetTargetVisibleInCallerDirectory(t *testing.T) {
 	for _, tc := range []struct{ quote, target, registered string }{
 		{"image.budget", "image.create", "image.create"},
