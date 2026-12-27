@@ -189,6 +189,10 @@ func (g *Gateway) PutProjectMedia(ctx context.Context, p project.Principal, pid,
 	if status, err := g.checkMediaUpload(ctx, p, pid, "", uploadID); err != nil {
 		return nil, status, err
 	}
+	// Project access may change while Artifact checks the reservation.
+	if _, status, err := g.writableProject(ctx, p, pid); err != nil {
+		return nil, status, err
+	}
 	return g.transfer(ctx, p, "PUT", "/v2/artifacts/uploads/"+uploadID+"/content", "", body, length, pid, "")
 }
 

@@ -127,6 +127,7 @@ func (g *Gateway) callMediaArtifactPinned(ctx context.Context, p project.Princip
 	if !project.ValidID(pid) || header != "" && header != pid {
 		return nil, 400, project.ErrInvalid
 	}
+	var recheck func() (int, error)
 	if name == "artifact.read" {
 		id, _ := args["artifact_id"].(string)
 		rev, _ := args["revision_id"].(string)
@@ -134,25 +135,43 @@ func (g *Gateway) callMediaArtifactPinned(ctx context.Context, p project.Princip
 			return nil, 400, project.ErrInvalid
 		}
 		a := project.Access{ProjectID: pid, RevisionID: rev}
+		var ref project.ContentRef
 		if quote != nil {
-			ref, status, err := g.mediaBudgetRef(ctx, p, a, id)
+			r, status, err := g.mediaBudgetRef(ctx, p, a, id)
 			if err != nil {
 				return nil, status, err
 			}
+			ref = r
 			if status, err := g.checkPublishedContent(ctx, p, a, ref); err != nil {
 				return nil, status, err
 			}
-		} else if _, status, err := g.PublishedMedia(ctx, p, a, id); err != nil {
+		} else {
+			v, status, err := g.PublishedMedia(ctx, p, a, id)
+			if err != nil {
+				return nil, status, err
+			}
+			ref = v.ContentRef
+		}
+		recheck = func() (int, error) { return g.checkPublishedContent(ctx, p, a, ref) }
+	} else {
+		recheck = func() (int, error) {
+			if quote != nil {
+				return g.budgetWriteAccess(ctx, p, pid)
+			}
+			_, status, err := g.writableProject(ctx, p, pid)
+			return status, err
+		}
+		if status, err := recheck(); err != nil {
 			return nil, status, err
 		}
-	} else if quote != nil {
-		if status, err := g.budgetWriteAccess(ctx, p, pid); err != nil {
-			return nil, status, err
-		}
-	} else if _, status, err := g.writableProject(ctx, p, pid); err != nil {
-		return nil, status, err
 	}
-	return g.callPinned(ctx, rpcName, rpcArgs, map[string]string{"X-Project-Id": pid, "X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID}, version, digest)
+	result, status, err := g.callPinned(ctx, rpcName, rpcArgs, map[string]string{"X-Project-Id": pid, "X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID}, version, digest)
+	if err == nil && status >= 200 && status < 300 {
+		if code, e := recheck(); e != nil {
+			return nil, code, e
+		}
+	}
+	return result, status, err
 }
 
 func (d *DesktopArtifact) mediaTool(ctx context.Context, a *desktopconnection.CredentialAuthorization, name string, args []byte) (any, error) {
@@ -207,7 +226,7 @@ func (d *DesktopArtifact) mediaTool(ctx context.Context, a *desktopconnection.Cr
 		if err := d.projectJSON(ctx, p, "POST", "/v2/artifacts/media/lookup", pid, json.RawMessage(args), &out); err != nil {
 			return nil, err
 		}
-		if err := d.registry.CheckRequest(ctx, a); err != nil {
+		if _, err := d.projectWriteSnapshot(ctx, a, pid); err != nil {
 			return nil, err
 		}
 		if !out.validLookup(req.ArtifactID, req.SHA256, req.Size) {
@@ -258,7 +277,7 @@ func (d *DesktopArtifact) mediaTool(ctx context.Context, a *desktopconnection.Cr
 		if out.Status == "pending" && out != (mediaReceipt{Status: "pending"}) || out.Status != "pending" && !out.validLookup("", req.SHA256, req.Size) {
 			return nil, project.ErrDependency
 		}
-		if err = d.registry.CheckRequest(ctx, a); err != nil {
+		if _, err = d.projectWriteSnapshot(ctx, a, pid); err != nil {
 			return nil, err
 		}
 		return out, nil
@@ -278,7 +297,7 @@ func (d *DesktopArtifact) mediaTool(ctx context.Context, a *desktopconnection.Cr
 		if !upload.matches(u) {
 			return nil, project.ErrDependency
 		}
-		if err = d.registry.CheckRequest(ctx, a); err != nil {
+		if _, err = d.projectWriteSnapshot(ctx, a, pid); err != nil {
 			return nil, err
 		}
 	} else if _, err = d.registry.BindPrepared(ctx, a, u.RegistrationID, u.Revision, upload.UploadID, ref); err != nil {

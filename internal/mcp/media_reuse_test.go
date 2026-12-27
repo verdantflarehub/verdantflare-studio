@@ -12,9 +12,110 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
+
+func TestProjectMediaRevokedDuringDispatch(t *testing.T) {
+	p := project.Principal{OrganizationID: desktopArtifactID(), SubjectID: desktopArtifactID(), RequestID: desktopArtifactID()}
+	snap := desktopSnapshotFixture()
+	snap.AccessSources = []snapshotAccessSource{{Kind: "personal", Role: "owner"}}
+	id := desktopArtifactID()
+	path := "/v2/artifacts/uploads/" + id
+	var revoked atomic.Bool
+	var puts, calls atomic.Int32
+	var resolves, grants atomic.Int32
+	ref := project.ContentRef{StoreID: desktopArtifactID(), ArtifactID: desktopArtifactID(), VersionID: desktopArtifactID()}
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Request-Id", p.RequestID)
+		switch r.URL.Path {
+		case "/v2/artifacts/media/resolve":
+			resolves.Add(1)
+			json.NewEncoder(w).Encode(project.ContentVersion{
+				ContentRef: ref, SchemaVersion: 2, VersionNo: 1, OrganizationID: p.OrganizationID,
+				CreatedBy: p.SubjectID, CreatedAt: time.Now(), MIME: "image/png", Size: 4,
+				SHA256: strings.Repeat("a", 64), Source: project.Source{Kind: "user_import", ProjectID: snap.ProjectID},
+			})
+		case "/internal/v1/project/authorize_content":
+			var grant project.Permission
+			if json.NewDecoder(r.Body).Decode(&grant) != nil || grant.Access == nil || grant.Access.ProjectID != snap.ProjectID || grant.Access.RevisionID != snap.RevisionID || grant.Version == nil || grant.Version.ContentRef != ref {
+				t.Error("different project, revision or content")
+			}
+			grants.Add(1)
+			if !revoked.Load() {
+				json.NewEncoder(w).Encode(map[string]bool{"allowed": true})
+				return
+			}
+			fallthrough
+		case "/internal/v1/project/open":
+			if revoked.Load() {
+				w.WriteHeader(403)
+				json.NewEncoder(w).Encode(map[string]string{"code": "PERMISSION_DENIED", "message": "denied", "request_id": p.RequestID})
+				return
+			}
+			json.NewEncoder(w).Encode(snap)
+		case path:
+			revoked.Store(true)
+			json.NewEncoder(w).Encode(DesktopUpload{UploadID: id, VersionID: desktopArtifactID(), ArtifactID: desktopArtifactID(), State: "prepared", ContentPath: path + "/content"})
+		case path + "/content":
+			puts.Add(1)
+		case "/mcp":
+			calls.Add(1)
+			revoked.Store(true)
+			json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"structuredContent": map[string]string{"status": "pending"}}})
+		default:
+			t.Error("unexpected route")
+			w.WriteHeader(404)
+		}
+	}))
+	defer peer.Close()
+	t.Setenv("STUDIO_CONTENT_SERVICE_MODE", "legacy")
+	t.Setenv("STUDIO_PROJECT_SERVICE_TOKEN", strings.Repeat("p", 32))
+	t.Setenv("STUDIO_ARTIFACT_SERVICE_TOKEN", strings.Repeat("a", 32))
+	g := NewGatewayWithClient(nil)
+	g.services["project"] = ServiceRegistration{Domain: "project", Endpoint: peer.URL + "/mcp"}
+	g.services["artifact"] = ServiceRegistration{Domain: "artifact", Endpoint: peer.URL + "/mcp", Tools: []ToolDefinition{{Name: "artifact.lookup"}, {Name: "artifact.write"}, {Name: "artifact.read"}}}
+	body := strings.NewReader("data")
+	resp, code, err := g.PutProjectMedia(t.Context(), p, snap.ProjectID, id, body, 4)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	if err != project.ErrForbidden || code != 403 || puts.Load() != 0 || body.Len() != 4 {
+		t.Errorf("PUT status=%d calls=%d unread=%d", code, puts.Load(), body.Len())
+	}
+	for i, op := range []string{"lookup", "prepare_media", "commit_media"} {
+		revoked.Store(false)
+		name := "artifact.write"
+		args := map[string]any{"project_id": snap.ProjectID}
+		if op == "lookup" {
+			name = "artifact.lookup"
+		} else {
+			args["mode"] = op
+		}
+		if op == "commit_media" {
+			args["upload_id"] = id
+		} else {
+			args["size"] = 4
+			args["sha256"] = strings.Repeat("a", 64)
+		}
+		if op == "prepare_media" {
+			args["write_id"] = desktopArtifactID()
+			args["mime"] = "image/png"
+		}
+		result, status, e := g.CallVerified(t.Context(), name, args, p, snap.ProjectID)
+		if status != 403 || e != project.ErrForbidden || result != nil || calls.Load() != int32(i+1) {
+			t.Errorf("%s status=%d calls=%d", op, status, calls.Load())
+		}
+	}
+	revoked.Store(false)
+	read := map[string]any{"mode": "download", "artifact_id": "vfa1_" + ref.VersionID, "project_id": snap.ProjectID, "revision_id": snap.RevisionID}
+	result, status, e := g.CallVerified(t.Context(), "artifact.read", read, p, snap.ProjectID)
+	if status != 403 || e != project.ErrForbidden || result != nil || resolves.Load() != 1 || grants.Load() != 2 || calls.Load() != 4 {
+		t.Errorf("read status=%d resolutions=%d grants=%d calls=%d", status, resolves.Load(), grants.Load(), calls.Load())
+	}
+}
 
 func TestMediaDirectoryPin(t *testing.T) {
 	r := ServiceRegistration{Domain: "artifact", Version: "0.3.0"}

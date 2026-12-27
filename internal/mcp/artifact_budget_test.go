@@ -115,7 +115,11 @@ func TestArtifactBudgetProjectPreflight(t *testing.T) {
 				t.Fatalf("%s got %d %v want %d", tc.target, status, err, want)
 			}
 		}
-		if probes.Load()-checks != 4 || calls.Load()-before != 1 {
+		wantChecks := int32(4)
+		if isMediaArtifactCall(tc.target, tc.args) {
+			wantChecks++ // recheck the successful quote without quoting again
+		}
+		if probes.Load()-checks != wantChecks || calls.Load()-before != 1 {
 			t.Fatal(tc.target, probes.Load(), calls.Load())
 		}
 	}
@@ -123,10 +127,7 @@ func TestArtifactBudgetProjectPreflight(t *testing.T) {
 
 func TestMediaBudgetRevision(t *testing.T) {
 	for _, scope := range []string{"project", "world_draft"} {
-		scenarios := []string{"ok", "wrong-version", "denied", "old", "wrong-request"}
-		if scope == "world_draft" {
-			scenarios = append(scenarios, "revoked-during-quote")
-		}
+		scenarios := []string{"ok", "wrong-version", "denied", "old", "wrong-request", "revoked-during-quote"}
 		for _, scenario := range scenarios {
 			t.Run(scope+"/"+scenario, func(t *testing.T) {
 				worldMediaTestEnv(t)
@@ -213,10 +214,7 @@ func TestMediaBudgetRevision(t *testing.T) {
 					want = 502
 				}
 				if scenario == "ok" {
-					want, wantAuth, wantQuote = 200, 1, 1
-					if scope == "world_draft" {
-						wantAuth = 2
-					}
+					want, wantAuth, wantQuote = 200, 2, 1
 				}
 				if scenario == "revoked-during-quote" {
 					want, wantAuth, wantQuote = 403, 2, 1
