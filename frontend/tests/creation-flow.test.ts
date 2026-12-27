@@ -89,6 +89,13 @@ test('personal image originals bind the space, fixed candidate and digest withou
     await assert.rejects(f.op({...request,...patch}),/INVALID_/)
   assert.equal(await f.op(request),file)
   assert.deepEqual(reads,[[project,imageId,videoArtifact,sha256,2]])
+  const detail={...request,action:'imageTaskOriginal'}
+  await assert.rejects(f.op({...detail,project_id:project}),/INVALID_/)
+  f.overrides['project.creation_space']=()=>{throw Error('unexpected space lookup')}
+  assert.equal(await f.op(detail),file)
+  assert.deepEqual(reads[1],['',imageId,videoArtifact,sha256,2])
+  await assert.rejects(f.op({...detail,sha256:hash}),/REFERENCE_MISMATCH/)
+  f.overrides['project.creation_space']=()=>({state:'ready',project_id:project})
   await assert.rejects(f.op({...request,sha256:hash}),/REFERENCE_MISMATCH/)
 })
 

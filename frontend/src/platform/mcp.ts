@@ -205,7 +205,7 @@ export async function callDashboardCreation(name: 'image.creation' | 'video.crea
   // Local picks were reauthorized immediately before publishing their handles.
   if (record(input).action !== 'pick') await authorize()
   active()
-  if (medium === 'image' && record(input).action === 'imageOriginal' && response instanceof Blob) {
+  if (medium === 'image' && response instanceof Blob) {
     const url = URL.createObjectURL(response)
     // The panel revokes after consumption. Bound the lifetime if it closes before delivery.
     setTimeout(() => URL.revokeObjectURL(url), 30000)

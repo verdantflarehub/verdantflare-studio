@@ -34,6 +34,86 @@ func (f *historyFixture) SpeechPreview(_ context.Context, p project.Principal, p
 	return make([]byte, 48), "audio/wav", nil
 }
 
+func TestImageTaskOriginalPreview(t *testing.T) {
+	for _, state := range []string{"valid", "project", "mixed", "missing", "wrongIndex", "changedProject", "changedVersion", "revoked"} {
+		t.Run(state, func(t *testing.T) {
+			f, _, source, stub, _ := uploadFixture(t)
+			task, pid := "imgtask-0123456789abcdef", uuid.Must(uuid.NewV7()).String()
+			stub.in.Source = project.Source{ProjectID: pid}
+			b := &source.binding
+			b.AppID, b.Declaration.AppID = "image-mcp", "image-mcp"
+			b.Grants = []string{"artifact.read", "image.creation", "app.request"}
+			b.Declaration.Dashboard.OptionalCapabilities = []string{"image.creation", "app.request"}
+			path := "/api/tasks/" + task
+			b.Rules = []dashboard.Rule{{Method: "GET", Path: path, UpstreamPath: path}}
+			b.Backend = &dashboard.Backend{Origin: "http://sample.verdantflare-app.svc.cluster.local:8080", TokenEnv: "STUDIO_APP_SAMPLE_TOKEN",
+				DeclarationPath: "/internal/dashboard/declaration", IndexPath: "/internal/dashboard/index", AssetPath: "/internal/dashboard/assets/", AssetPrefix: "dashboard/"}
+			ctx, actor, _ := f.service.begin(t.Context(), "test-session")
+			launch, err := f.service.resolver.Open(ctx, actor, f.installation.InstallationID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := &previewFixture{mediaUploadGateway: &mediaUploadGateway{stub, "wrongSpace"}, after: func() {}}
+			fixed := "vfa1_" + stub.u.VersionID
+			checks := 0
+			f.service.source.SetCredentialReader(func(string) string { return strings.Repeat("x", 32) })
+			f.service.source.SetHTTPClient(&http.Client{Transport: dashboardIdentityTransport(func(r *http.Request) (*http.Response, error) {
+				if r.Method != "GET" || r.URL.Path != path || r.Header.Get("X-User-Id") != actor.UserID {
+					t.Fatal("wrong task lookup")
+				}
+				checks++
+				projectID, version, status := pid, fixed, 200
+				if checks == 2 {
+					switch state {
+					case "revoked":
+						status = 403
+					case "changedProject":
+						projectID = uuid.Must(uuid.NewV7()).String()
+					case "changedVersion":
+						version = "vfa1_" + uuid.Must(uuid.NewV7()).String()
+					}
+				}
+				slot := map[string]any{"index": 2, "artifact_id": "art-0123456789abcdef", "size_bytes": 5, "sha256": stub.in.SHA256,
+					"station_receipt": map[string]any{"artifact_id": version, "size": 5, "sha256": stub.in.SHA256}}
+				if state == "missing" {
+					delete(slot, "station_receipt")
+				}
+				if state == "wrongIndex" {
+					slot["index"] = 1
+				}
+				body, _ := json.Marshal(map[string]any{"task_id": task, "project_id": projectID, "status": "completed", "outputs": []any{slot}})
+				return &http.Response{StatusCode: status, Body: io.NopCloser(bytes.NewReader(body)), Header: http.Header{"Content-Type": {"application/json"}}, Request: r}, nil
+			})})
+			req := map[string]any{"image_task_index": 2, "artifact_id": fixed, "task_id": task, "sha256": stub.in.SHA256}
+			if state == "project" {
+				req["project_id"] = pid
+			}
+			if state == "mixed" {
+				req["video_index"] = 0
+			}
+			raw, _ := json.Marshal(req)
+			data, mime, out := f.service.PreviewReference(ctx, "test-session", launch.DashboardSessionID, bytes.NewReader(raw), g)
+			wantChecks, wantReads := 2, 1
+			switch state {
+			case "project", "mixed":
+				wantChecks, wantReads = 0, 0
+			case "wrongIndex", "missing":
+				wantChecks, wantReads = 1, 0
+			}
+			if checks != wantChecks || g.calls != wantReads {
+				t.Fatal(out.Status, checks, g.calls)
+			}
+			if state == "valid" {
+				if out.Status != 200 || string(data) != "image" || mime != "image/png" {
+					t.Fatal(out.Status)
+				}
+			} else if out.Status < 400 || data != nil || mime != "" {
+				t.Fatal(out.Status)
+			}
+		})
+	}
+}
+
 func TestSpeechHistoryPreview(t *testing.T) {
 	for _, state := range []string{"original", "editing", "project", "voice", "legacy", "noGrant", "missing", "duplicate", "changed", "mismatch", "revoked"} {
 		t.Run(state, func(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"regexp"
 	"strings"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/dashboard"
@@ -14,6 +15,8 @@ import (
 type speechPreviewReader interface {
 	SpeechPreview(ctx context.Context, p project.Principal, pid, task, revision, voice, name, fixed, sha string) ([]byte, string, error)
 }
+
+var imageDetailTask = regexp.MustCompile(`^imgtask-[0-9a-f]{16}$`)
 
 type imageOriginalReader interface {
 	ImageOriginalPreview(context.Context, project.Principal, string, string, string, string, int) ([]byte, string, error)
@@ -38,6 +41,7 @@ func (d *Dashboards) PreviewReference(ctx context.Context, token, session string
 		} `json:"speech,omitempty"`
 		Index      *int   `json:"video_index,omitempty"`
 		ImageIndex *int   `json:"image_index,omitempty"`
+		TaskIndex  *int   `json:"image_task_index,omitempty"`
 		Project    string `json:"project_id,omitempty"`
 		Task       string `json:"task_id"`
 		ID         string `json:"artifact_id"`
@@ -55,6 +59,13 @@ func (d *Dashboards) PreviewReference(ctx context.Context, token, session string
 			(in.Speech.Name != "original.wav" && in.Speech.Name != "editing.wav") {
 			return nil, "", Error(400, "INVALID_CONTENT_REQUEST")
 		}
+	} else if in.TaskIndex != nil {
+		version, fixed := strings.CutPrefix(in.ID, "vfa1_")
+		if !fixed || !project.ValidID(version) || !imageDetailTask.MatchString(in.Task) || in.Project != "" ||
+			in.Speech != nil || in.Index != nil || in.ImageIndex != nil || *in.TaskIndex < 0 {
+			return nil, "", Error(400, "INVALID_CONTENT_REQUEST")
+		}
+		in.ImageIndex = in.TaskIndex
 	} else if !project.ValidID(in.Project) || (in.Speech != nil && in.Speech.Size != 0) {
 		return nil, "", Error(400, "INVALID_CONTENT_REQUEST")
 	}
@@ -85,11 +96,16 @@ func (d *Dashboards) PreviewReference(ctx context.Context, token, session string
 	// History may predate the personal creation space. Derive the project
 	// from the authorized task, never from a caller-selected project.
 	authorized := func() bool {
-		if !history {
+		if !history && in.TaskIndex == nil {
 			return ownCreationSpace(ctx, g, p, in.Project)
 		}
 		rec := d.Request(ctx, token, session, dashboard.AppRequest{Method: "GET", Path: "/api/tasks/" + in.Task})
-		pid := speechHistoryProject(rec, in.Task, in.Speech.Name, in.ID, in.SHA, in.Speech.Size)
+		var pid string
+		if in.TaskIndex != nil {
+			pid = imageDetailProject(rec, in.Task, *in.TaskIndex, in.ID, in.SHA)
+		} else {
+			pid = speechHistoryProject(rec, in.Task, in.Speech.Name, in.ID, in.SHA, in.Speech.Size)
+		}
 		if pid == "" || (in.Project != "" && in.Project != pid) {
 			return false
 		}
@@ -135,6 +151,54 @@ func (d *Dashboards) PreviewReference(ctx context.Context, token, session string
 		return nil, "", contentFailure(403, out.RequestID)
 	}
 	return data, mime, out
+}
+
+func imageDetailProject(rec Result, task string, index int, fixed, sha string) string {
+	var detail struct {
+		Task    string `json:"task_id"`
+		Project string `json:"project_id"`
+		Status  string `json:"status"`
+		Outputs []struct {
+			Index   *int   `json:"index"`
+			ID      string `json:"artifact_id"`
+			SHA     string `json:"sha256"`
+			Size    int64  `json:"size_bytes"`
+			Receipt *struct {
+				ID   string `json:"artifact_id"`
+				SHA  string `json:"sha256"`
+				Size int64  `json:"size"`
+			} `json:"station_receipt"`
+		} `json:"outputs"`
+	}
+	if rec.Status != 200 || json.Unmarshal(rec.Data, &detail) != nil || detail.Task != task ||
+		!project.ValidID(detail.Project) || detail.Status != "completed" {
+		return ""
+	}
+	found := false
+	for _, slot := range detail.Outputs {
+		id := slot.ID
+		if slot.Receipt != nil {
+			if slot.Receipt.SHA != slot.SHA || slot.Receipt.Size != slot.Size ||
+				(strings.HasPrefix(id, "vfa1_") && id != slot.Receipt.ID) {
+				return ""
+			}
+			id = slot.Receipt.ID
+		}
+		if slot.Index == nil {
+			return ""
+		}
+		if *slot.Index != index && id != fixed {
+			continue
+		}
+		if found || *slot.Index != index || id != fixed || slot.SHA != sha || slot.Size < 1 || slot.Size > 20<<20 {
+			return ""
+		}
+		found = true
+	}
+	if !found {
+		return ""
+	}
+	return detail.Project
 }
 
 func speechHistoryProject(rec Result, task, name, fixed, sha string, size int64) string {

@@ -109,16 +109,21 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     fields(input, ['action'])
     return deps.catalog(medium)
   }
-  if (medium === 'image' && action === 'imageOriginal') {
+  if (medium === 'image' && (action === 'imageOriginal' || action === 'imageTaskOriginal')) {
     fields(input, ['action','taskId','artifactId','index','sha256'])
     const {taskId, artifactId, sha256, index} = input
     if (deps.project || !deps.imageOriginal || !validTask('image',taskId) ||
         typeof artifactId !== 'string' || !fixedID.test(artifactId) ||
         typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256) ||
         typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) throw Error('INVALID_REFERENCE')
-    const state = await space.lookup()
-    if (state.state !== 'ready') throw Error('REFERENCE_UNAVAILABLE')
-    const file = await deps.imageOriginal(state.projectID, taskId, artifactId, sha256, index)
+    // The detail route derives the original project from the authorized task on the server.
+    let project = ''
+    if (action === 'imageOriginal') {
+      const state = await space.lookup()
+      if (state.state !== 'ready') throw Error('REFERENCE_UNAVAILABLE')
+      project = state.projectID
+    }
+    const file = await deps.imageOriginal(project, taskId, artifactId, sha256, index)
     if (!['image/png','image/jpeg','image/webp'].includes(file.type) || !file.size || file.size > 20*1024*1024 ||
         await digest(await file.arrayBuffer()) !== sha256) throw Error('REFERENCE_MISMATCH')
     return file
