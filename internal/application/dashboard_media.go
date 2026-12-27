@@ -3,7 +3,6 @@ package application
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -264,26 +263,17 @@ func (d *Dashboards) DownloadMedia(ctx context.Context, token, scope, resource, 
 			if strings.Contains(representation, "640") {
 				edge = 640
 			}
-			args := map[string]any{"project_id": record.Access.ProjectID, "revision_id": record.Access.RevisionID, "file_id": fileID, "edge": edge}
-			if strings.HasPrefix(representation, "poster-") {
-				args["preview"] = "poster"
+			previews, ok := g.(interface {
+				ProjectThumbnail(context.Context, project.Principal, string, string, string, int, bool) ([]byte, int)
+			})
+			if !ok {
+				return mediaError{contentFailure(503, p.RequestID)}
 			}
-			data, err := mediaCall(ctx, g, p, "project.thumbnail", args, record.Access.ProjectID)
-			if err != nil {
-				return err
+			b, status := previews.ProjectThumbnail(ctx, p, record.Access.ProjectID, record.Access.RevisionID, fileID, edge, strings.HasPrefix(representation, "poster-"))
+			if status != 200 {
+				return mediaError{contentFailure(status, p.RequestID)}
 			}
-			var thumb struct {
-				MIME string `json:"mime"`
-				Data string `json:"data"`
-			}
-			if json.Unmarshal(data, &thumb) != nil || thumb.MIME != "image/webp" || len(thumb.Data) > 6<<20 {
-				return contentcache.ErrInvalid
-			}
-			b, err := base64.StdEncoding.DecodeString(thumb.Data)
-			if err != nil || len(b) == 0 {
-				return contentcache.ErrInvalid
-			}
-			_, err = w.Write(b)
+			_, err := w.Write(b)
 			return err
 		}
 		q := url.Values{"store_id": {v.StoreID}, "artifact_id": {v.ArtifactID}}

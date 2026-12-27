@@ -54,7 +54,7 @@ func BusinessDirectory(tools []ToolDefinition, modern bool) []ToolDefinition {
 	out := make([]ToolDefinition, 0, len(tools))
 	seen := make(map[string]bool)
 	for _, t := range tools {
-		if registeredBusinessName(t.Name) != t.Name {
+		if projectPreviewTool(t.Name) || registeredBusinessName(t.Name) != t.Name {
 			continue
 		}
 		if public, ok := businessNames[t.Name]; ok {

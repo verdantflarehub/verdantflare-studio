@@ -97,7 +97,14 @@ func (g *Gateway) scopedJSON(ctx context.Context, p project.Principal, domain, m
 			return project.ErrInvalid
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	timeout, limit := time.Second, int64(16<<10)
+	thumbnail := domain == "project" && path == projectThumbnailPath
+	if thumbnail {
+		// A cold poster may require a 20-second decode. Only this private
+		// response can carry a base64-encoded WebP of up to 4 MiB.
+		timeout, limit = 30*time.Second, 6<<20
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, e := http.NewRequestWithContext(ctx, method, origin+path, bytes.NewReader(body))
 	if e != nil {
@@ -121,18 +128,18 @@ func (g *Gateway) scopedJSON(ctx context.Context, p project.Principal, domain, m
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept-Encoding", "identity")
-	client := &http.Client{Transport: g.httpClient.Transport, Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Transport: g.httpClient.Transport, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, e := client.Do(req)
 	if e != nil {
 		return project.ErrDependency
 	}
 	defer response.Body.Close()
-	if response.ContentLength > 16<<10 || response.Uncompressed || len(response.Header.Values("Content-Encoding")) != 0 || len(response.Header.Values("Content-Type")) != 1 || response.Header.Get("Content-Type") != "application/json" {
+	if response.ContentLength > limit || response.Uncompressed || len(response.Header.Values("Content-Encoding")) != 0 || len(response.Header.Values("Content-Type")) != 1 || response.Header.Get("Content-Type") != "application/json" {
 		return project.ErrDependency
 	}
 	budgetAccess := domain == "project" && path == projectBudgetAccessPath
 	verifyArtifact := domain == "artifact" && (path == mediaBudgetRefPath || strings.HasSuffix(path, "/scope"))
-	if (domain == "world" || budgetAccess || verifyArtifact) && (len(response.Header.Values("X-Request-Id")) != 1 || response.Header.Get("X-Request-Id") != p.RequestID) {
+	if (domain == "world" || budgetAccess || verifyArtifact || thumbnail) && (len(response.Header.Values("X-Request-Id")) != 1 || response.Header.Get("X-Request-Id") != p.RequestID) {
 		return project.ErrDependency
 	}
 	if response.StatusCode != 200 {
@@ -145,6 +152,10 @@ func (g *Gateway) scopedJSON(ctx context.Context, p project.Principal, domain, m
 			return project.ErrDependency
 		}
 		switch {
+		case thumbnail && response.StatusCode == 415 && failure.Code == "UNSUPPORTED_MEDIA",
+			thumbnail && response.StatusCode == 422 && failure.Code == "PAYLOAD_TOO_LARGE",
+			thumbnail && response.StatusCode == 429 && failure.Code == "RATE_LIMITED":
+			return thumbnailStatus(response.StatusCode)
 		case response.StatusCode == 400 && failure.Code == "INVALID_ARGUMENT":
 			return project.ErrInvalid
 		case response.StatusCode == 403 && failure.Code == "PERMISSION_DENIED":
@@ -168,7 +179,7 @@ func (g *Gateway) scopedJSON(ctx context.Context, p project.Principal, domain, m
 		}
 		return nil
 	}
-	if strictjson.Decode(response.Body, 16<<10, out) != nil {
+	if strictjson.Decode(response.Body, limit, out) != nil {
 		return project.ErrDependency
 	}
 	return nil

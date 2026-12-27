@@ -408,6 +408,13 @@ func (g *Gateway) logWarning(msg string, args ...any) {
 	slog.Warn(msg, args...)
 }
 
+func projectPreviewTool(name string) bool {
+	return name == "project.thumbnail" || name == "project.thumbnail.get"
+}
+
 func fixedBusinessDefinition(t ToolDefinition) bool {
+	if projectPreviewTool(t.Name) {
+		return false
+	}
 	return fixedVisualDefinition(t) && fixedImageDefinition(t) && fixedSpeechDefinition(t) && fixedWorldDefinition(t) && fixedMusicDefinition(t) && fixedPhotoDefinition(t)
 }

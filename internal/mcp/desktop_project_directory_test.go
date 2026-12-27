@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -207,7 +208,15 @@ func TestProductionProjectSourceSchemas(t *testing.T) {
 	if err = json.Unmarshal(raw, &r.Tools); err != nil {
 		t.Fatal(err)
 	}
-	_, hash, err := desktopNamedDefinitions(r, "project", desktopProductionNames)
+	// Exercise both an installed legacy catalog and a preview-free source tree.
+	profileNames := func(names []string) []string {
+		if slices.ContainsFunc(r.Tools, func(tool ToolDefinition) bool { return tool.Name == "project.thumbnail" }) {
+			return names
+		}
+		return slices.DeleteFunc(slices.Clone(names), projectPreviewTool)
+	}
+	production, characterNames, full := profileNames(desktopProductionNames), profileNames(desktopCharacterNames), profileNames(desktopFullProductionNames)
+	_, hash, err := desktopNamedDefinitions(r, "project", production)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +346,7 @@ func TestProductionProjectSourceSchemas(t *testing.T) {
 	if _, e := d.arguments("project.character_import", character); e == nil {
 		t.Fatal("previous profile gained character import")
 	}
-	for _, names := range [][]string{desktopCharacterNames, desktopFullProductionNames} {
+	for _, names := range [][]string{characterNames, full} {
 		_, digest, e := desktopNamedDefinitions(r, "project", names)
 		if e != nil || hash == digest {
 			t.Fatal("production directory not independently pinned", e)
@@ -363,10 +372,10 @@ func TestProductionProjectSourceSchemas(t *testing.T) {
 		if _, e = d.arguments("project.character_import", character); e != nil {
 			t.Fatal("missing character import", e)
 		}
-		if _, e = d.arguments("project.drama_rewrite", req); (e == nil) != (len(names) == len(desktopFullProductionNames)) {
+		if _, e = d.arguments("project.drama_rewrite", req); (e == nil) != slices.Contains(names, "project.drama_rewrite") {
 			t.Fatal("incorrect rewrite access")
 		}
-		if len(names) == len(desktopCharacterNames) {
+		if !slices.Contains(names, "project.drama_rewrite") {
 			t.Run("offline", func(t *testing.T) {
 				for _, name := range names {
 					t.Run(name, func(t *testing.T) {
@@ -374,7 +383,7 @@ func TestProductionProjectSourceSchemas(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						if _, err = d.arguments(name, payload); err != nil {
+						if _, err = d.arguments(name, payload); (err != nil) != (name == "project.thumbnail") {
 							t.Fatal("disabled rewrite broke tool", err)
 						}
 					})
@@ -396,19 +405,25 @@ func TestProductionProjectSourceSchemas(t *testing.T) {
 					}
 				}
 				if _, _, err := desktopPinnedDefinitions(profile, "project", DesktopDomainPolicy{Version: r.Version, ToolsSHA256: hash}); err == nil {
-					t.Fatal("accepted incompatible 17-tool profile")
+					t.Fatal("accepted incompatible rewrite profile")
 				}
 			})
 		}
 		t.Logf("character project directory: %d tools, sha256 %s", len(names), digest)
 	}
-	for _, name := range desktopFullProductionNames {
+	for _, name := range full {
 		t.Run(name, func(t *testing.T) {
 			payload, e := json.Marshal(cases[name])
 			if e != nil {
 				t.Fatal(e)
 			}
 			args, e := d.arguments(name, payload)
+			if name == "project.thumbnail" {
+				if e == nil {
+					t.Fatal("desktop exposed a web preview")
+				}
+				return
+			}
 			if e != nil {
 				t.Fatal("production contract rejected sample", e)
 			}
@@ -422,5 +437,5 @@ func TestProductionProjectSourceSchemas(t *testing.T) {
 	if _, e := d.arguments("project.crew_task", []byte(`{"project_id":"`+projectID+`","task_id":"`+task+`","action":"revise"}`)); e == nil {
 		t.Fatal("interactive action exposed to desktop")
 	}
-	t.Logf("production project directory: %d tools, sha256 %s", len(desktopProductionNames), hash)
+	t.Logf("production project directory: %d tools, sha256 %s", len(production), hash)
 }

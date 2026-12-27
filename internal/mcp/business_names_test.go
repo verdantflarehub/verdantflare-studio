@@ -21,6 +21,12 @@ func TestBusinessDirectoryVersions(t *testing.T) {
 		t.Run(current, func(t *testing.T) {
 			src := []ToolDefinition{{Name: old, Description: "original"}, {Name: old}, {Name: current, Description: "collision"}}
 			modern := BusinessDirectory(src, true)
+			if old == "project.thumbnail" {
+				if len(modern) != 0 || len(BusinessDirectory(src, false)) != 0 {
+					t.Fatal("retired preview advertised")
+				}
+				return
+			}
 			if len(modern) != 1 || modern[0].Name != current || modern[0].Description != "original" || src[0].Name != old {
 				t.Fatal(modern)
 			}

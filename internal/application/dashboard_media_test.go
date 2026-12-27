@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"image"
@@ -64,6 +63,14 @@ type mediaGatewayStub struct {
 	denied                              bool
 }
 
+func (g *mediaGatewayStub) ProjectThumbnail(ctx context.Context, p project.Principal, pid, revision, file string, edge int, poster bool) ([]byte, int) {
+	if g.denied || pid != g.input.Access.ProjectID || revision != g.input.Access.RevisionID || !project.ValidID(file) {
+		return nil, 403
+	}
+	g.generated++
+	return []byte("webp-preview"), 200
+}
+
 func (g *mediaGatewayStub) CallVerified(ctx context.Context, name string, args map[string]any, p project.Principal, scope string) (any, int, error) {
 	if g.denied {
 		return nil, 403, nil
@@ -72,9 +79,6 @@ func (g *mediaGatewayStub) CallVerified(ctx context.Context, name string, args m
 	case "project.open":
 		g.authorizations++
 		return map[string]any{"structuredContent": map[string]any{"project_id": g.input.Access.ProjectID, "revision_id": g.input.Access.RevisionID, "manifest": map[string]any{"files": []project.File{{ID: uuid.Must(uuid.NewV7()).String(), Content: g.input.Ref}}}}}, 200, nil
-	case "project.thumbnail":
-		g.generated++
-		return map[string]any{"structuredContent": map[string]any{"mime": "image/webp", "data": base64.StdEncoding.EncodeToString([]byte("webp-preview"))}}, 200, nil
 	default:
 		g.metadata++
 		return g.contentGatewayStub.CallVerified(ctx, name, args, p, scope)
@@ -173,6 +177,11 @@ func TestStableMediaRepresentationIdentityAndScopeIsolation(t *testing.T) {
 	if g.generated != 1 || g.transfers != 0 {
 		t.Fatal("thumbnail regenerated or original transferred", g.generated, g.transfers)
 	}
+	g.denied = true
+	if _, _, status := readMedia(t, f.service, g, value.Path); status != 403 || g.generated != 1 {
+		t.Fatal("revoked thumbnail read", status, g.generated)
+	}
+	g.denied = false
 	parts := strings.Split(value.Path, "/")
 	parts[3] = strings.Repeat("a", 64)
 	if _, _, status := readMedia(t, f.service, g, strings.Join(parts, "/")); status != 403 {

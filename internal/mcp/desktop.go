@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -118,7 +119,10 @@ func desktopPinnedDefinitions(r ServiceRegistration, domain string, pin DesktopD
 	case "artifact":
 		profiles = append(profiles, []string{"artifact.lookup", "artifact.read", "artifact.write"})
 	case "project":
-		profiles = append(profiles, desktopProjectNames, desktopProductionNames, desktopCharacterNames, desktopFullProductionNames)
+		// Keep historical digests verifiable without exposing the retired preview.
+		for _, names := range [][]string{desktopProjectNames, desktopProductionNames, desktopCharacterNames, desktopFullProductionNames} {
+			profiles = append(profiles, names, slices.DeleteFunc(slices.Clone(names), projectPreviewTool))
+		}
 	}
 	for _, names := range profiles {
 		tools, hash, err := desktopNamedDefinitions(r, domain, names)
@@ -386,6 +390,9 @@ func (d *Desktop) arguments(name string, raw []byte) (map[string]any, error) {
 }
 
 func (d *Desktop) admitted(name string) bool {
+	if projectPreviewTool(name) {
+		return false
+	}
 	if _, ok := d.definitions[name]; !ok {
 		return false
 	}
