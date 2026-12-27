@@ -116,9 +116,41 @@ func TestDesktopCompleteProjectTLSProfileIsolationAndDispatch(t *testing.T) {
 				t.Fatal(err)
 			}
 			tools, err := d.Tools(t.Context(), f.resolve)
-			want := map[string]int{desktopconnection.WorkBuddyImageScope: 27, desktopconnection.WorkBuddyVideoScope: 27 + 39, desktopconnection.WorkBuddyMediaScope: 27 + 39 + 33 + 8}[scope]
-			if err != nil || len(tools) != want {
-				t.Fatal("profile directory", len(tools), err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// These snapshots predate fixed-only imports. Their full definitions
+			// still pin the service, but retired routes must never reach discovery.
+			want := []string{
+				"artifact.read", "artifact.write", "world.commit_status", "world.get", "world.list", "world.register",
+				"project.commit", "project.commit_status", "project.list", "project.open", "project.use_asset",
+				"image.cancel", "image.capabilities", "image.create", "image.edit", "image.faceswap", "image.import_delete",
+				"image.inpaint", "image.list", "image.rate_content", "image.result", "image.status",
+			}
+			if scope != desktopconnection.WorkBuddyImageScope {
+				for _, name := range desktopVideoNames {
+					if !strings.HasPrefix(name, "video.import") {
+						want = append(want, name)
+					}
+				}
+			}
+			if scope == desktopconnection.WorkBuddyMediaScope {
+				want = append(want, "project.create", "project.delete", "project.restore", "project.lifecycle_status",
+					"project.review_open", "project.review_append", "project.review_status",
+					"speech.capabilities", "speech.list", "speech.result", "speech.status", "speech.voices")
+				for _, name := range desktopMusicNames {
+					if name != "asset.import" {
+						want = append(want, name)
+					}
+				}
+			}
+			sort.Strings(want)
+			got := make([]string, len(tools))
+			for i, tool := range tools {
+				got[i] = tool.Name
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("profile directory: got %v, want %v", got, want)
 			}
 			id := "01900000-0000-7000-8000-000000000001"
 			raw := []byte(`{"commit_id":"` + id + `","name":"Desktop project","category":"test","entry_path":"entry.md","entry_text":"# Draft"}`)
