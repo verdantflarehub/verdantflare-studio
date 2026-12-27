@@ -80,14 +80,82 @@ test('speech only submits fixed IDs for files bound to the open revision', async
   }
 })
 
-test('speech WAV retries the original Artifact write and registers only the verified fixed ID', async () => {
-  const { host, calls, run } = fixture([])
+function syntheticWav() {
   const bytes = new Uint8Array(44 + 3 * 32000)
   const view = new DataView(bytes.buffer)
   for (const [offset, value] of [[0, 'RIFF'], [8, 'WAVEfmt '], [36, 'data']] as const)
     bytes.set(new TextEncoder().encode(value), offset)
   for (const [offset, value] of [[4, bytes.length-8], [16,16], [20,65537], [24,16000], [28,32000],
     [32,2+16*65536], [40,bytes.length-44]]) view.setUint32(offset,value,true)
+  return bytes
+}
+
+test('speech import stops when the selected WAV is released or replaced', async () => {
+  for (const kind of ['voice', 'emotion']) for (const stage of ['reuse', 'lock', 'write']) {
+    const { host, run } = fixture([])
+    const file = new File([syntheticWav()], 'clip.wav')
+    const sha256 = await digest(await file.arrayBuffer())
+    const input = { action: 'import', engine, kind, label: 'test', handle: intent }
+    host.pickedAudio = new Map([[intent, file]])
+    host.space.beginWrite = async () => project
+    const original = host.call
+    let writes = 0, registrations = 0
+    const release = () => run({ action: 'release', handle: intent })
+    host.call = async (name, args, pid) => {
+      if (name === 'speech.voices') {
+        if (stage === 'reuse') await release()
+        const match = { engine, voice_id: 'test', compatible: true, voice_source: 'project_candidate',
+          path: 'speech/voices/test/profile.json', reference: { sha256 } }
+        return { ...args, voices: stage === 'reuse' ? [match] : [] }
+      }
+      if (name === 'project.creation_space') registrations++
+      return original(name, args, pid)
+    }
+    host.lock = async (_, op) => {
+      if (stage === 'lock') host.pickedAudio!.set(intent, new File([file], file.name))
+      return op()
+    }
+    host.writeReference = async meta => {
+      writes++
+      if (stage === 'write') await release()
+      return { status: 'hit', artifact_id: profileID, mime: meta.mime, size: meta.size, sha256 }
+    }
+    await assert.rejects(run({ ...input, handle: [intent] }), /INVALID_SPEECH_ID/)
+    await assert.rejects(run({ action: 'release', handle: [intent] }), /INVALID_SPEECH_ID/)
+    await assert.rejects(run(input), /REFERENCE_EXPIRED/)
+    assert.equal(writes, stage === 'write' ? 1 : 0)
+    assert.equal(registrations, 0)
+  }
+})
+
+test('speech reuses a matching WAV only with the current model and revision profile', async () => {
+  const bytes = syntheticWav()
+  const reference = { artifact_id: 'vfa1_' + intent, sha256: await digest(bytes.buffer) }
+  for (const mode of ['match', 'model', 'profile', 'missing', 'audio']) {
+    const { host, run, calls } = fixture(mode === 'missing' ? [] : [voiceFile])
+    host.pick = async () => new File([bytes], 'clip.wav')
+    host.space.beginWrite = async () => project
+    host.lock = async () => assert.fail('unexpected write')
+    const original = host.call
+    host.call = async (name, args, pid) => {
+      if (name !== 'speech.voices') return original(name, args, pid)
+      return { ...args, voices: [{
+        voice_source: 'project_candidate', compatible: true, engine, voice_id: 'test', path: voiceFile.path,
+        voice_profile: mode === 'profile' ? 'vfa1_' + task : profileID,
+        model_manifest_sha256: mode === 'model' ? '2'.repeat(64) : model_manifest_sha256,
+        reference: mode === 'audio' ? { ...reference, artifact_id: 'legacy' } : reference
+      }] }
+    }
+    const result = run({ action: 'import', kind: 'voice', label: 'test', engine })
+    if (mode === 'match') assert.deepEqual(await result, { voiceId: 'test' })
+    else await assert.rejects(result, /INVALID_SPEECH_(VOICE|FILE)/)
+    assert.equal(calls.some(([name]) => name === 'project.creation_space'), false)
+  }
+})
+
+test('speech WAV retries the original Artifact write and registers only the verified fixed ID', async () => {
+  const { host, calls, run } = fixture([])
+  const bytes = syntheticWav()
   host.pick = async () => new File([bytes], 'clip.wav')
   host.space.beginWrite = async () => project
   host.lock = async (_, op) => op()

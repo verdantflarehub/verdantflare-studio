@@ -114,19 +114,34 @@ async function importAudio(input: Row, host: Host) {
   const engine = engineId(input.engine)
   const label = typeof input.label === 'string' ? input.label.trim() : ''
   if (kind === 'voice' && (!label || label.length > 64)) throw new Error('INVALID_VOICE_NAME')
-  const file = input.handle === undefined ? await host.pick() : host.pickedAudio?.get(String(input.handle))
+  const handle = input.handle === undefined ? undefined : id(input.handle)
+  const file = handle === undefined ? await host.pick() : host.pickedAudio?.get(handle)
+  function verifySelection() {
+    if (handle !== undefined && (!file || host.pickedAudio?.get(handle) !== file)) throw Error('REFERENCE_EXPIRED')
+  }
+  verifySelection()
   const data = await checkWav(file)
   const sha256 = await digest(data)
+  verifySelection()
   const model = (await models(host)).find(m => m.engine === engine)
   if (!model || (kind === 'emotion' && !model.emotion)) throw new Error('INVALID_SPEECH_MODEL')
+  verifySelection()
   const project_id = await host.space.beginWrite()
+  verifySelection()
   const { scope, voices, files } = await openSpace(host, project_id, true)
+  verifySelection()
   if (kind === 'voice') {
     const existing = voices.find(v => v.engine === engine && record(v.reference).sha256 === sha256)
-    if (existing) return { voiceId: existing.voice_id }
+    if (existing) {
+      const audio = record(existing.reference).artifact_id
+      if (existing.model_manifest_sha256 !== model.model || typeof audio !== 'string' || !fixedID.test(audio) ||
+          existing.voice_profile !== revisionArtifact(files, existing.path)) throw Error('INVALID_SPEECH_VOICE')
+      return { voiceId: existing.voice_id }
+    }
     if (voices.length >= 64) throw new Error('SPEECH_VOICE_LIMIT')
   }
-  const { artifactID } = await uploadReference(host, project_id, { bytes: data, mime: 'audio/wav', sha256 })
+  const { artifactID } = await uploadReference(host, project_id, { bytes: data, mime: 'audio/wav', sha256 }, verifySelection)
+  verifySelection()
   if (kind === 'emotion') {
     const existing = files.find(f => typeof f.path === 'string' &&
       /^speech\/emotions\/[a-f0-9-]+\.wav$/.test(f.path) && revisionArtifact(files, f.path) === artifactID)
@@ -164,7 +179,7 @@ export async function runSpeechCreation(value: unknown, host: Host) {
   }
   if (action === 'release' && host.pickedAudio) {
     fields(input, ['action', 'handle'])
-    return host.pickedAudio.delete(String(input.handle))
+    return host.pickedAudio.delete(id(input.handle))
   }
   if (action === 'import') return importAudio(input, host)
   if (action === 'historyAudio') {
