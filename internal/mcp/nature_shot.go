@@ -18,13 +18,13 @@ const natureFrame = "nature_first_frame"
 
 var ErrNatureFrame = errors.New("nature_first_frame requires the complete Studio route and image.create with project_id and prompt (add shot_id for a sequence); do not retry via an operator")
 
-const directorWorkflow = `先 project.production_read 查当版，project.skill_guide 用 stage=plan 传原话和 locked。按本次交件分流。完整短片先审分场剧本、人物关系与读本估时，再核人物、造型、场景与用光依据，按调度和有声草板复核分镜。缺哪项先补哪项，前期止于给出缺口和决定，不以单镜绕过。单镜练习查“镜头排演”，组稿前另存预定的拍号、时段、全文和整镜限制。只用 rehearse。已有稿从受影响的决定续作。
+const directorWorkflow = `先 project.production_read 查当版。` + filmRepairHint + `新作用 project.skill_guide 的 stage=plan 传原话和 locked。按本次交件分流。完整短片先审分场剧本、人物关系与读本估时，再核人物、造型、场景与用光依据，按调度和有声草板复核分镜。缺哪项先补哪项，前期止于给出缺口和决定，不以单镜绕过。单镜练习查“镜头排演”，组稿前另存预定的拍号、时段、全文和整镜限制。只用 rehearse。已有稿从受影响的决定续作。
 ` + decisionTiming
 
 const decisionTiming = `影响新首图的判断须在出图前取文。已有首图只核兼容，后取意见只影响后续可变项。按起势、触发、结果逐项核对，原话未覆盖的部分分问。只收到候选、例行检查或没有时序证据，均不能宣称已影响首图。`
 
 const rehearsalWorkflow = decisionTiming + `
-先 project.production_read 取当版。导演用 project.skill_guide 传 stage=plan、原话 problem 和已定条件 locked。保留原候选，按未决交付拆题。director_next 仅给建议，前期或复用先按其范围处理。逐题沿用项目、修订和 locked，只传问题、阶段和建议的岗位与编号。plan 分题重查，read 查一题。unresolved 回原问题，冲突先澄清。只有例行检查不算答题。无匹配时按交付物改问一次，仍不明就保留疑问。复用、专项或无 ref 不新增采用。核对入口、触发和反例，错题说明拒用原因。具体取舍才用 consult，带原问题和证据。引用不算独立会诊。
+先 project.production_read 取当版。` + filmRepairHint + `新作用 project.skill_guide 传 stage=plan、原话 problem 和已定条件 locked。保留原候选，按未决交付拆题。director_next 仅给建议，前期或复用先按其范围处理。逐题沿用项目、修订和 locked，只传问题、阶段和建议的岗位与编号。plan 分题重查，read 查一题。unresolved 回原问题，冲突先澄清。只有例行检查不算答题。无匹配时按交付物改问一次，仍不明就保留疑问。复用、专项或无 ref 不新增采用。核对入口、触发和反例，错题说明拒用原因。具体取舍才用 consult，带原问题和证据。引用不算独立会诊。
 单镜新稿或返修先用 project.production_apply action=rehearse，shot 不带 frame 和 start_check。优先按指定时长写 duration_seconds，B1 起按 24fps 连续覆盖全段。6 秒为 [0,144)，未指定时建议 15 秒 [0,360)，最多六拍，旧稿无时长按 6 秒。decisions 用同版 role、ref、field、reason，明确改动与保留项，按拍采用须标 beat_id。单镜核起势与连续性并带依据。遮住理由，按拍对照 shot、used 和 prompt_preview。director_review 的三项一致只核传回文字和位置，不证明动作符合要求。只核对或修时间线不改镜头稿。只排演时停在文字稿，不出图或视频。`
 
 const checkedRehearsal = `

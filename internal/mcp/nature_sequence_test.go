@@ -31,6 +31,27 @@ func TestNatureSequence(t *testing.T) {
 	if !strings.Contains(workflow("电影导演", catalog), "自然多镜") || !strings.Contains(workflow("自然多镜", catalog), "take_key") || workflow("自然多镜", catalog[1:]) != "" {
 		t.Fatal("incorrect capability check")
 	}
+	if workflow("基础剪辑", catalog) != "" {
+		t.Fatal("advertised drama on legacy project")
+	}
+	for _, k := range []string{"target_frames", "director_review", "drama_clips"} {
+		props[k] = map[string]any{}
+	}
+	var onlyProject []ToolDefinition
+	for _, tool := range catalog {
+		if strings.HasPrefix(tool.Name, "project.") {
+			onlyProject = append(onlyProject, tool)
+		}
+	}
+	if workflow("基础剪辑", onlyProject[1:]) != "" || !strings.Contains(workflow("短剧剪辑", onlyProject), "drama_clips") || !strings.Contains(workflow("电影导演", onlyProject), "基础剪辑") || !strings.Contains(workflow("自然多镜", catalog), "2880") || strings.Contains(workflow("自然多镜", catalog), "两至三镜共") {
+		t.Fatal("cut capability mismatch")
+	}
+	clips := make([]any, 6)
+	args := map[string]any{"action": "cut", "target_frames": 1008, "drama_clips": clips}
+	name, in, _, err := UnwrapInvocation(onlyProject, map[string]any{"name": "project.production_apply", "arguments": args})
+	if err != nil || name != "project.production_apply" || len(in["drama_clips"].([]any)) != 6 {
+		t.Fatal("clip request changed", err)
+	}
 	frame := func(shot string) string {
 		args := map[string]any{"project_id": shotProject, "prompt": "白色贝壳", "shot_id": shot}
 		_, frame, _, err := UnwrapInvocation(catalog, map[string]any{"name": "image.create", "arguments": args, "preset": natureFrame})
@@ -60,6 +81,10 @@ func TestNatureSequence(t *testing.T) {
 	cut["artifact_id"] = "vfa1_" + shotAttempt
 	if !strings.Contains(link(), "tab=delivery") || !strings.Contains(link(), "package="+shotAttempt) {
 		t.Fatal("missing package link")
+	}
+	cut["drama_clips"] = clips
+	if !strings.HasSuffix(link(), "/ai_short_drama/"+shotProject+"/delivery/"+shotAttempt) {
+		t.Fatal("wrong short drama link", link())
 	}
 	cut["edit_id"] = "invalid&foo=bar"
 	if link() != "" {

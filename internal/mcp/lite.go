@@ -10,7 +10,7 @@ import (
 
 // Only returned by an explicit director lookup. The method itself stays
 // in Project, scoped to the authorized project and current revision.
-const filmCommission = `仅限用户明确委托电影导演。先用 project.production_read 取当前修订。出图前调用 project.skill_guide，带 project_id、revision、role=director-film、stage=story，problem 写本镜具体难点。景物按可见变化问“本场想让观众看懂的变化、所选方法和保留项”，切镜问“触发剪点的可见或可听事件和两侧各自的源位置”，人物戏按实际行动问。核对 matched、角色和 method 正文。缺少例证前提就拒用，按原意最多换问一次。再用 stage=plan 传用户原话，不传 role，按需取专员方法和工艺建议。导演审核剧本、备料和分镜，每镜只用一份稿。仅横版 4–15 秒连续自然单镜再查“自然单镜”，保留指定时长。切镜须能交付一条成片，不能以连续动作代替。缺方法或路线时说明缺口，不降级、不要求安装。严格按已有预检和批准投送，归档后交播放链接。`
+const filmCommission = `仅限用户明确委托电影导演。先用 project.production_read 取当前修订。` + filmRepairHint + `新作出图前调用 project.skill_guide，带 project_id、revision、role=director-film、stage=story，problem 写本镜具体难点。景物按可见变化问“本场想让观众看懂的变化、所选方法和保留项”，切镜问“触发剪点的可见或可听事件和两侧各自的源位置”，人物戏按实际行动问。核对 matched、角色和 method 正文。缺少例证前提就拒用，按原意最多换问一次。新作用 stage=plan 传用户原话，不传 role，按需取专员方法和工艺建议。导演审核剧本、备料和分镜，每镜只用一份稿。仅横版 4–15 秒连续自然单镜再查“自然单镜”，保留指定时长。切镜须能交付一条成片，不能以连续动作代替。缺方法或路线时说明缺口，不降级、不要求安装。严格按已有预检和批准投送，归档后交播放链接。`
 
 const DiscoverTools = "studio.discover_tools"
 const InvokeTool = "studio.invoke_tool"
@@ -38,7 +38,11 @@ func LiteCatalog(tools []ToolDefinition, siteReview bool) []ToolDefinition {
 		}
 	}
 	str := map[string]any{"type": "string", "maxLength": 160, "minLength": 1}
-	out = append(out, ToolDefinition{Name: DiscoverTools, Description: discoveryHelp, InputSchema: map[string]any{
+	help := discoveryHelp
+	if basicCutAvailable(tools) {
+		help += " 已委托导演剪辑现有短剧或创意视频时查“基础剪辑”。"
+	}
+	out = append(out, ToolDefinition{Name: DiscoverTools, Description: help, InputSchema: map[string]any{
 		"type": "object", "additionalProperties": false, "properties": map[string]any{
 			"query": str, "name": str, "domain": str, "offset": map[string]any{"type": "integer", "minimum": 0}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 30}, "include_schema": map[string]any{"type": "boolean", "description": "Return complete definitions, up to five per page."},
 		}}}, ToolDefinition{Name: InvokeTool, Description: "Run one exact Studio tool from studio.discover_tools. Supply its original arguments. May modify projects or consume quota. Check the target and arguments before executing.", InputSchema: map[string]any{
@@ -102,6 +106,18 @@ func DiscoverCatalog(tools []ToolDefinition, args map[string]any, siteReview boo
 	media := mediaDiscoveryHints(strings.TrimSpace(q))
 	checked := siteReview && rehearsalProofAvailable(tools)
 	sequence := checked && sequenceAvailable(tools)
+	basicCut := basicCutAvailable(tools)
+	cutQuery := false
+	switch strings.TrimSpace(q) {
+	case "基础剪辑", "短剧剪辑", "多镜剪辑", "剪辑", "拼接":
+		if basicCut {
+			cutQuery = true
+			media = map[string]string{
+				"project.production_read":  "读取剪辑修订或回读候审片。",
+				"project.skill_guide":      "剪辑选段、导演复核分别按当前修订取文。",
+				"project.production_apply": "基础剪辑用 cut。创意视频选 clips，短剧选 drama_clips。"}
+		}
+	}
 	if sequence && strings.TrimSpace(q) == "自然多镜" {
 		media = mediaDiscoveryHints("自然单镜")
 		media["project.production_apply"] = "先 sequence 登记剧本、备料和分镜，逐镜拍摄，全部归档后 cut。"
@@ -144,11 +160,21 @@ func DiscoverCatalog(tools []ToolDefinition, args map[string]any, siteReview boo
 	if checked && f.Name == "project.production_apply" && len(page) > 0 {
 		data["workflow"] = "先查“镜头排演”。rehearse 另带 studio.invoke_tool 外层 director_expectation。只在 matched_text 后将 rehearsal_receipt 随同版 draft 原样回传。"
 	}
+	if basicCut && f.Name == "project.production_apply" && len(page) > 0 {
+		workflow, _ := data["workflow"].(string)
+		data["workflow"] = workflow + " 已委托的多镜剪辑先查“基础剪辑”，短剧使用 drama_clips。"
+	}
 	if f.Domain == "" && f.Name == "" && start == 0 {
+		if cutQuery {
+			data["workflow"] = basicCutWorkflow
+		}
 		switch strings.TrimSpace(q) {
 		case "自然多镜":
 			if sequence {
 				data["workflow"] = sequenceWorkflow
+				if basicCut {
+					data["workflow"] = extendedSequenceWorkflow
+				}
 			}
 		case "自然单镜":
 			if natureAvailable(tools) {
@@ -160,13 +186,22 @@ func DiscoverCatalog(tools []ToolDefinition, args map[string]any, siteReview boo
 		case "电影导演", "电影总导演":
 			if rehearsalAvailable(tools) {
 				data["workflow"] = filmCommission
-				if sequence {
+				if basicCut {
+					prompt := filmCommission
+					if sequence {
+						prompt += " 横版自然景物 2–12 镜先查“自然多镜”。"
+					}
+					data["workflow"] = prompt + " 已有短剧或创意视频多镜原片时查“基础剪辑”。"
+				} else if sequence {
 					data["workflow"] = filmCommission + " 横版自然景物 15 秒、两到三镜，先查“自然多镜”，须逐镜拍摄后在项目内硬切交付。"
 				}
 			}
 		case "导演派单", "完整短片", "短片前期":
 			if rehearsalAvailable(tools) {
 				data["workflow"] = directorWorkflow
+				if basicCut {
+					data["workflow"] = directorWorkflow + " 已有短剧或创意视频原片需剪辑时查“基础剪辑”。"
+				}
 			}
 		case "镜头排演":
 			if rehearsalAvailable(tools) {

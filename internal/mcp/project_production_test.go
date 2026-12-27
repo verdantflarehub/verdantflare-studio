@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -120,5 +121,115 @@ func TestProductionRehearsalAndErrors(t *testing.T) {
 		if !ok || strings.Contains(string(b), "PRIVATE") || strings.Count(string(b), pair[1]) != 2 {
 			t.Fatal("invalid rehearsal or error projection", string(b))
 		}
+	}
+}
+
+// Production replies go through the gateway projection before Studio adds a
+// delivery link. Testing the link against the unfiltered Project reply misses
+// a dropped discriminator. Short drama returns both lists in the saved cut.
+func TestCutReceiptThroughGateway(t *testing.T) {
+	const read, apply = "project.production_read", "project.production_apply"
+	const base = "https://studio.example.org"
+	var drama, clips []any
+	for i, frames := range []int{192, 144, 216, 168, 96, 192} {
+		drama = append(drama, map[string]any{
+			"episode_key": "E01", "scene_key": "E01-S01", "shot_key": fmt.Sprintf("E01-%02d", i+1),
+			"artifact_id": "vfa1_" + desktopArtifactID(), "source_in_frame": 12, "source_out_frame": 12 + frames,
+		})
+		clips = append(clips, map[string]any{"take_key": desktopArtifactID(), "source_in_frame": 12, "source_out_frame": 12 + frames})
+	}
+	review := map[string]any{"method_id": "m", "role": "director-drama", "source": "guide", "title": "揭示", "sha256": strings.Repeat("a", 64), "field": "clips", "reason": "收势后再切"}
+	cut := map[string]any{
+		"edit_id": shotAttempt, "timeline_file_id": desktopArtifactID(), "file_id": desktopArtifactID(), "artifact_id": "vfa1_" + desktopArtifactID(),
+		"clips": clips, "target_frames": 1008, "director_review": review, "decision": map[string]any{"role": "crew-editing", "field": "clips", "reason": "保留落点"},
+	}
+	args := map[string]any{"project_id": shotProject}
+	reply := func(t *testing.T, name string) (map[string]any, bool) {
+		t.Helper()
+		data := map[string]any{"project_id": shotProject, "revision": shotAttempt, "production": map[string]any{"phase": "cut", "cut": cut}}
+		raw, err := json.Marshal(map[string]any{"structuredContent": data, "content": []any{map[string]any{"type": "text", "text": "PRIVATE"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name == apply {
+			return businessMediaReply(raw, name, map[string]any{"project_id": shotProject, "action": "cut"})
+		}
+		return businessMediaReply(raw, name, args)
+	}
+	for _, kind := range []string{"drama", "creative"} {
+		if kind == "drama" {
+			cut["drama_clips"] = drama
+		} else {
+			delete(cut, "drama_clips")
+			review["role"] = "director-film"
+		}
+		expected, err := json.Marshal(cut)
+		if err != nil {
+			t.Fatal(err)
+		}
+		review["ref"] = "PRIVATE"
+		drama[0].(map[string]any)["content_ref"] = map[string]any{"store_id": "PRIVATE"}
+		for _, name := range []string{read, apply} {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				out, ok := reply(t, name)
+				if !ok {
+					t.Fatal("gateway rejected cut")
+				}
+				linked := AddShotLink(base+"/mcp", name, args, out)
+				b, err := json.Marshal(linked)
+				var envelope struct {
+					Structured json.RawMessage `json:"structuredContent"`
+					Content    []struct{ Text string }
+				}
+				if err != nil || strings.Contains(string(b), "PRIVATE") || json.Unmarshal(b, &envelope) != nil || len(envelope.Content) != 1 {
+					t.Fatal("invalid or private receipt")
+				}
+				want := ""
+				if name == read {
+					want = base + "/#/apps/project/projects?project=" + shotProject + "&tab=delivery&category=creative_video&variant=" + shotAttempt + "&package=" + shotAttempt
+					if kind == "drama" {
+						want = base + "/#/apps/project/ai_short_drama/" + shotProject + "/delivery/" + shotAttempt
+					}
+				}
+				for _, body := range []json.RawMessage{envelope.Structured, json.RawMessage(envelope.Content[0].Text)} {
+					var got struct {
+						Production struct{ Cut json.RawMessage }
+						Link       string `json:"playback_url"`
+					}
+					if json.Unmarshal(body, &got) != nil || got.Link != want || string(got.Production.Cut) != string(expected) {
+						t.Fatalf("link=%q want=%q cut preserved=%t", got.Link, want, string(got.Production.Cut) == string(expected))
+					}
+				}
+			})
+		}
+		delete(review, "ref")
+		delete(drama[0].(map[string]any), "content_ref")
+	}
+	for label, bad := range map[string]any{
+		"null": nil, "not list": "clips", "one clip": drama[:1],
+		"too many":        append(append(drama, drama...), drama[0]),
+		"empty item":      []any{drama[0], nil},
+		"bare version":    []any{drama[0], map[string]any{"artifact_id": shotProject}},
+		"missing version": []any{drama[0], map[string]any{}},
+	} {
+		cut["drama_clips"] = bad
+		if _, ok := reply(t, read); ok {
+			t.Error("invalid drama clips accepted", label)
+		}
+	}
+	cut["drama_clips"] = drama
+	review["reason"] = map[string]any{"private": "PRIVATE"}
+	if _, ok := reply(t, read); ok {
+		t.Fatal("untyped nested review accepted")
+	}
+	review["reason"] = "收势后再切"
+	delete(cut, "artifact_id")
+	out, ok := reply(t, read)
+	if !ok {
+		t.Fatal("incomplete cut should remain readable")
+	}
+	linked := AddShotLink(base+"/mcp", read, args, out)
+	if data := linked.(map[string]any)["structuredContent"].(map[string]any); data["playback_url"] != nil {
+		t.Fatal("linked unfinished cut using a source version")
 	}
 }

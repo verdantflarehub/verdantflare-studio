@@ -30,15 +30,22 @@ var (
 	deskStatus   = regexp.MustCompile(`只(查|看|找回|要|想).{0,24}(进度|播放链接|观看链接|播放地址)|只找回`)
 )
 
-// AddDirectorGuide annotates an authorized lite plan or story read. It cannot
+// AddDirectorGuide annotates an authorized lite plan or director read. It cannot
 // call a tool, issue a ref, approve a shot, or modify the original suggestions.
 func AddDirectorGuide(args map[string]any, result any) any {
 	isPrepRead := args["stage"] == "story" && args["role"] == "director-film"
-	if !isPrepRead && (args["stage"] != "plan" || args["role"] != nil || args["method_id"] != nil) {
+	isReview := args["stage"] == "review" && args["role"] == "director-film" && args["method_id"] == nil
+	if !isReview && !isPrepRead && (args["stage"] != "plan" || args["role"] != nil || args["method_id"] != nil) {
 		return result
 	}
 	reply := liteReply(result, true)
 	data, _ := reply["structuredContent"].(map[string]any)
+	if isReview {
+		if next := repairReview(args, data); next != nil {
+			return directorAdvice(reply, data, "director_next", next, result)
+		}
+		return result
+	}
 	if isPrepRead {
 		method, _ := data["method"].(map[string]any)
 		source, _ := method["source"].(string)
@@ -54,6 +61,9 @@ func AddDirectorGuide(args map[string]any, result any) any {
 	}
 	problem, _ := args["problem"].(string)
 	locked, _ := args["locked"].(string)
+	if next := repairRead(problem, locked); next != nil {
+		return directorAdvice(reply, data, "director_next", next, result)
+	}
 	next := directorPlan(problem, locked, tasks)
 	if next == nil {
 		return result

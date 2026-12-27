@@ -40,6 +40,8 @@ func productionVersion(item map[string]any, field string) bool {
 	return true
 }
 
+var filmUsageFields = strings.Fields("method_id beat_id role source title sha256 field reason")
+
 // These are the public shapes of Project's filmResult and rehearsal reply.
 // A nested object may only occur under its declared parent.
 var productionFields = map[string][]string{
@@ -49,10 +51,9 @@ var productionFields = map[string][]string{
 	"sequence":    strings.Fields("script preparation shots"),
 	"shots":       strings.Fields("shot_id description frames"),
 	"takes":       strings.Fields("shot_id take_key task_id file_id artifact_id"),
-	"cut":         strings.Fields("edit_id clips decision timeline_file_id file_id artifact_id"),
+	"cut":         strings.Fields("edit_id clips drama_clips target_frames decision director_review timeline_file_id file_id artifact_id"),
 	"clips":       strings.Fields("take_key source_in_frame source_out_frame"),
-	"decision":    strings.Fields("method_id beat_id role source title sha256 field reason"),
-	"used":        strings.Fields("method_id beat_id role source title sha256 field reason"),
+	"drama_clips": strings.Fields("episode_key scene_key shot_key artifact_id source_in_frame source_out_frame"),
 	"shot":        strings.Fields("duration_seconds start_check schema_version shot_id intent frame composition movement beats decisions"),
 	"start_check": strings.Fields("state compatible"),
 	"frame":       strings.Fields("image_task_id sha256 artifact_id"),
@@ -61,6 +62,10 @@ var productionFields = map[string][]string{
 	"request":     strings.Fields("project_id idempotency_key route quality_profile mode model aspect_ratio image_guidance duration_seconds prompt references"),
 	"references":  {"images"},
 	"images":      {"artifact_id", "purpose"},
+
+	"decision":        filmUsageFields,
+	"director_review": filmUsageFields,
+	"used":            filmUsageFields,
 }
 
 func filterProductionFields(kind string, data map[string]any) bool {
@@ -73,7 +78,7 @@ func filterProductionFields(kind string, data map[string]any) bool {
 			continue
 		}
 		switch key {
-		case "shots", "takes", "clips", "used", "beats", "decisions", "images":
+		case "shots", "takes", "clips", "drama_clips", "used", "beats", "decisions", "images":
 			items, ok := value.([]any)
 			if !ok {
 				return false
@@ -143,6 +148,20 @@ func projectProductionData(name string, data, args map[string]any, failed bool) 
 		cut, ok := raw.(map[string]any)
 		if !ok || !productionVersion(cut, "content_ref") {
 			return false
+		}
+		// A malformed drama list must not fall back to a creative video link.
+		// Each source already has its own fixed version in Project's receipt.
+		if raw, present := cut["drama_clips"]; present {
+			clips, ok := raw.([]any)
+			if !ok || len(clips) < 2 || len(clips) > 12 {
+				return false
+			}
+			for _, item := range clips {
+				clip, _ := item.(map[string]any)
+				if !validMediaID(textOf(clip, "artifact_id")) {
+					return false
+				}
+			}
 		}
 	}
 	shot, _ := prod["shot"].(map[string]any)
