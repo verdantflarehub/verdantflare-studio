@@ -20,7 +20,7 @@ func resourcesBudgetDefinition() mcp.ToolDefinition {
 }
 
 func removedResourceControl(args map[string]any) string {
-	for _, key := range []string{"budget_limit", "budget_unit", "price_ceiling", "budget_per_call", "total_budget", "points", "platform_points"} {
+	for _, key := range []string{"budget_limit", "budget_unit", "price_ceiling", "budget_per_call", "total_budget", "points", "platform_points", "budget", "quote_id", "approval", "approved", "approval_id", "budget_approved"} {
 		if _, ok := args[key]; ok {
 			return key
 		}

@@ -147,7 +147,7 @@ func TestResourcesBudgetCatalogs(t *testing.T) {
 					t.Fatal("unexpected target", name, res.Code)
 				}
 			}
-			for _, field := range []string{"budget_limit", "budget_unit", "price_ceiling", "budget_per_call", "total_budget", "points", "platform_points"} {
+			for _, field := range []string{"budget_limit", "budget_unit", "price_ceiling", "budget_per_call", "total_budget", "points", "platform_points", "budget", "quote_id", "approval", "approved", "approval_id", "budget_approved"} {
 				execArgs := `{"appId":"fixture","` + field + `":null}`
 				execName := repair
 				if tc.profile == "lite" {
@@ -157,6 +157,11 @@ func TestResourcesBudgetCatalogs(t *testing.T) {
 				reply := f.call(t, "tools/call", execName, execArgs, token)
 				if reply.Code != 400 || !strings.Contains(reply.Body.String(), "unsupported_parameter: "+field) {
 					t.Fatal("execution", field, reply.Code)
+				}
+				outer := strings.Replace(quote, `"tool"`, `"`+field+`":null,"tool"`, 1)
+				envelope := f.call(t, "tools/call", tc.visible, wrap(outer), token)
+				if envelope.Code != 400 || !strings.Contains(envelope.Body.String(), "unsupported_parameter: "+field) {
+					t.Fatal("envelope", field, envelope.Code)
 				}
 				bad := strings.Replace(quote, `"appId"`, `"`+field+`":null,"appId"`, 1)
 				res := f.call(t, "tools/call", tc.visible, wrap(bad), token)
