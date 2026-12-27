@@ -41,7 +41,7 @@ func TestDesktopBlenderBoundaryOriginalSchemasAndClosedWrappers(t *testing.T) {
 	}
 	p := DesktopBlenderPolicy{"https://blender.test", "0.1.20", digest}
 	d, err := NewDesktopBlender(&Gateway{httpClient: &http.Client{}}, &desktopconnection.CredentialConsumer{}, p)
-	if err != nil || len(d.Tools()) != 4 {
+	if err != nil || len(d.Tools()) != 3 {
 		t.Fatal(err)
 	}
 	for _, origin := range []string{"https://blender.test/", "https://blender.test?", "https://blender.test#", "https://user:password@blender.test", "https://blender.test/path", "file:///blender", "https://blender.test/#x"} {

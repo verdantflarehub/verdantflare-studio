@@ -18,7 +18,7 @@ func BlenderBridgeTools() []ToolDefinition {
 		{Name: "blender.tools", Description: "Discover the original tools for a specified authorized Blender instance before calling them.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"instance_alias": alias}, "required": []string{"instance_alias"}, "additionalProperties": false}},
 		{Name: "blender.call", Description: "Call an original tool on the specified Blender instance. Use tool_name and unchanged arguments from blender.tools, preserving session and idempotency keys. Recover unknown operations instead of repeating writes.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"instance_alias": alias, "tool_name": map[string]any{"type": "string", "enum": append([]string(nil), desktopBlenderNames...)}, "arguments": map[string]any{"type": "object"}}, "required": []string{"instance_alias", "tool_name", "arguments"}, "additionalProperties": false}},
 	}
-	return append(base, blenderBudgetDefinition(base))
+	return base
 }
 
 func BlenderBridgeTool(name string) bool { return blenderToolAllowed(name) }
@@ -81,7 +81,7 @@ func BlenderBridgeDirectory(raw []byte, version string) ([]ToolDefinition, error
 			return nil, project.ErrDependency
 		}
 	}
-	return tools, nil
+	return PublicTools(tools), nil
 }
 
 func BlenderBridgeOriginalArguments(tools []ToolDefinition, name string, raw []byte) error {

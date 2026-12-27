@@ -96,3 +96,32 @@ func TestBlenderBridgeLiveSchemaAndJSONValues(t *testing.T) {
 		t.Fatal("external schema loader accepted")
 	}
 }
+
+func TestBlenderCatalogWithAndWithoutLegacyBudget(t *testing.T) {
+	for _, extra := range []bool{false, true} {
+		for _, legacy := range []bool{false, true} {
+			tools, _ := desktopBlenderFixtureTools(t)
+			add := func(name string) {
+				tools = append(tools, ToolDefinition{Name: name, Description: "Instance operation", InputSchema: map[string]any{"type": "object"}})
+			}
+			if extra {
+				add("scene.export_camera_depth_priors")
+				add("scene.analyze_blindspots")
+			}
+			want := len(tools)
+			if legacy {
+				add(blenderBudget)
+			}
+			raw, _ := json.Marshal(map[string]any{"tools": tools})
+			out, err := BlenderBridgeDirectory(raw, "0.1.28")
+			if err != nil || len(out) != want {
+				t.Fatalf("extra=%v legacy=%v count=%d err=%v", extra, legacy, len(out), err)
+			}
+			for _, tool := range out {
+				if tool.Name == blenderBudget {
+					t.Fatal("legacy quote in instance discovery")
+				}
+			}
+		}
+	}
+}
