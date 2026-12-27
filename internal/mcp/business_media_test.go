@@ -95,6 +95,44 @@ func TestBusinessMediaRequiredOnly(t *testing.T) {
 	}
 }
 
+func TestBusinessMediaEncodedInputs(t *testing.T) {
+	for _, name := range strings.Fields("speech.status indextts2.synthesize cosyvoice3.budget tryon.list photocraft.operation.get worldmirror.reconstruct image.create video.generate music.generate") {
+		for _, spec := range []map[string]any{
+			{"contentEncoding": "base64"},
+			{"format": "binary"},
+			{"format": "byte"},
+			{"required": []any{"inputStream"}},
+		} {
+			schema := map[string]any{"allOf": []any{map[string]any{"properties": map[string]any{
+				"options": map[string]any{"type": "array", "items": spec},
+			}}}}
+			if fixedBusinessDefinition(ToolDefinition{Name: name, InputSchema: schema}) {
+				t.Errorf("%s admitted %v", name, spec)
+			}
+		}
+	}
+}
+
+func TestSpeechSharedSchemaReferences(t *testing.T) {
+	defs := map[string]any{
+		"legacy": map[string]any{"properties": map[string]any{"audio_bytes": map[string]any{}}},
+		"id":     map[string]any{"type": "string"},
+	}
+	ref := map[string]any{"$ref": "#/$defs/id"}
+	tool := ToolDefinition{Name: "speech.status", InputSchema: map[string]any{
+		"$defs": defs, "properties": map[string]any{"task_id": ref},
+	}}
+	if !fixedSpeechDefinition(tool) {
+		t.Fatal("unused legacy definition disabled status")
+	}
+	for _, target := range []string{"#/$defs/legacy", "#/$defs/missing", "https://example.invalid/schema"} {
+		defs["id"] = map[string]any{"oneOf": []any{map[string]any{"$ref": target}}}
+		if fixedSpeechDefinition(tool) {
+			t.Errorf("accepted indirect reference %q", target)
+		}
+	}
+}
+
 func TestBusinessMediaTransportSchema(t *testing.T) {
 	for _, name := range []string{"image.create", "video.generate", "videoh3.generate", "music.generate"} {
 		for _, key := range []string{"audioBytes", "output_stream", "inputStream", "chunkData", "content_base64", "url"} {

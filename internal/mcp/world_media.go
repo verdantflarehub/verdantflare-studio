@@ -34,6 +34,9 @@ func worldMediaField(key string) bool {
 
 func fixedWorldDefinition(tool ToolDefinition) bool {
 	target := worldMediaTarget(tool.Name)
+	if target != "" && !mediaTransportSchemaSafe(tool.Name, tool.InputSchema, 0) {
+		return false
+	}
 	if target == "" || target != tool.Name {
 		return !strings.HasPrefix(tool.Name, "world.") || worldSchemaFields(tool.InputSchema, tool.Name, 0)
 	}

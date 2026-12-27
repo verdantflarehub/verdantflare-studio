@@ -26,6 +26,14 @@ var speechInputs = map[string][]string{
 // Check the advertised inputs, not unused historical schemas in $defs.
 // The desktop directory digest is verified before removing old definitions.
 func fixedSpeechDefinition(t ToolDefinition) bool {
+	domain, _, _ := strings.Cut(t.Name, ".")
+	if domain == "speech" || domain == "indextts2" || domain == "cosyvoice3" {
+		defs, _ := t.InputSchema["$defs"].(map[string]any)
+		refs := speechSchemaRefs{defs: defs, seen: make(map[string]bool)}
+		if !checkMediaSchema(t.Name, t.InputSchema, 0, true, &refs) {
+			return false
+		}
+	}
 	if t.Name == "indextts2.synthesize" || t.Name == "cosyvoice3.synthesize" {
 		props, _ := t.InputSchema["properties"].(map[string]any)
 		for key, schema := range props {

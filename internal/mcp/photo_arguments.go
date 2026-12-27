@@ -26,6 +26,9 @@ func photoRequired(schema map[string]any, name string) bool {
 }
 
 func fixedPhotoDefinition(t ToolDefinition) bool {
+	if (strings.HasPrefix(t.Name, "tryon.") || strings.HasPrefix(t.Name, "photocraft.")) && !mediaTransportSchemaSafe(t.Name, t.InputSchema, 0) {
+		return false
+	}
 	props, _ := t.InputSchema["properties"].(map[string]any)
 	if t.Name == "tryon.create" {
 		person, _ := props["person"].(map[string]any)

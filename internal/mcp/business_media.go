@@ -58,15 +58,41 @@ func privateMediaField(name, key string, root bool) bool {
 }
 
 func mediaTransportSchemaSafe(name string, value any, depth int) bool {
-	return checkMediaSchema(name, value, depth, depth == 0)
+	return checkMediaSchema(name, value, depth, depth == 0, nil)
 }
 
-func checkMediaSchema(name string, value any, depth int, root bool) bool {
+// Speech publishes a shared definitions table. Only the local definitions
+// reachable from this tool describe its inputs. Visit each at most once.
+type speechSchemaRefs struct {
+	defs map[string]any
+	seen map[string]bool
+}
+
+func checkMediaSchema(name string, value any, depth int, root bool, refs *speechSchemaRefs) bool {
 	if depth > 64 {
 		return false
 	}
 	switch node := value.(type) {
 	case map[string]any:
+		format, _ := node["format"].(string)
+		encoding, _ := node["contentEncoding"].(string)
+		if encoding != "" || strings.EqualFold(format, "binary") || strings.EqualFold(format, "byte") {
+			return false
+		}
+		if ref, exists := node["$ref"]; refs != nil && exists {
+			path, _ := ref.(string)
+			key, local := strings.CutPrefix(path, "#/$defs/")
+			def, ok := refs.defs[key].(map[string]any)
+			if !local || !ok || key == "" || strings.ContainsAny(key, "/~") {
+				return false
+			}
+			if !refs.seen[key] {
+				refs.seen[key] = true
+				if !checkMediaSchema(name, def, depth+1, false, refs) {
+					return false
+				}
+			}
+		}
 		props, _ := node["properties"].(map[string]any)
 		for key, spec := range props {
 			if privateMediaField(name, key, root) || !validMusicSchemaField(name, strings.ToLower(key), spec) {
@@ -89,16 +115,19 @@ func checkMediaSchema(name string, value any, depth int, root bool) bool {
 			}
 		}
 		for keyword, child := range node {
+			if refs != nil && depth == 0 && keyword == "$defs" {
+				continue
+			}
 			// Composition branches constrain the same object, unlike properties or items.
 			same := keyword == "oneOf" || keyword == "allOf" || keyword == "anyOf" ||
 				keyword == "if" || keyword == "then" || keyword == "else" || keyword == "not"
-			if !checkMediaSchema(name, child, depth+1, root && same) {
+			if !checkMediaSchema(name, child, depth+1, root && same, refs) {
 				return false
 			}
 		}
 	case []any:
 		for _, child := range node {
-			if !checkMediaSchema(name, child, depth+1, root) {
+			if !checkMediaSchema(name, child, depth+1, root, refs) {
 				return false
 			}
 		}
