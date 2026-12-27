@@ -55,6 +55,63 @@ func TestCreationSpaceGateway(t *testing.T) {
 	}
 }
 
+func TestMediaReceiptProjectScope(t *testing.T) {
+	id := func() string { return uuid.Must(uuid.NewV7()).String() }
+	p := project.Principal{SubjectID: id(), OrganizationID: id(), RequestID: id()}
+	pid, other, fixed := id(), id(), "vfa1_"+id()
+	task := "imgtask-0123456789abcdef"
+	slot := map[string]any{"artifact_id": fixed, "sha256": strings.Repeat("a", 64), "size_bytes": 5, "media_type": "image/png", "index": 0}
+	image := map[string]any{"task_id": task, "project_id": pid, "status": "completed", "received_count": 1, "outputs": []any{slot}}
+	for k, v := range slot {
+		image[k] = v
+	}
+	music := map[string]any{"task_id": task, "project_id": pid, "status": "completed", "delivery_status": "completed", "operation": "music.generate"}
+	for _, tc := range []struct {
+		name       string
+		args, data map[string]any
+	}{
+		{"image.result", map[string]any{"task_id": task}, image},
+		{"image.import", map[string]any{"project_id": pid, "artifact_id": fixed, "purpose": "source"}, map[string]any{"project_id": pid, "status": "completed", "artifact_id": fixed, "purpose": "source"}},
+		{"music.result", map[string]any{"task_id": task}, music},
+		{"music.status", map[string]any{"task_id": task}, music},
+		{"music.list", map[string]any{"project_id": pid}, map[string]any{"tasks": []any{music}, "total": 1}},
+		{"music.list", map[string]any{}, map[string]any{"tasks": []any{music}, "total": 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			domain, _, _ := strings.Cut(tc.name, ".")
+			t.Setenv("STUDIO_"+strings.ToUpper(domain)+"_TOKEN", "test-service")
+			var calls atomic.Int32
+			peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.Header.Get("X-Project-Id") == "prj_studio_default" {
+					t.Error("unexpected synthetic project")
+				}
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"structuredContent": tc.data}})
+			}))
+			defer peer.Close()
+			g := NewGatewayWithClient(nil)
+			reg := ServiceRegistration{Domain: domain, Tools: []ToolDefinition{{Name: tc.name}}}
+			if domain == "image" {
+				reg = fixedImageRegistration(t)
+			}
+			reg.Endpoint = peer.URL + "/mcp"
+			g.services[domain] = reg
+			for _, header := range []string{"", pid, other} {
+				before := calls.Load()
+				_, status, err := g.CallVerified(t.Context(), tc.name, tc.args, p, header)
+				if header == other {
+					if err == nil || tc.args["project_id"] != nil && (status != 400 || calls.Load() != before) {
+						t.Errorf("project mismatch: %d", status)
+					}
+				} else if err != nil || status != 200 {
+					t.Errorf("valid receipt: %d %v", status, err)
+				}
+			}
+		})
+	}
+}
+
 func TestPersonalMediaRouting(t *testing.T) {
 	id := func() string { return uuid.Must(uuid.NewV7()).String() }
 	p := project.Principal{SubjectID: id(), OrganizationID: id(), RequestID: id()}

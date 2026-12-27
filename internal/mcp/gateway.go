@@ -340,6 +340,18 @@ func WithProjectAuthority(ctx context.Context, p project.Principal, admin bool) 
 	return context.WithValue(ctx, projectAdminKey{}, p)
 }
 
+// These receipts are checked against the project supplied by the caller.
+// A task lookup without a project resolves its scope at the owning service.
+func usesReceiptProject(name string, args map[string]any) bool {
+	switch {
+	case photoDomainTool(name), name == "image.import", name == "image.result", musicTaskRead(name):
+		return true
+	case name == "video.status", videoFileTool(name):
+		return videoResultTask(args) != ""
+	}
+	return false
+}
+
 func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string]any, p project.Principal, projectHeader string) (any, int, error) {
 	if !p.Valid() {
 		return nil, 403, errors.New("verified identity required")
@@ -408,9 +420,7 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 	} else if mediaBudgetTool(name) || name == "world.budget" {
 		// Keep the supplied scope until both routes are resolved from one snapshot.
 		projectID = projectHeader
-	} else if photoDomainTool(name) || (name == "video.status" || videoFileTool(name)) && videoResultTask(args) != "" {
-		// Operation/task lookups resolve their own project. A synthetic default
-		// would be mistaken for a caller-supplied scope on the way back.
+	} else if usesReceiptProject(name, args) {
 		if pid, exists := args["project_id"]; exists {
 			value, ok := pid.(string)
 			if !ok || !project.ValidID(value) || projectHeader != "" && projectHeader != value {
