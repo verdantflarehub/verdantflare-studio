@@ -101,6 +101,22 @@ func TestDesktopVideoCapabilitiesPublicProjection(t *testing.T) {
 	}
 }
 
+func TestVideoChannelInlineImage(t *testing.T) {
+	raw := []byte(`{"structuredContent":{"models":[
+		{"properties":{"image":{"properties":{"data":{},"mime_type":{}}},"mode":{}},"required":["image","mode"]},
+		{"properties":{"image":{"type":"boolean"}},"required":["image"]}
+	]}}`)
+	reply, ok := businessMediaReply(raw, "video.capabilities", nil)
+	if !ok {
+		t.Fatal("channel catalog rejected")
+	}
+	models := reply["structuredContent"].(map[string]any)["models"]
+	b, _ := json.Marshal(models)
+	if string(b) != `[{"properties":{"mode":{}},"required":["mode"]},{"properties":{"image":{"type":"boolean"}},"required":["image"]}]` {
+		t.Fatalf("channel parameters %s", b)
+	}
+}
+
 func TestVideoCapabilitiesFixedReferences(t *testing.T) {
 	data := videoCapabilitiesExample()
 	data["reference_media_limits"] = map[string]any{"max_file_bytes": 1024, "reference_audio_duration_seconds": map[string]any{"minimum": 2, "maximum": 15}}

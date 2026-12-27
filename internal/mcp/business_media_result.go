@@ -127,11 +127,13 @@ func projectBusinessData(name string, obj, args map[string]any, failed bool) boo
 		return visitWorldFields(name, obj, true, 0)
 	}
 	video := strings.HasPrefix(name, "video.") || videoOperatorTool(name) && !strings.HasPrefix(name, "tela.")
+	if name == "video.capabilities" && !failed {
+		pruneVideoTransportRequirements(obj, 0)
+	}
 	if !cleanBusinessData(obj, musicTool(name), video, 0) {
 		return false
 	}
 	if name == "video.capabilities" && !failed {
-		pruneVideoTransportRequirements(obj)
 		return projectVideoReferenceLimits(obj, obj) == nil
 	}
 	if name == "image.capabilities" && !failed {
@@ -166,24 +168,38 @@ func projectBusinessData(name string, obj, args map[string]any, failed bool) boo
 
 // Older Video catalogs duplicate provider schemas in routes and channel
 // metadata. Remove required names alongside the corresponding private fields.
-func pruneVideoTransportRequirements(value any) {
+func pruneVideoTransportRequirements(value any, depth int) {
+	if depth > 64 {
+		return // cleanBusinessData rejects over-deep replies.
+	}
 	switch node := value.(type) {
 	case []any:
 		for _, v := range node {
-			pruneVideoTransportRequirements(v)
+			pruneVideoTransportRequirements(v, depth+1)
 		}
 	case map[string]any:
+		// Identify the provider's inline frame before the generic filter
+		// removes data and leaves a misleading MIME-only input.
+		props, _ := node["properties"].(map[string]any)
+		image, _ := props["image"].(map[string]any)
+		fields, _ := image["properties"].(map[string]any)
+		_, data := fields["data"]
+		_, mime := fields["mime_type"]
+		if data && mime {
+			delete(props, "image")
+		}
 		if required, ok := node["required"].([]any); ok {
 			kept := required[:0]
 			for _, v := range required {
-				if field, ok := v.(string); !ok || !privateMediaField("video.capabilities", field, false) {
-					kept = append(kept, v)
+				if field, ok := v.(string); ok && (privateMediaField("video.capabilities", field, false) || data && mime && field == "image") {
+					continue
 				}
+				kept = append(kept, v)
 			}
 			node["required"] = kept
 		}
 		for _, v := range node {
-			pruneVideoTransportRequirements(v)
+			pruneVideoTransportRequirements(v, depth+1)
 		}
 	}
 }
