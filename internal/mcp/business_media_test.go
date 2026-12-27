@@ -67,6 +67,34 @@ func TestMusic3LegacyRegistration(t *testing.T) {
 	}
 }
 
+func TestBusinessMediaRequiredOnly(t *testing.T) {
+	for _, name := range strings.Fields("image.create video.generate videoh3.generate music.generate") {
+		for _, required := range []any{[]any{"prompt", "inputStream"}, []string{"chunk_data"}} {
+			schema := map[string]any{"allOf": []any{map[string]any{"required": required}}}
+			if fixedBusinessDefinition(ToolDefinition{Name: name, InputSchema: schema}) {
+				t.Errorf("%s advertised %v", name, required)
+			}
+		}
+	}
+	for _, name := range strings.Fields("video.preflight h3motion.transfer") {
+		if fixedVisualDefinition(ToolDefinition{Name: name, InputSchema: map[string]any{"required": []any{"fixedInputs"}}}) {
+			t.Errorf("%s advertised private binding", name)
+		}
+	}
+	if !fixedVisualDefinition(ToolDefinition{Name: "image.result", InputSchema: map[string]any{"required": []string{"original"}}}) {
+		t.Error("lost root version selector")
+	}
+	choice := map[string]any{"oneOf": []any{map[string]any{"required": []any{"import_id"}}}}
+	revoke := ToolDefinition{Name: "image.import_delete", InputSchema: choice}
+	if !fixedVisualDefinition(revoke) {
+		t.Error("lost legacy revocation")
+	}
+	revoke.InputSchema = map[string]any{"properties": map[string]any{"options": choice}}
+	if fixedVisualDefinition(revoke) {
+		t.Error("nested revocation identifier")
+	}
+}
+
 func TestBusinessMediaTransportSchema(t *testing.T) {
 	for _, name := range []string{"image.create", "video.generate", "videoh3.generate", "music.generate"} {
 		for _, key := range []string{"audioBytes", "output_stream", "inputStream", "chunkData", "content_base64", "url"} {

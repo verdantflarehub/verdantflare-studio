@@ -173,16 +173,14 @@ func pruneVideoTransportRequirements(value any) {
 			pruneVideoTransportRequirements(v)
 		}
 	case map[string]any:
-		if _, schema := node["properties"].(map[string]any); schema {
-			if required, ok := node["required"].([]any); ok {
-				kept := required[:0]
-				for _, v := range required {
-					if field, ok := v.(string); ok && !transportField(strings.ToLower(field)) {
-						kept = append(kept, field)
-					}
+		if required, ok := node["required"].([]any); ok {
+			kept := required[:0]
+			for _, v := range required {
+				if field, ok := v.(string); !ok || !privateMediaField("video.capabilities", field, false) {
+					kept = append(kept, v)
 				}
-				node["required"] = kept
 			}
+			node["required"] = kept
 		}
 		for _, v := range node {
 			pruneVideoTransportRequirements(v)

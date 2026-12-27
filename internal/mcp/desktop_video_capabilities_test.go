@@ -106,11 +106,13 @@ func TestVideoCapabilitiesFixedReferences(t *testing.T) {
 	data["reference_media_limits"] = map[string]any{"max_file_bytes": 1024, "reference_audio_duration_seconds": map[string]any{"minimum": 2, "maximum": 15}}
 	// The current limits take precedence even during a mixed-version rollout.
 	data["catalog"] = map[string]any{"properties": map[string]any{"image_url": map[string]any{}, "resolution": map[string]any{}},
-		"required": []string{"image_url", "resolution"}}
+		"required": []string{"image_url", "fixedInputs", "resolution"},
+		"allOf":    []any{map[string]any{"required": []string{"station_inputs", "inputStream", "prompt"}}}}
 	raw := videoCapabilitiesEnvelope(t, data, false, false)
 	web, ok := businessMediaReply(raw, "video.capabilities", nil)
 	b, _ := json.Marshal(web)
-	if !ok || strings.Contains(string(b), "image_url") || !strings.Contains(string(b), `"required":["resolution"]`) {
+	if !ok || strings.Contains(string(b), "image_url") || !strings.Contains(string(b), `"required":["resolution"]`) ||
+		!strings.Contains(string(b), `"required":["prompt"]`) {
 		t.Fatal("provider transport in schema")
 	}
 	desktop, err := projectDesktopVideoCapabilities(b)

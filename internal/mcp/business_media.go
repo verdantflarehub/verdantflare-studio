@@ -46,9 +46,22 @@ func transportField(key string) bool {
 	return strings.HasSuffix(key, "_url") || strings.HasSuffix(key, "_uri") || strings.HasSuffix(key, "_path") || strings.HasSuffix(key, "base64") || strings.HasSuffix(key, "_b64") || strings.HasSuffix(key, "_bytes")
 }
 
-// Check all schema branches. Version selection, revocation and the WAV
-// basename are operation-specific root arguments, never nested options.
+// Version selection, revocation and the WAV basename are root arguments only.
+func privateMediaField(name, key string, root bool) bool {
+	if root && (name == "image.result" && key == "original" ||
+		name == "image.import_delete" && key == "import_id" ||
+		name == "music.audio.bind" && key == "filename") {
+		return false
+	}
+	key = strings.ToLower(key)
+	return transportField(key) || videoMediaTool(name) && privateVideoBinding(key)
+}
+
 func mediaTransportSchemaSafe(name string, value any, depth int) bool {
+	return checkMediaSchema(name, value, depth, depth == 0)
+}
+
+func checkMediaSchema(name string, value any, depth int, root bool) bool {
 	if depth > 64 {
 		return false
 	}
@@ -56,24 +69,36 @@ func mediaTransportSchemaSafe(name string, value any, depth int) bool {
 	case map[string]any:
 		props, _ := node["properties"].(map[string]any)
 		for key, spec := range props {
-			if depth == 0 && (name == "image.result" && key == "original" ||
-				name == "image.import_delete" && key == "import_id" ||
-				name == "music.audio.bind" && key == "filename") {
-				continue
-			}
-			key = strings.ToLower(key)
-			if transportField(key) || (videoMediaTool(name) && privateVideoBinding(key)) || !validMusicSchemaField(name, key, spec) {
+			if privateMediaField(name, key, root) || !validMusicSchemaField(name, strings.ToLower(key), spec) {
 				return false
 			}
 		}
-		for _, child := range node {
-			if !mediaTransportSchemaSafe(name, child, depth+1) {
+		// A sibling branch can require fields absent from its own properties.
+		switch required := node["required"].(type) {
+		case []any:
+			for _, item := range required {
+				if key, ok := item.(string); !ok || privateMediaField(name, key, root) {
+					return false
+				}
+			}
+		case []string:
+			for _, key := range required {
+				if privateMediaField(name, key, root) {
+					return false
+				}
+			}
+		}
+		for keyword, child := range node {
+			// Composition branches constrain the same object, unlike properties or items.
+			same := keyword == "oneOf" || keyword == "allOf" || keyword == "anyOf" ||
+				keyword == "if" || keyword == "then" || keyword == "else" || keyword == "not"
+			if !checkMediaSchema(name, child, depth+1, root && same) {
 				return false
 			}
 		}
 	case []any:
 		for _, child := range node {
-			if !mediaTransportSchemaSafe(name, child, depth+1) {
+			if !checkMediaSchema(name, child, depth+1, root) {
 				return false
 			}
 		}
