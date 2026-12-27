@@ -245,13 +245,9 @@ func (d *DesktopArtifact) mediaTool(ctx context.Context, a *desktopconnection.Cr
 		if u.Intent.ProjectID != pid {
 			return nil, project.ErrForbidden
 		}
-		v, err := d.Commit(ctx, a, req.UploadID)
-		if err != nil {
-			return nil, err
-		}
-		return mediaFromVersion(v), nil
+		return d.commitRegisteredMedia(ctx, a, u)
 	}
-	if len(fields) != 6 || req.Mode != "prepare_media" || !artifactMIME(req.MIME) || req.Size <= 0 {
+	if len(fields) != 6 || req.Mode != "prepare_media" || !artifactMediaMIME(req.MIME) || req.Size <= 0 {
 		return nil, project.ErrInvalid
 	}
 	i, _, err := d.resolveWriteIntent(ctx, a, project.Source{Kind: "user_import", ProjectID: pid}, req.WriteID, req.SHA256, req.Size, "", req.MIME)
@@ -263,11 +259,7 @@ func (d *DesktopArtifact) mediaTool(ctx context.Context, a *desktopconnection.Cr
 		return nil, err
 	}
 	if u.State == "completed" {
-		v, err := d.completedMetadata(ctx, a, u)
-		if err != nil {
-			return nil, err
-		}
-		return mediaFromVersion(v), nil
+		return d.commitRegisteredMedia(ctx, a, u)
 	}
 	var out mediaReceipt
 	if err = d.projectJSON(ctx, p, "POST", "/v2/artifacts/media/prepare", pid, json.RawMessage(args), &out); err != nil {
@@ -310,11 +302,99 @@ func (d *DesktopArtifact) mediaTool(ctx context.Context, a *desktopconnection.Cr
 	return result, nil
 }
 
+func artifactMediaMIME(value string) bool {
+	kind, _, _ := strings.Cut(strings.ToLower(value), "/")
+	return (kind == "image" || kind == "video" || kind == "audio" || kind == "model") && artifactMIME(value)
+}
+
+func (d *DesktopArtifact) commitRegisteredMedia(ctx context.Context, a *desktopconnection.CredentialAuthorization, u desktopconnection.UploadRegistration) (mediaReceipt, error) {
+	var err error
+	if u.State == "prepared" {
+		u, err = d.registry.StartUploading(ctx, a, u.RegistrationID, u.Revision)
+		if err != nil {
+			return mediaReceipt{}, err
+		}
+	}
+	hit, err := d.stationMediaReceipt(ctx, a.Principal(), u)
+	if err != nil {
+		return mediaReceipt{}, err
+	}
+	if u.State == "completed" {
+		_, err = d.registry.ResolveCompleted(ctx, a, *u.ContentRef)
+	} else {
+		_, err = d.registry.Complete(ctx, a, u.RegistrationID, u.Revision)
+	}
+	if err != nil {
+		return mediaReceipt{}, err
+	}
+	return hit, nil
+}
+
+// Only Station can distinguish a registered media claim from an ordinary
+// import. Never fall back to a generic commit, even after a lost response.
+func (d *DesktopArtifact) stationMediaReceipt(ctx context.Context, p project.Principal, u desktopconnection.UploadRegistration) (mediaReceipt, error) {
+	if u.ContentRef == nil || !u.ContentRef.Valid() || u.ContentRef.StoreID != d.storeID {
+		return mediaReceipt{}, project.ErrDependency
+	}
+	pid, id := u.Intent.ProjectID, "vfa1_"+u.ContentRef.VersionID
+	var receipt mediaReceipt
+	if u.State != "completed" {
+		var result struct {
+			IsError *bool           `json:"isError"`
+			Data    json.RawMessage `json:"structuredContent"`
+		}
+		args := map[string]any{"mode": "commit_media", "project_id": pid, "upload_id": u.UploadID}
+		headers := map[string]string{"X-Project-Id": pid, "X-User-Id": p.SubjectID, "X-Organization-Id": p.OrganizationID, "X-Request-Id": p.RequestID}
+		out, status, err := d.gateway.callPinned(ctx, "artifact.write", args, headers, "", "")
+		if err != nil || status != 200 {
+			return mediaReceipt{}, project.ErrDependency
+		}
+		raw, err := json.Marshal(out)
+		if err != nil || json.Unmarshal(raw, &result) != nil || result.IsError == nil {
+			return mediaReceipt{}, project.ErrDependency
+		}
+		if *result.IsError {
+			var failure struct {
+				Code      string `json:"code"`
+				RequestID string `json:"request_id"`
+			}
+			if json.Unmarshal(result.Data, &failure) != nil || failure.RequestID != p.RequestID {
+				return mediaReceipt{}, project.ErrDependency
+			}
+			switch failure.Code {
+			case "PERMISSION_DENIED":
+				return mediaReceipt{}, project.ErrForbidden
+			case "NOT_FOUND":
+				return mediaReceipt{}, project.ErrNotFound
+			case "CONTENT_NOT_READY":
+				return mediaReceipt{}, project.ErrNotReady
+			case "IDEMPOTENCY_CONFLICT":
+				return mediaReceipt{}, project.ErrIdempotency
+			case "INVALID_ARGUMENT":
+				return mediaReceipt{}, project.ErrInvalid
+			}
+			return mediaReceipt{}, project.ErrDependency
+		}
+		if strictjson.Decode(bytes.NewReader(result.Data), 16<<10, &receipt) != nil || !receipt.validLookup(id, "", 0) {
+			return mediaReceipt{}, project.ErrDependency
+		}
+	}
+	v, err := d.gateway.resolveMediaID(ctx, p, pid, id)
+	if err != nil {
+		return mediaReceipt{}, err
+	}
+	hit := mediaFromVersion(v)
+	if !validDesktopArtifactVersion(v, u, d.storeID) || v.Source.Kind != "user_import" || !hit.validLookup(id, "", 0) || u.State != "completed" && receipt != hit {
+		return mediaReceipt{}, project.ErrDependency
+	}
+	return hit, nil
+}
+
 func (r mediaReceipt) validLookup(id, hash string, size int64) bool {
 	if r.Status == "miss" || r.Status == "ambiguous" {
 		return id == "" && r == (mediaReceipt{Status: r.Status})
 	}
-	return r.Status == "hit" && validMediaID(r.ArtifactID) && projectTransferSHA(r.SHA256) && r.Size > 0 && artifactMIME(r.MIME) && r.UploadID == "" && r.ContentPath == "" &&
+	return r.Status == "hit" && validMediaID(r.ArtifactID) && projectTransferSHA(r.SHA256) && r.Size > 0 && artifactMediaMIME(r.MIME) && r.UploadID == "" && r.ContentPath == "" &&
 		(id != "" && r.ArtifactID == id || id == "" && r.SHA256 == hash && r.Size == size)
 }
 
