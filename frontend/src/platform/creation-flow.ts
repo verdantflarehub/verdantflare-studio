@@ -142,8 +142,7 @@ async function prepareImages(deps: Dependencies, project: string, sources: Image
   for (const {index, file} of local) {
     const input = await readReference(file)
     unique(input.sha256)
-    verifySelection()
-    ids[index] = (await uploadReference(deps, project, input)).artifactID
+    ids[index] = (await uploadReference(deps, project, input, verifySelection)).artifactID
   }
   if (local.length) {
     for (const check of history) await check()
@@ -323,10 +322,16 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     if (action !== 'submit') throw new Error('NO_CREATION_RECEIPT')
     const request = creationInput(medium, input, await deps.catalog(medium), deps.project?.referenceVersion)
     let picked
+    let verifyPicked: (() => void) | undefined
     if (request.picked) {
-      const staged = deps.pickedImages?.get(request.picked)
+      const handle = request.picked
+      const staged = deps.pickedImages?.get(handle)
       if (!staged) throw Error('INVALID_HANDLE')
+      verifyPicked = () => {
+        if (deps.pickedImages?.get(handle) !== staged) throw Error('REFERENCE_EXPIRED')
+      }
       picked = await readReference(staged)
+      verifyPicked()
     }
     const project = await space.beginWrite()
     if (initial.state === 'ready' && project !== initial.projectID) throw new Error('CREATION_SPACE_CHANGED')
@@ -337,7 +342,7 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       if(project!==deps.project.id || !fixedID.test('vfa1_'+deps.project.referenceVersion)) throw Error('REFERENCE_MISMATCH')
       reference={artifactID:'vfa1_'+deps.project.referenceVersion,sha256:undefined}
     } else if (picked || (request.upload && file)) {
-      reference = await uploadReference(deps, project, picked ?? file!)
+      reference = await uploadReference(deps, project, picked ?? file!, verifyPicked)
     } else if (request.moss) {
       reference = await space.importMossReference({
         ...request.moss, projectID: project
@@ -346,6 +351,7 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     const args: Row = { ...request.args, project_id: project }
     let output
     if (medium === 'video') {
+      verifyPicked?.()
       if (!reference && args.mode !== 'text_to_video') throw new Error('REFERENCE_REQUIRED')
       const purpose = args.mode === 'image_to_video' ? 'first_frame' : '画面参考'
       args.references = reference ? { images: [{ artifact_id: reference.artifactID, purpose }] } : {}
@@ -365,6 +371,7 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     const confirmed = await space.lookup()
     if (confirmed.state !== 'ready' || confirmed.projectID !== project) throw new Error('CREATION_SPACE_CHANGED')
     images?.verifySelection()
+    verifyPicked?.()
     // Persist before dispatch. There is deliberately no retry on timeout or a malformed receipt.
     ledger.save({ intentId, key })
     try {

@@ -276,6 +276,53 @@ test('lost response: readonly recovery checks exact project and business key; no
   assert.equal(calls.filter(([name]) => name.endsWith('.create') || name.endsWith('.cancel')).length, 1)
 })
 
+test('video: removing or replacing the selected frame stops before recording a generation intent', async () => {
+  for (const stage of ['lock', 'write', 'preflight', 'confirm']) {
+    const { deps, calls, data, overrides } = fixture('video')
+    const pickedImages = new Map([[intentId, local]])
+    const options = await deps.catalog()
+    options[0].mode = 'image_to_video'
+    const args = { ...video, reference: { source: 'picked', handle: intentId } }
+    const writes: string[] = []
+    let ready = false
+    let retry = false
+    const host = {
+      ...deps, pickedImages, catalog: async () => options,
+      async lock<T>(key: string, op: () => Promise<T>) {
+        if (!retry && stage === 'lock' && key.startsWith('vf.reference.v1:')) pickedImages.delete(intentId)
+        return op()
+      },
+      async writeReference(meta: Row, bytes: ArrayBuffer) {
+        writes.push(meta.write_id)
+        if (!retry && stage === 'write') pickedImages.delete(intentId)
+        return deps.writeReference(meta, bytes)
+      },
+      async call(name: string, input: Row, id?: string) {
+        const result = await deps.call(name, input, id)
+        if (!retry && stage === 'preflight' && name === 'video.preflight') {
+          pickedImages.set(intentId, new File([local], local.name))
+        }
+        return result
+      }
+    }
+    overrides['project.creation_space'] = input => {
+      if (input.action === 'ensure') ready = true
+      else if (!retry && ready && stage === 'confirm') pickedImages.delete(intentId)
+      return ready ? { state: 'ready', project_id: project } : { state: 'absent' }
+    }
+    await assert.rejects(runCreation('video', args, host), /REFERENCE_EXPIRED/)
+    assert.equal(writes.length, stage === 'lock' ? 0 : 1)
+    assert.equal(calls.filter(([name]) => name === 'video.preflight').length, ['lock', 'write'].includes(stage) ? 0 : 1)
+    assert.equal(calls.some(([name]) => name === 'video.create'), false)
+    assert.equal([...data.keys()].some(key => key.startsWith('vf.creation.v1:')), false)
+    retry = true
+    pickedImages.set(intentId, local)
+    await runCreation('video', args, host)
+    assert.equal(new Set(writes).size, 1)
+    assert.equal(calls.filter(([name]) => name === 'video.create').length, 1)
+  }
+})
+
 test('video: staged file is consumed without another picker, expired handles cannot dispatch', async () => {
   const { deps, calls } = fixture('video')
   const pickedImages = new Map([[intentId, await deps.pick()]])

@@ -49,7 +49,7 @@ export async function uploadReference(deps: {
   uuid: () => string
   lock: <T>(name: string, operation: () => Promise<T>) => Promise<T>
   context: { stationId: string; organizationId: string; userId: string }
-}, project: string, file: Awaited<ReturnType<typeof readReference>>) {
+}, project: string, file: Awaited<ReturnType<typeof readReference>>, verifySelection?: () => void) {
   const { bytes, mime, sha256 } = file
   const { stationId, organizationId, userId } = deps.context
   const size = bytes.byteLength
@@ -57,6 +57,8 @@ export async function uploadReference(deps: {
   const write = deps.writeReference
   if (!write) throw Error('CAPABILITY_DENIED')
   return deps.lock(key, async () => {
+    // The picker can release a handle while another upload holds this lock.
+    verifySelection?.()
     const saved = deps.storage.getItem(key)
     const id = saved ?? deps.uuid()
     if (!fixedID.test('vfa1_' + id)) throw Error('REFERENCE_MISMATCH')
@@ -64,6 +66,7 @@ export async function uploadReference(deps: {
     if (deps.storage.getItem(key) !== id) throw Error('RECOVERY_STORAGE_UNAVAILABLE')
     const result = await write({ mode: 'prepare_media', write_id: id, source: {kind:'user_import', project_id:project},
       mime, size, sha256 }, bytes) as Row
+    verifySelection?.()
     if (result?.status === 'pending' || result?.status === 'ambiguous') throw Error('REFERENCE_NOT_READY')
     if (result?.status !== 'hit' || Object.keys(result).length !== 5 || typeof result.artifact_id !== 'string' ||
       !fixedID.test(result.artifact_id) || result.sha256 !== sha256 || result.size !== size || result.mime !== mime) {
