@@ -9,6 +9,9 @@ import (
 // Image and Video task receipts have stricter projections. This boundary
 // also covers operator, budget, capability and submission responses.
 func businessMediaTool(name string) bool {
+	if productionTool(name) {
+		return true
+	}
 	if strings.HasPrefix(name, "world.") || worldMediaTarget(name) != "" {
 		return true
 	}
@@ -41,6 +44,9 @@ func businessMediaReply(raw json.RawMessage, name string, args map[string]any) (
 	}
 	key := "structuredContent"
 	data, structured := envelope[key]
+	if productionTool(name) && !structured {
+		return nil, false
+	}
 	if !structured {
 		if legacy, ok := envelope["data"].(map[string]any); ok {
 			key, data, structured = "data", legacy, true
@@ -99,6 +105,9 @@ func businessMediaReply(raw json.RawMessage, name string, args map[string]any) (
 }
 
 func projectBusinessData(name string, obj, args map[string]any, failed bool) bool {
+	if productionTool(name) && !projectProductionData(name, obj, args, failed) {
+		return false
+	}
 	if frame, single := h3ProjectStart(name, args); single {
 		return projectH3Start(name, obj, args, frame, failed)
 	}

@@ -213,7 +213,7 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 		return "", nil, nil, ErrBudgetTargetNotFound
 	}
 	inner = canonicalBudgetArgs(name, inner)
-	if !validWorldMediaArguments(name, inner) || !validSpeechArguments(name, inner) ||
+	if !validProductionArguments(name, inner) || !validWorldMediaArguments(name, inner) || !validSpeechArguments(name, inner) ||
 		!validImageArguments(name, inner) || !validVideoArguments(name, inner) ||
 		!validMusicArguments(name, inner) || !validPhotoArguments(name, inner) ||
 		publicTelaTool(name) && !validTelaArguments(name, inner) {

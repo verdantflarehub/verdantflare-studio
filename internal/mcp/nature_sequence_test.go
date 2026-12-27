@@ -53,7 +53,11 @@ func TestNatureSequence(t *testing.T) {
 	if link() != "" {
 		t.Fatal("linked unarchived output")
 	}
-	cut["content_ref"] = map[string]any{"store_id": shotAttempt, "artifact_id": shotProject, "version_id": shotAttempt}
+	cut["artifact_id"] = shotAttempt
+	if link() != "" {
+		t.Fatal("linked bare version")
+	}
+	cut["artifact_id"] = "vfa1_" + shotAttempt
 	if !strings.Contains(link(), "tab=delivery") || !strings.Contains(link(), "package="+shotAttempt) {
 		t.Fatal("missing package link")
 	}

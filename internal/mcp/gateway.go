@@ -366,6 +366,9 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 		return nil, 404, errors.New("tool not registered")
 	}
 	args = canonicalBudgetArgs(name, args)
+	if !validProductionArguments(name, args) {
+		return nil, 400, errors.New("invalid production media arguments")
+	}
 	if !validWorldMediaArguments(name, args) {
 		return nil, 400, errors.New("invalid World media arguments")
 	}
@@ -576,6 +579,9 @@ func (g *Gateway) callPinned(ctx context.Context, name string, args map[string]a
 // It is never taken from tool parameters or caller headers.
 func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args map[string]any, headers map[string]string, expectedVersion, expectedDefinition, credential string) (any, int, error) {
 	args = canonicalBudgetArgs(name, args)
+	if !validProductionArguments(name, args) {
+		return nil, 400, errors.New("invalid production media arguments")
+	}
 	if !validWorldMediaArguments(name, args) {
 		return nil, 400, errors.New("invalid World media arguments")
 	}

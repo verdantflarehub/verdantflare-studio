@@ -1,0 +1,151 @@
+package mcp
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/verdantflarehub/verdantflare-studio/internal/project"
+)
+
+func productionTool(name string) bool {
+	return name == "project.production_read" || name == "project.production_apply"
+}
+
+func validProductionArguments(name string, args map[string]any) bool {
+	if name == "project.budget" {
+		name = textOf(args, "tool")
+	}
+	return !productionTool(name) || validBusinessMedia(args, "project")
+}
+
+// Only the Project service's scoped snapshots can supply legacy coordinates.
+// Never derive a cut's version from a take, file ID or current revision.
+func productionVersion(item map[string]any, field string) bool {
+	id, fixed := item["artifact_id"]
+	if fixed && !validMediaID(textOf(item, "artifact_id")) {
+		return false
+	}
+	value, old := item[field]
+	if !old {
+		return true
+	}
+	ref, _ := value.(map[string]any)
+	version := textOf(ref, "version_id")
+	if !project.ValidID(textOf(ref, "store_id")) || !project.ValidID(textOf(ref, "artifact_id")) ||
+		!project.ValidID(version) || fixed && id != "vfa1_"+version {
+		return false
+	}
+	delete(item, field)
+	item["artifact_id"] = "vfa1_" + version
+	return true
+}
+
+// These are the public shapes of Project's filmResult and rehearsal reply.
+// A nested object may only occur under its declared parent.
+var productionFields = map[string][]string{
+	"result":      strings.Fields("project_id revision production"),
+	"rehearsal":   strings.Fields("phase rehearsal_receipt shot used skill_version prompt_preview planned_frames"),
+	"production":  strings.Fields("sequence takes cut draft_id parent skill_version phase shot used request input_digest reason approval attempt task_id artifact_id file_id"),
+	"sequence":    strings.Fields("script preparation shots"),
+	"shots":       strings.Fields("shot_id description frames"),
+	"takes":       strings.Fields("shot_id take_key task_id file_id artifact_id"),
+	"cut":         strings.Fields("edit_id clips decision timeline_file_id file_id artifact_id"),
+	"clips":       strings.Fields("take_key source_in_frame source_out_frame"),
+	"decision":    strings.Fields("method_id beat_id role source title sha256 field reason"),
+	"used":        strings.Fields("method_id beat_id role source title sha256 field reason"),
+	"shot":        strings.Fields("duration_seconds start_check schema_version shot_id intent frame composition movement beats decisions"),
+	"start_check": strings.Fields("state compatible"),
+	"frame":       strings.Fields("image_task_id sha256 artifact_id"),
+	"beats":       strings.Fields("id start end action"),
+	"decisions":   strings.Fields("beat_id role ref field reason"),
+	"request":     strings.Fields("project_id idempotency_key route quality_profile mode model aspect_ratio image_guidance duration_seconds prompt references"),
+	"references":  {"images"},
+	"images":      {"artifact_id", "purpose"},
+}
+
+func filterProductionFields(kind string, data map[string]any) bool {
+	for key, value := range data {
+		if !slices.Contains(productionFields[kind], key) {
+			delete(data, key)
+			continue
+		}
+		if value == nil {
+			continue
+		}
+		switch key {
+		case "shots", "takes", "clips", "used", "beats", "decisions", "images":
+			items, ok := value.([]any)
+			if !ok {
+				return false
+			}
+			for _, item := range items {
+				child, ok := item.(map[string]any)
+				if !ok || !filterProductionFields(key, child) {
+					return false
+				}
+			}
+		default:
+			child, object := value.(map[string]any)
+			_, list := value.([]any)
+			if list || object != (productionFields[key] != nil) || object && !filterProductionFields(key, child) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func projectProductionData(name string, data, args map[string]any, failed bool) bool {
+	if failed {
+		code, request := textOf(data, "code"), textOf(data, "request_id")
+		details, _ := data["details"].(map[string]any)
+		if !imageErrorCode(code) || len(code) > 96 {
+			return false
+		}
+		clear(data)
+		data["code"], data["message"] = code, "Project request failed"
+		if project.ValidID(request) {
+			data["request_id"] = request
+		}
+		if rev := textOf(details, "current_revision_id"); project.ValidID(rev) {
+			data["details"] = map[string]any{"current_revision_id": rev}
+		}
+		return true
+	}
+	if name == "project.production_apply" && args["action"] == "rehearse" {
+		return data["phase"] == "rehearsal" && data["production"] == nil && textOf(data, "rehearsal_receipt") != "" && filterProductionFields("rehearsal", data)
+	}
+	pid := textOf(args, "project_id")
+	if !project.ValidID(pid) || data["project_id"] != pid || !project.ValidID(textOf(data, "revision")) {
+		return false
+	}
+	state, present := data["production"]
+	if state == nil {
+		return present && name == "project.production_read" && filterProductionFields("result", data)
+	}
+	prod, ok := state.(map[string]any)
+	if !ok || !productionVersion(prod, "media") {
+		return false
+	}
+	if raw, exists := prod["takes"]; exists {
+		takes, ok := raw.([]any)
+		if !ok {
+			return false
+		}
+		for _, v := range takes {
+			take, ok := v.(map[string]any)
+			if !ok || !productionVersion(take, "content_ref") {
+				return false
+			}
+		}
+	}
+	if raw, exists := prod["cut"]; exists {
+		cut, ok := raw.(map[string]any)
+		if !ok || !productionVersion(cut, "content_ref") {
+			return false
+		}
+	}
+	shot, _ := prod["shot"].(map[string]any)
+	frame, _ := shot["frame"].(map[string]any)
+	return productionVersion(frame, "content_ref") && filterProductionFields("result", data)
+}

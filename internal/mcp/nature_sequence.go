@@ -27,11 +27,10 @@ func sequenceAvailable(tools []ToolDefinition) bool {
 
 func attachCutLink(host, id string, data, prod, reply map[string]any) bool {
 	cut, _ := prod["cut"].(map[string]any)
-	ref, _ := cut["content_ref"].(map[string]any)
 	edit := textOf(cut, "edit_id")
 	if data["project_id"] != id || !project.ValidID(textOf(data, "revision")) || !project.ValidID(edit) ||
 		!project.ValidID(textOf(cut, "file_id")) || !project.ValidID(textOf(cut, "timeline_file_id")) ||
-		!project.ValidID(textOf(ref, "store_id")) || !project.ValidID(textOf(ref, "artifact_id")) || !project.ValidID(textOf(ref, "version_id")) {
+		!validMediaID(textOf(cut, "artifact_id")) {
 		return false
 	}
 	result := maps.Clone(data)
