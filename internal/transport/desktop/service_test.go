@@ -114,6 +114,20 @@ func TestDesktopMCPRevalidatesSessionAndReturnsJSONRPC(t *testing.T) {
 	if login.Status != 201 {
 		t.Fatalf("login failed: %d", login.Status)
 	}
+	// A retired name must be rejected before gateway argument validation,
+	// even if an old provider still advertises it.
+	for _, name := range []string{"budget", "project.budget", "artifact.budget", "blender.budget", "tryon.budget", "photocraft.budget", "videoh3.budget", "other.budget"} {
+		reply := service.MCPCall(MCPRequest{Name: name, Arguments: map[string]any{"budget_limit": nil}})
+		if reply.Status != 404 || !strings.Contains(string(reply.Data), "tool_not_found") {
+			t.Errorf("%s: unexpected response %d", name, reply.Status)
+		}
+	}
+	for _, name := range []string{"image.budget", "video.budget", "speech.budget", "music.budget", "world.budget"} {
+		reply := service.MCPCall(MCPRequest{Name: name, Arguments: map[string]any{"budget_limit": nil}})
+		if reply.Status != 400 || !strings.Contains(string(reply.Data), "unsupported_parameter") {
+			t.Errorf("%s: expected gateway validation, got %d", name, reply.Status)
+		}
+	}
 	out := service.MCPCall(MCPRequest{Name: "project.list", Arguments: map[string]any{"limit": 1}})
 	if out.Status != 404 || out.RequestID == "" {
 		t.Fatalf("unexpected MCP result: %#v", out)

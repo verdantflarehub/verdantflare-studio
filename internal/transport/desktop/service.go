@@ -108,6 +108,11 @@ func (s *Service) MCPCall(in MCPRequest) MCPResult {
 	if status != 200 {
 		return mcpFailure(status, id, "Session verification failed")
 	}
+	// The local gateway also serves internal calls. Apply the public catalog
+	// boundary here, just as the remote /mcp endpoint does.
+	if !mcp.PublicTool(in.Name) {
+		return mcpFailure(404, id, "tool_not_found")
+	}
 	if in.Name == "" || in.Arguments == nil {
 		in.Arguments = map[string]any{}
 	}
