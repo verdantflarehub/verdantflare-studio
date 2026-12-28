@@ -9,12 +9,22 @@ import (
 )
 
 type upgradeSpy struct {
-	writes int
-	body   []byte
+	writes       int
+	stale, stuck bool
+	refreshes    int
+	body         []byte
 }
 
+func (s *upgradeSpy) RefreshV2(context.Context, string) application.Result {
+	s.refreshes++
+	s.stale = s.stuck
+	return application.Result{Status: 200}
+}
 func (s *upgradeSpy) GetV2(context.Context, string) application.Result {
-	return application.Result{Status: 200, Data: []byte(`{"items":[{"appId":"image-mcp","cardKey":"image-mcp","revision":"rev","candidateVersion":"1.0.1","installedVersion":"1.0.0"}]}`)}
+	if s.stale {
+		return application.Result{Status: 200, Data: []byte(`{"stale":true}`)}
+	}
+	return application.Result{Status: 200, Data: []byte(`{"stale":false,"items":[{"appId":"image-mcp","cardKey":"image-mcp","revision":"rev","candidateVersion":"1.0.1","installedVersion":"1.0.0"}]}`)}
 }
 func (s *upgradeSpy) SubmitV2(_ context.Context, token string, b []byte) application.Result {
 	s.writes++
@@ -24,6 +34,15 @@ func (s *upgradeSpy) SubmitV2(_ context.Context, token string, b []byte) applica
 func (s *upgradeSpy) UpgradeV2(_ context.Context, token, phase string, b []byte) application.Result {
 	s.body = b
 	return application.Result{Status: 200, Data: []byte(`{}`)}
+}
+func TestStationUpgradeWithoutBrowserSubscriber(t *testing.T) {
+	for _, stuck := range []bool{true, false} {
+		s := &upgradeSpy{stale: true, stuck: stuck}
+		out := callUpgrade(context.Background(), s, "verified", []byte(`{"phase":"preview","appId":"image-mcp","targetVersion":"1.0.1"}`))
+		if out["isError"] != stuck || s.refreshes != 1 || s.writes != 0 {
+			t.Fatal("preview must refresh at most once and never submit")
+		}
+	}
 }
 func TestStationUpgradeDirectory(t *testing.T) {
 	tools := []mcp.ToolDefinition{upgradeTool()}

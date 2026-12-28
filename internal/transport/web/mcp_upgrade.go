@@ -12,6 +12,7 @@ const upgradeName = "appcenter.upgrade"
 
 type upgradeProvider interface {
 	GetV2(context.Context, string) application.Result
+	RefreshV2(context.Context, string) application.Result
 	SubmitV2(context.Context, string, []byte) application.Result
 	UpgradeV2(context.Context, string, string, []byte) application.Result
 }
@@ -54,10 +55,23 @@ func callUpgrade(ctx context.Context, svc upgradeProvider, token string, raw []b
 		}
 		view := svc.GetV2(ctx, token)
 		var cards struct {
+			Stale bool
 			Items []struct{ AppID, CardKey, Revision, CandidateVersion, InstalledVersion string }
 		}
 		if view.Status != 200 || json.Unmarshal(view.Data, &cards) != nil {
 			return fail("VIEW_UNAVAILABLE")
+		}
+		// Periodic scans stop when no browser subscribes. A standalone MCP
+		// preview may refresh observations once, never a submitted command.
+		if cards.Stale {
+			if svc.RefreshV2(ctx, token).Status != 200 {
+				return fail("VIEW_UNAVAILABLE")
+			}
+			view = svc.GetV2(ctx, token)
+			cards.Items = nil
+			if view.Status != 200 || json.Unmarshal(view.Data, &cards) != nil || cards.Stale {
+				return fail("VIEW_UNAVAILABLE")
+			}
 		}
 		for _, card := range cards.Items {
 			if card.AppID == q.App && card.CardKey == q.App {
