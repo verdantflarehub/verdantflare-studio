@@ -38,7 +38,7 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 				token = strings.Repeat("p", 32)
 				t.Setenv("STUDIO_PROJECT_SERVICE_TOKEN", token)
 			}
-			var private, mismatch atomic.Bool
+			var private, mismatch, contradictory atomic.Bool
 			var count atomic.Int32
 			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				count.Add(1)
@@ -75,6 +75,9 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 						"basis": basis,
 						"items": []any{}, "points": nil, "reason": nil,
 					}
+				}
+				if contradictory.Load() {
+					result["isError"] = true
 				}
 				if mismatch.Load() {
 					result["structuredContent"].(map[string]any)["tool"] = domain + ".capabilities"
@@ -147,6 +150,14 @@ func TestMediaBudgetUsesOnlyRegisteredNestedScope(t *testing.T) {
 			}
 			mismatch.Store(false)
 			wantCalls := int32(5)
+			if PublicTool(name) {
+				contradictory.Store(true)
+				if out, status, err := g.CallVerified(t.Context(), name, args, p, pid); status != 502 || out != nil || err == nil {
+					t.Errorf("quote marked as error accepted: %d", status)
+				}
+				contradictory.Store(false)
+				wantCalls++
+			}
 			if domain == "project" {
 				svc := g.services[domain]
 				svc.Tools = append(svc.Tools, ToolDefinition{Name: "project.review_append"}, ToolDefinition{Name: "project.review_open"})

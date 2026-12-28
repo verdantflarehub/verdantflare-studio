@@ -35,6 +35,41 @@ func BudgetReplyFor(raw []byte, target string) bool {
 	return budgetResultFor(result, target)
 }
 
+// Errors can be text or structured, but no representation may also
+// advertise a usable quote. Otherwise clients can disagree about approval.
+func budgetErrorOnly(result map[string]any) bool {
+	hasQuote := func(value any) bool {
+		obj, _ := value.(map[string]any)
+		switch obj["status"] {
+		case "estimated", "partial", "unknown", "free":
+			return true
+		}
+		return false
+	}
+	if hasQuote(result) || hasQuote(result["structuredContent"]) || hasQuote(result["data"]) {
+		return false
+	}
+	value, present := result["content"]
+	if !present {
+		return true
+	}
+	blocks, ok := value.([]any)
+	if !ok {
+		return false
+	}
+	for _, item := range blocks {
+		block, _ := item.(map[string]any)
+		text, ok := block["text"].(string)
+		if !ok || block["type"] != "text" {
+			return false
+		}
+		if strings.HasPrefix(strings.TrimSpace(text), "{") && hasQuote(budgetObject([]byte(text))) {
+			return false
+		}
+	}
+	return true
+}
+
 func budgetResultFor(result map[string]any, target string) bool {
 	if flag, present := result["isError"]; present {
 		failed, valid := flag.(bool)
@@ -42,10 +77,10 @@ func budgetResultFor(result map[string]any, target string) bool {
 			return false
 		}
 		if failed {
-			return true
+			return budgetErrorOnly(result)
 		}
 	}
-	if target == "" {
+	if target == "" || result["error"] != nil {
 		return false
 	}
 	var quote map[string]any

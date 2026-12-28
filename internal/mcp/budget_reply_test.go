@@ -44,6 +44,14 @@ func TestBudgetReplyFor(t *testing.T) {
 		{"different cost", map[string]any{"structuredContent": q, "content": block(string(changed))}, false},
 		{"empty", map[string]any{"content": []any{}}, false},
 		{"business error", map[string]any{"isError": true, "content": block("denied")}, true},
+		{"structured denial", map[string]any{"isError": true, "structuredContent": map[string]any{"error": map[string]any{"code": "forbidden"}}}, true},
+		{"text denial", map[string]any{"isError": true, "content": block(`{"error":{"code":"forbidden"}}`)}, true},
+		{"denial and free quote", map[string]any{"isError": true, "structuredContent": q}, false},
+		{"denial and priced text", map[string]any{"isError": true, "content": block(string(changed))}, false},
+		{"denial and legacy data", map[string]any{"isError": true, "data": q}, false},
+		{"denial and direct quote", map[string]any{"isError": true, "tool": target, "basis": q["basis"], "status": "free", "items": []any{}, "points": nil, "reason": nil}, false},
+		{"mixed success and error", map[string]any{"structuredContent": q, "error": map[string]any{"code": "forbidden"}}, false},
+		{"error with nontext content", map[string]any{"isError": true, "content": []any{map[string]any{"type": "image", "data": "invalid"}}}, false},
 		{"private error", map[string]any{"isError": true, "content": block(`{"token":"private"}`)}, false},
 	} {
 		raw, _ := json.Marshal(map[string]any{"result": tc.result})
