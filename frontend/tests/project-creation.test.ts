@@ -398,9 +398,9 @@ test('a long human decision is never dropped or truncated to request a director 
   assert.equal(queries.length, 1)
 })
 
-for (const guide of [true,false]) for (const edit of [true, false]) test('drama frame '+(guide?'with a guide ':'')+'binds the saved reference to ' + (edit ? 'image.edit' : 'image.create'), async () => {
+for (const look of [false,true]) for (const guide of [true,false]) for (const edit of [true, false]) test((look?'drama appearance ':'drama frame ')+(guide?'with a guide ':'')+'binds the saved reference to ' + (edit ? 'image.edit' : 'image.create'), async () => {
   const { host, manifest, run, calls, opened } = setup('image')
-  const object = 'frame/E2/S1/SH003'
+  const object = look?'look/E2/S1/SH003/coat':'frame/E2/S1/SH003'
   manifest.category = 'ai_short_drama'
   manifest.domain_documents.push({ document_type:'project-content', file_id:projectId })
   manifest.files = [
@@ -410,6 +410,11 @@ for (const guide of [true,false]) for (const edit of [true, false]) test('drama 
   const row = manifest.extensions['studio.workbench'][object] = {
     source: { value:revisionId, human:true }, prompt:{value:'改风灯', human:true},
     reference:{ value:revisionId, file_version:intentId, human:true },
+  }
+  if(look){
+    row.look_state={value:'day',human:true}
+    row.look_version={value:'v1',human:true}
+    for(const field of Object.values(row))field.version=revisionId
   }
   const version = '01900000-0000-7000-8000-000000000049'
   if (guide) {
@@ -539,4 +544,27 @@ test('a selected frame requires live inpaint support, pinned mask, original and 
   assert.equal((await run({object,action:'status',intentId})).status,'running')
   assert.equal(submitted.length,1)
   assert.ok(!calls.includes('image.edit')&&!calls.includes('image.create'))
+})
+
+
+test('a first costume can be generated from text, only for a saved human appearance',async()=>{
+  const {manifest,run,calls}=setup('image')
+  const object='look/E2/S1/SH003/coat'
+  manifest.category='ai_short_drama'
+  manifest.domain_documents.push({document_type:'project-content',file_id:projectId})
+  manifest.files=[{file_id:projectId,path:'doc.json',content_ref:{version_id:revisionId}}]
+  const pin=(value:string)=>({value,human:true,version:revisionId})
+  const row=manifest.extensions['studio.workbench'][object]={
+    prompt:pin('船工的深蓝外套'),source:pin(revisionId),reference:pin(''),look_state:pin('night'),look_version:pin('')
+  }
+  const [m]=await run({object,action:'catalog'})
+  const submit={object,action:'submit',intentId,prompt:row.prompt.value,path:m.path,model:m.model,revision:m.revision,aspectRatio:'1:1'}
+  for(const key of Object.keys(row)){
+    row[key].version=projectId
+    assert.equal((await run(submit)).status,'not_sent')
+    row[key].version=revisionId
+  }
+  assert.equal((await run({...submit,edit:true})).status,'not_sent')
+  assert.equal((await run(submit)).status,'running')
+  assert.deepEqual(calls.filter(n=>['image.create','image.edit'].includes(n)),['image.create'])
 })
