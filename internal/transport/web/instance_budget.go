@@ -2,9 +2,11 @@ package web
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/mcp"
+	"github.com/verdantflarehub/verdantflare-studio/internal/mcprpc"
 )
 
 // Instance proxies relay the original bytes, outside Gateway.callPinned.
@@ -23,15 +25,34 @@ func validInstanceReply(body, data []byte) bool {
 }
 
 // Instance endpoints belong to auxiliary services, never to a main MCP.
-func instanceBudgetCall(body []byte) bool {
+func rejectInstanceCall(w http.ResponseWriter, body []byte) bool {
 	var q struct {
+		ID     json.RawMessage
 		Method string
-		Params struct{ Name string }
+		Params struct {
+			Name      string
+			Arguments json.RawMessage
+		}
 	}
-	if json.Unmarshal(body, &q) != nil {
+	if json.Unmarshal(body, &q) != nil || q.Method != "tools/call" {
 		return false
 	}
-	return q.Method == "tools/call" && (q.Params.Name == "budget" || strings.HasSuffix(q.Params.Name, ".budget"))
+	if q.Params.Name == "budget" || strings.HasSuffix(q.Params.Name, ".budget") {
+		w.WriteHeader(http.StatusNotFound)
+		return true
+	}
+	var args map[string]json.RawMessage
+	if json.Unmarshal(q.Params.Arguments, &args) == nil {
+		if field := mcp.InstanceControlField(args); field != "" {
+			// An RPC identifier is a scalar. Never echo a caller-supplied object.
+			if len(q.ID) > 0 && q.ID[0] != '"' && q.ID[0] != '-' && (q.ID[0] < '0' || q.ID[0] > '9') {
+				q.ID = nil
+			}
+			mcprpc.Error(w, mcprpc.Request{ID: q.ID}, http.StatusBadRequest, -32602, mcp.UnsupportedControl(field).Error())
+			return true
+		}
+	}
+	return false
 }
 
 func instanceDirectory(body, data []byte) ([]byte, error) {

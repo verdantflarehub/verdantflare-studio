@@ -27,16 +27,37 @@ func (e UnsupportedControl) Error() string {
 	return "unsupported_parameter: " + string(e) + ". Update the client and query the budget separately."
 }
 
-// BudgetControlField inspects only the execution parameters or the two
-// levels of a quote. Approval inside a production record is business data.
+// BudgetControlField checks the wrapper and its immediate execution parameters.
+// Approval inside a production record is business data.
 func BudgetControlField(name string, args map[string]any) string {
 	if field := removedControl(args); field != "" {
 		return field
 	}
-	if strings.HasSuffix(name, ".budget") {
+	if name == "blender.call" || strings.HasSuffix(name, ".budget") {
 		inner, _ := args["arguments"].(map[string]any)
-		if field := removedControl(inner); field != "" {
+		field := removedControl(inner)
+		if name == "blender.call" && field == "" {
+			field = InstanceControlField(inner)
+		}
+		if field != "" {
 			return "arguments." + field
+		}
+	}
+	return ""
+}
+
+// InstanceControlField matches the Blender and ComfyUI execution aliases.
+// Workflow nodes and script data are not execution controls.
+func InstanceControlField[T any](args map[string]T) string {
+	for key := range args {
+		switch strings.ToLower(strings.ReplaceAll(key, "_", "")) {
+		case "budget", "budgetlimit", "budgetunit", "budgetpercall", "totalbudget", "priceceiling",
+			"maxcost", "costlimit", "maxprice", "points", "platformpoints", "quoteid",
+			"approval", "approved", "approvalid", "budgetapproved":
+			if len(key) > 64 {
+				return "control"
+			}
+			return key
 		}
 	}
 	return ""

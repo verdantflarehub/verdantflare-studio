@@ -129,8 +129,7 @@ func (s *Server) blenderForward(c *gin.Context, p project.Principal, path string
 		c.Status(413)
 		return
 	}
-	if strings.HasPrefix(path, "/internal/mcp/") && instanceBudgetCall(body) {
-		c.Status(404)
+	if strings.HasPrefix(path, "/internal/mcp/") && rejectInstanceCall(c.Writer, body) {
 		return
 	}
 	req, err := http.NewRequestWithContext(c.Request.Context(), c.Request.Method, u.String(), bytes.NewReader(body))

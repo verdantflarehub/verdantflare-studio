@@ -203,6 +203,22 @@ func (f *blenderBridgeFixture) call(t *testing.T, method, name, arguments, token
 
 const bridgeCreateArguments = `{"instance_alias":"blenderA","tool_name":"object.create","arguments":{"object_id":"test-object","primitive":"cube","scene_version":9007199254740993,"editing_session_id":"original-session","idempotency_key":"original-stable-key"}}`
 
+func TestStationBlenderExecutionControls(t *testing.T) {
+	f := newBlenderBridgeFixture(t)
+	for _, field := range []string{"budget_limit", "budget_unit", "price_ceiling", "budget_per_call", "total_budget",
+		"points", "platform_points", "budget", "quote_id", "approval", "approved", "approval_id", "budget_approved",
+		"max_cost", "costLimit", "maxPrice", "budgetLimit"} {
+		for _, value := range []string{`null`, `"do-not-echo"`} {
+			args := strings.Replace(bridgeCreateArguments, `"arguments":{`, `"arguments":{"`+field+`":`+value+`,`, 1)
+			w := f.call(t, "tools/call", "blender.call", args, "actual-member-token")
+			if w.Code != 400 || !strings.Contains(w.Body.String(), "unsupported_parameter: arguments."+field+".") ||
+				strings.Contains(w.Body.String(), "do-not-echo") || f.reads.Load() != 0 || f.writes.Load() != 0 {
+				t.Fatalf("%s: status=%d reads=%d writes=%d", field, w.Code, f.reads.Load(), f.writes.Load())
+			}
+		}
+	}
+}
+
 func TestStationBlenderBudget(t *testing.T) {
 	f := newBlenderBridgeFixture(t)
 	const args = `{"tool":"blender.call","arguments":{"instance_alias":"blenderA","tool_name":"scene.get","arguments":{}}}`

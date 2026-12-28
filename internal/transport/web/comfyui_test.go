@@ -302,6 +302,13 @@ func TestComfyUIMCPDualAliasRoutingAndCredentialIsolation(t *testing.T) {
 
 	// 1. Interactive alias comfyuiA + Headless alias comfyui-api both route cleanly with member admin=false.
 	for _, alias := range []string{"comfyuiA", "comfyui-api"} {
+		w := call("POST", "/mcp/"+alias, "verified-session",
+			`{"jsonrpc":"2.0","id":"client","method":"tools/call","params":{"name":"comfyui.run","arguments":{"maxCost":null}}}`, nil)
+		if w.Code != 400 || len(comfyReceived) != 0 || !strings.Contains(w.Body.String(), "unsupported_parameter: maxCost.") {
+			t.Fatal("instance control was not rejected locally", alias, w.Code, len(comfyReceived))
+		}
+	}
+	for _, alias := range []string{"comfyuiA", "comfyui-api"} {
 		w := call("POST", "/mcp/"+alias, "verified-session", rpcBody, map[string]string{
 			"Cookie":           "ext=secret",
 			"X-Instance-Id":    "spoofed",

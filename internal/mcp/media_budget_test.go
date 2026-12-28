@@ -357,6 +357,16 @@ func checkOperatorBudgetDispatch(t *testing.T, target string) {
 }
 
 func TestBudgetControlsBeforeMediaValidation(t *testing.T) {
+	bridge := map[string]any{"tool_name": "scene.get", "instance_alias": "blenderA",
+		"arguments": map[string]any{"budget_limit": nil}}
+	_, _, _, err := UnwrapInvocation(BlenderBridgeTools(), map[string]any{"name": "blender.call", "arguments": bridge})
+	if err != UnsupportedControl("arguments.budget_limit") {
+		t.Fatal("lite Blender call did not reject execution control", err)
+	}
+	bridge["arguments"] = map[string]any{"data": map[string]any{"points": 1}, "text": "budget_limit"}
+	if BudgetControlField("blender.call", bridge) != "" {
+		t.Fatal("business input interpreted as execution control")
+	}
 	tools := []ToolDefinition{{Name: "world.budget"}, {Name: "world.reconstruct"}}
 	for _, tc := range []struct {
 		name  string

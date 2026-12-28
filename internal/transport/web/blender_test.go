@@ -91,6 +91,12 @@ func TestBlenderProxyIdentityIsolationAndProtocol(t *testing.T) {
 	if len(received) != 0 {
 		t.Fatal("unauthorized request forwarded")
 	}
+	rejected := call("POST", "/mcp/blenderA", "real-session",
+		`{"jsonrpc":"2.0","id":9007199254740993,"method":"tools/call","params":{"name":"scene.get","arguments":{"budget_limit":"do-not-echo"}}}`, nil)
+	if rejected.Code != 400 || len(received) != 0 || !strings.Contains(rejected.Body.String(), "unsupported_parameter: budget_limit.") ||
+		!strings.Contains(rejected.Body.String(), "9007199254740993") || strings.Contains(rejected.Body.String(), "do-not-echo") {
+		t.Fatal("instance control was not rejected locally", rejected.Code, len(received))
+	}
 	w := call("POST", "/mcp/blenderA", "real-session", body, map[string]string{"X-Instance-Id": "B", "Cookie": "external=secret", "X-Forwarded-Host": "evil.example"})
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "9007199254740993") {
 		t.Fatal(w.Code, w.Body.String())
