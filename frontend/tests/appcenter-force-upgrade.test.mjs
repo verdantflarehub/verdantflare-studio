@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { createRenderer, h, markRaw, nextTick, ref } from 'vue'
 import { parse, compileScript } from 'vue/compiler-sfc'
 import ts from 'typescript'
-import { operationFailure, forceReasonText, forceUpgradeTarget, upgradeBlocked } from '../src/app-center/force-upgrade.ts'
+import { operationFailure, forceReasonText, upgradeBlocked } from '../src/app-center/force-upgrade.ts'
 import { managementActions } from '../src/app-center/card-actions.ts'
 import { reasonLabel } from '../src/app-center/labels.ts'
 
@@ -68,10 +68,10 @@ const error = (code, message) => ({ code, message, request_id: 'trace' })
 test('operation failures derive force-upgrade reasons from the CONFLICT message prefix', () => {
   const cases = [
     ['FORCE_IN_PROCESS: 1 in-process calls; upgrade was not executed', '仍有 1 笔进程内工作（正在提交或写入结果），请等待完成后重试升级。'],
-    ['FORCE_UNVERIFIABLE: 2 unverifiable records; stage=unknown_stage', '存在 2 笔无法判明状态的记录（阶段 unknown_stage），不可强制升级。'],
-    ['FORCE_UNSUPPORTED: force mode applies only to managed app upgrades', '强制升级不适用于恢复或接管中的安装，升级未执行。'],
-    ['FORCE_BASIS_STALE: basis is not the latest operation', '应用状态已变化或已有另一次强制升级，请刷新后重试。'],
-    ['INSTALLATION_BUSY: 3 in-flight calls', '升级被在途任务阻止（3 笔）。可等待任务完成后重试升级；管理员也可强制升级，正在执行的任务可能中断。'],
+    ['FORCE_UNVERIFIABLE: 2 unverifiable records; stage=unknown_stage', '存在 2 笔无法判明状态的记录（阶段 unknown_stage），本次更新未执行。'],
+    ['FORCE_UNSUPPORTED: force mode applies only to managed app upgrades', '安装正在恢复或接管，更新未执行。'],
+    ['FORCE_BASIS_STALE: basis is not the latest operation', '应用状态已变化，请刷新后重试。'],
+    ['INSTALLATION_BUSY: 3 in-flight calls', '升级被在途任务阻止（3 笔）。可重新检查任务后更新。'],
   ]
   for (const [message, text] of cases) {
     const failure = operationFailure(error('CONFLICT', message), reasonLabel)
@@ -84,42 +84,12 @@ test('operation failures derive force-upgrade reasons from the CONFLICT message 
   assert.equal(reasonLabel('FORCE_BASIS_STALE'), forceReasonText('FORCE_BASIS_STALE'))
 })
 
-test('blocked upgrade offers retry and, with forceConfirmation option, the forced upgrade', () => {
-  const card = {
-    cardKey: 'hf', appId: 'hf', revision: digest,
-    state: 'abnormal', stateReason: 'UPGRADE_FAILED', stateMessage: '更新失败',
-    installedVersion: '0.5.21', candidateVersion: '0.5.22', updateAvailable: true,
-    lastOperation: lastBusyOp,
-    actions: [action('upgrade', 'menu', true, { forceConfirmation: false }), action('stop', 'menu'), action('remove', 'menu')],
-  }
-  assert.deepEqual(managementActions(card, false).map(item => item.label), ['重试升级', '停止', '移除'])
-  card.actions[0] = action('upgrade', 'menu', true, { forceConfirmation: true })
-  assert.deepEqual(managementActions(card, false).map(item => [item.kind, item.label]), [
-    ['upgrade', '重试升级'], ['force_upgrade', '强制升级…'], ['stop', '停止'], ['remove', '移除'],
-  ])
-  assert.deepEqual(upgradeBlocked(card, false), blocked)
-  assert.equal(upgradeBlocked(card, true), null)
-  assert.equal(upgradeBlocked({ ...card, state: 'processing' }, false), null)
-})
-
-test('force upgrade is offered on any installed app with a newer release, without an earlier failure', () => {
-  const card = {
-    cardKey: 'image', appId: 'image-mcp', revision: digest,
-    state: 'running', stateReason: null, stateMessage: null,
-    installedVersion: '0.2.113', candidateVersion: '0.2.116', updateAvailable: true, lastOperation: null,
-    actions: [action('open', 'primary'), action('upgrade', 'inline', true, { forceConfirmation: true }), action('restart', 'menu'), action('remove', 'menu')],
-  }
-  assert.equal(upgradeBlocked(card, false), null, 'a force-capable card is not shown as blocked')
-  assert.deepEqual(forceUpgradeTarget(card, false), { currentVersion: '0.2.113', targetVersion: '0.2.116' })
-  assert.deepEqual(managementActions(card, false).map(item => [item.kind, item.label, item.enabled]), [
-    ['force_upgrade', '强制升级…', true], ['restart', '重启', true], ['remove', '移除', true],
-  ])
-  assert.equal(forceUpgradeTarget(card, true), null)
-  assert.equal(forceUpgradeTarget({ ...card, state: 'processing' }, false), null)
-  assert.equal(forceUpgradeTarget({ ...card, candidateVersion: null }, false), null)
-  assert.equal(forceUpgradeTarget({ ...card, actions: [action('upgrade', 'inline', true, { forceConfirmation: false })] }, false), null)
-  const member = { ...card, actions: [action('upgrade', 'inline', false, { forceConfirmation: true })] }
-  assert.deepEqual(managementActions(member, false).map(item => [item.kind, item.enabled]), [['force_upgrade', false]])
+test('legacy force hints cannot add a second update action', () => {
+  const card = {state:'running', lastOperation:lastBusyOp, actions:[action('upgrade','menu',true,{forceConfirmation:true})]}
+  assert.deepEqual(managementActions(card,false).map(a=>[a.kind,a.label]), [['upgrade','更新']])
+  assert.equal(managementActions(card,true)[0].enabled,false)
+  card.actions[0].placement = 'inline'
+  assert.deepEqual(managementActions(card,false),[])
 })
 
 test('a running app can have a rejected upgrade without treating other conflicts as busy', () => {
@@ -136,7 +106,7 @@ test('a running app can have a rejected upgrade without treating other conflicts
   assert.equal(upgradeBlocked(card, false), null)
 })
 
-test('card keeps running status after failed upgrade and dispatches the force action from its menu', async () => {
+test('card keeps running status after failed upgrade and dispatches one update action from its menu', async () => {
   const originalDocument = globalThis.document
   globalThis.document = { activeElement: null, addEventListener() {}, removeEventListener() {} }
   const AppCard = await component('AppCard')
@@ -153,42 +123,26 @@ test('card keeps running status after failed upgrade and dispatches the force ac
   try {
     app.mount(root)
     assert.equal(find(root, node => node.props.class === 'status running').textContent, '运行中')
-    const force = find(root, node => node.props.role === 'menuitem' && node.textContent.startsWith('强制升级'))
-    assert.match(String(force.props.class), /danger/)
-    force.props.onClick()
-    assert.deepEqual(emitted, ['force_upgrade'])
+    assert.doesNotMatch(root.textContent, /强制升级/)
+    const update = find(root, node => node.props.role === 'menuitem' && node.textContent.startsWith('更新'))
+    update.props.onClick()
+    assert.deepEqual(emitted, ['upgrade'])
   } finally { app.unmount(); globalThis.document = originalDocument }
 })
 
-test('force dialog submits only after the mandatory acknowledgement', async () => {
-  const Dialog = await component('AppForceUpgradeConfirm')
-  const busy = ref(false), events = []
-  const root = new Element('root')
-  const app = renderer.createApp({ setup: () => () => h(Dialog, { name: 'Image MCP', currentVersion: '0.2.113', targetVersion: '0.2.116', busy: busy.value,
-    onConfirm: () => events.push('confirm'), onCancel: () => events.push('cancel') }) })
+test('checking disables update but permits cancellation', async () => {
+  const Dialog = await component('AppCommandConfirm')
+  const checking = ref(true), events = []
+  const app = renderer.createApp({setup:()=>()=>h(Dialog,{title:'更新',name:'Image',version:'1 → 2',installationId:null,impact:'检查任务',busy:false,checking:checking.value,onCancel:()=>events.push('cancel'),onConfirm:()=>events.push('confirm')})})
   try {
-    app.mount(root)
-    const dialog = find(body, node => node.tag === 'dialog')
-    assert.equal(dialog.open, true)
-    assert.match(dialog.textContent, /强制升级「Image MCP」？/)
-    assert.match(dialog.textContent, /从 v0\.2\.113 升级到 v0\.2\.116。/)
-    assert.match(dialog.textContent, /正在处理的任务可能中断/)
-    assert.match(dialog.textContent, /保留应用数据卷和已入库任务记录/)
-    assert.match(dialog.textContent, /我确认升级期间服务可能暂时中断/)
-    assert.equal(find(dialog, node => node.tag === 'ol').children.length, 2)
-    const submit = () => find(dialog, node => node.tag === 'button' && node.textContent === '强制升级')
-    const checkbox = find(dialog, node => node.tag === 'input' && node.props.type === 'checkbox')
-    assert.equal(submit().props.disabled, true)
-    submit().props.onClick()
-    assert.deepEqual(events, [], 'unacknowledged force never confirms')
-    checkbox.props.onChange({ target: { checked: true } }); await nextTick()
-    assert.equal(submit().props.disabled, false)
-    submit().props.onClick()
-    assert.deepEqual(events, ['confirm'])
-    checkbox.props.onChange({ target: { checked: false } }); await nextTick()
-    assert.equal(submit().props.disabled, true)
-    find(dialog, node => node.tag === 'button' && node.textContent === '取消').props.onClick()
-    assert.deepEqual(events, ['confirm', 'cancel'])
-  } finally { app.unmount() }
-  assert.equal(find(body, node => node.tag === 'dialog'), undefined)
+    app.mount(new Element('root'))
+    const submit = find(body,n=>n.tag==='button' && n.textContent==='确认更新')
+    assert.equal(submit.props.disabled,true)
+    find(body,n=>n.tag==='button' && n.textContent==='取消').props.onClick()
+    checking.value=false
+    await nextTick()
+    assert.equal(submit.props.disabled,false)
+    submit.props.onClick()
+    assert.deepEqual(events,['cancel','confirm'])
+  } finally {app.unmount()}
 })

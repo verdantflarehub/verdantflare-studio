@@ -65,7 +65,7 @@ func (s *Server) authenticateMCP(c *gin.Context) (project.Principal, bool) {
 		mcprpc.Reject(c.Writer, c.Request, empty, 401, -32000, "Authentication required")
 		return project.Principal{}, false
 	}
-	principal, admin, status := s.station.PrincipalWithAdmin(c.Request.Context(), token, id)
+	principal, admin, manage, status := s.station.MCPPrincipal(c.Request.Context(), token, id)
 	if status != 200 {
 		mcprpc.Reject(c.Writer, c.Request, empty, status, -32000, "Bearer identity verification failed")
 		return project.Principal{}, false
@@ -77,6 +77,7 @@ func (s *Server) authenticateMCP(c *gin.Context) (project.Principal, bool) {
 		return project.Principal{}, false
 	}
 	c.Set("verifiedStationToken", token)
+	c.Set("verifiedAppManager", manage)
 	c.Set("verifiedOrgAdmin", admin)
 	return principal, true
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useAppCenterStore } from './store'
+import { activityText } from './upgrade'
 import { observedTime } from './presentation'
 import { readUpdateLog, updateReason, type UpdateEntry } from './update-log'
 
@@ -51,6 +52,9 @@ onBeforeUnmount(() => { request.abort(); dialog.value?.close() })
             </strong>
             <time :datetime="entry.finishedAt">{{ observedTime(entry.finishedAt) }}</time>
           </div>
+          <p v-if="entry.preview">预检 · {{ activityText(entry.preview) }}</p>
+          <p v-if="entry.execution">替换前 · {{ activityText(entry.execution) }} {{ entry.execution.admission !== 'held' ? '未确认暂停接单。' : '' }}</p>
+          <p v-if="entry.preview">原任务恢复情况待核实。</p>
           <p class="versions">{{ entry.sourceVersion ? entry.sourceVersion + ' → ' : '目标版本 ' }}{{ entry.targetVersion }}</p>
           <p v-if="entry.result === 'failed'">{{ updateReason(entry) }}</p>
         </li>

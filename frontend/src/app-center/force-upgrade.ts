@@ -19,10 +19,10 @@ export function forceReasonText(reason: ForceReasonCode, detail = ''): string {
   const n = count(detail)
   switch (reason) {
     case 'FORCE_IN_PROCESS': return `仍有${quantity(n)}进程内工作（正在提交或写入结果），请等待完成后重试升级。`
-    case 'FORCE_UNVERIFIABLE': { const s = stage(detail); return `存在${quantity(n)}无法判明状态的记录${s ? `（阶段 ${s}）` : ''}，不可强制升级。` }
-    case 'FORCE_UNSUPPORTED': return '强制升级不适用于恢复或接管中的安装，升级未执行。'
-    case 'FORCE_BASIS_STALE': return '应用状态已变化或已有另一次强制升级，请刷新后重试。'
-    case 'INSTALLATION_BUSY': return `升级被在途任务阻止${n === null ? '' : `（${n} 笔）`}。可等待任务完成后重试升级；管理员也可强制升级，正在执行的任务可能中断。`
+    case 'FORCE_UNVERIFIABLE': { const s = stage(detail); return `存在${quantity(n)}无法判明状态的记录${s ? `（阶段 ${s}）` : ''}，本次更新未执行。` }
+    case 'FORCE_UNSUPPORTED': return '安装正在恢复或接管，更新未执行。'
+    case 'FORCE_BASIS_STALE': return '应用状态已变化，请刷新后重试。'
+    case 'INSTALLATION_BUSY': return `升级被在途任务阻止${n === null ? '' : `（${n} 笔）`}。可重新检查任务后更新。`
   }
 }
 
@@ -54,16 +54,6 @@ export function upgradeBlocked(card: AppCenterCard, stale: boolean): BlockedUpgr
     appVersion: card.candidateVersion ?? card.installedVersion ?? '版本待确认',
     inFlight: card.lastOperation?.message ? count(card.lastOperation.message) : null,
   }
-}
-
-export interface ForceUpgradeTarget { currentVersion: string; targetVersion: string }
-
-/** Core offers force upgrade on the upgrade action of any installed app with a released newer version (design 1.1, 2026-12-12). */
-export function forceUpgradeTarget(card: AppCenterCard, stale: boolean): ForceUpgradeTarget | null {
-  if (stale || card.state === 'processing' || !card.candidateVersion) return null
-  const upgradeAction = card.actions.find(item => item.kind === 'upgrade')
-  if (!upgradeAction?.options?.forceConfirmation) return null
-  return { currentVersion: card.installedVersion ?? '版本待确认', targetVersion: card.candidateVersion }
 }
 
 export const inFlightLabel = (value: number | null) => value === null ? '数量待确认' : `${value} 笔`

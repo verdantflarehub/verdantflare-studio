@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, toRaw, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useHostStore } from '../platform/hostStore'
 import { useNavigationStore } from '../platform/navigationStore'
@@ -7,14 +7,13 @@ import { registeredEntry, openRegisteredDashboard } from './navigation'
 import { useAppCenterStore } from './store'
 import { selectCards } from './controller'
 import { directoryLocation, directoryView } from './directory-route'
-import { actionButtonLabel, actionLabels, reasonLabel } from './labels'
+import { actionButtonLabel, reasonLabel } from './labels'
 import type { AppCenterCard } from './schema.generated'
 import AppCard from './AppCard.vue'
 import AppCommandConfirm from './AppCommandConfirm.vue'
-import AppForceUpgradeConfirm from './AppForceUpgradeConfirm.vue'
+import { activityText, previewUpgrade, type UpgradePreview } from './upgrade'
 import StoppedAppInterstitial from './StoppedAppInterstitial.vue'
 import { versionLabel } from './card-actions'
-import { forceUpgradeTarget, upgradeBlocked } from './force-upgrade'
 import { openIntentV2 } from './v2-client'
 import AppDashboardWorkspace from '../app-dashboard/AppDashboardWorkspace.vue'
 import { createDashboardWebClient } from '../app-dashboard/web-client'
@@ -82,14 +81,30 @@ const confirmation = ref<{
   impact: string
   originView: NoticeOriginView
   originAppId: string
+  preview?: UpgradePreview
   purgeDataAvailable?: boolean
 } | null>(null)
-const confirmationForceTarget = computed(() =>
-  confirmation.value?.kind === 'force_upgrade' ? forceUpgradeTarget(confirmation.value.card, false) : null,
-)
+async function checkUpgrade() {
+  const pending = confirmation.value
+  if (!pending) return
+  pending.preview = undefined
+  pending.impact = '正在检查此安装的在途任务…'
+  try {
+    const preview = await previewUpgrade(pending.card)
+    if (confirmation.value !== pending) return
+    pending.preview = preview
+    pending.impact = new Date(preview.activity.checkedAt).toLocaleString() + ' · ' + activityText(preview.activity)
+  } catch {
+    if (confirmation.value === pending) pending.impact = '无法核实安装、权限或目标版本。请取消并刷新应用列表后重试。'
+  }
+}
 async function confirmCommand(options?: { purgeData?: boolean }) {
   const pending = confirmation.value
   if (!pending) return
+  if (pending.kind === 'upgrade' && (!pending.preview || Date.parse(pending.preview.expiresAt) <= Date.now())) {
+    await checkUpgrade()
+    return
+  }
   confirmation.value = null
   const originToken = noticeScope.captureOrigin(pending.originView, pending.originAppId)
   if (pending.scope !== JSON.stringify(store.state.value?.scope) || !store.canExecute(pending.card.cardKey, pending.kind, pending.card.revision)) {
@@ -100,7 +115,7 @@ async function confirmCommand(options?: { purgeData?: boolean }) {
   noticeScope.applyAsyncOutcome(originToken, null)
   syncNoticesFromController()
   try {
-    await store.execute(pending.card, pending.kind, options)
+    await store.execute(pending.card, pending.kind, pending.preview ? { previewToken: pending.preview.previewToken } : options)
   } catch (error) {
     if (pending.scope !== JSON.stringify(store.state.value?.scope)) return
     const reason = reasonLabel(error instanceof Error ? error.message : 'APPCENTER_SUBMISSION_UNKNOWN')
@@ -308,7 +323,7 @@ async function perform(card: AppCenterCard, actionKind: string, originView: Noti
     await router.push({ query: { ...route.query, card: card.cardKey } }); return
   }
   if (actionKind === 'refresh') { await store.refresh(true); return }
-  const normalizedKind = actionKind === 'force_upgrade' ? 'upgrade' : actionKind === 'delete' ? 'remove' : actionKind
+  const normalizedKind = actionKind === 'delete' ? 'remove' : actionKind
   const action = card.actions.find(item => item.kind === normalizedKind)
   if (!action) return
 
@@ -363,21 +378,20 @@ async function perform(card: AppCenterCard, actionKind: string, originView: Noti
       stop: '将停止应用管理服务，相关业务可能暂时无法访问。此操作与关闭页面独立，不会批量停止工作实例；活动任务和依赖保护由服务端检查。',
       restart: '将重启应用管理服务，相关业务可能暂时中断。',
       remove: '将移除此应用安装。项目资料、历史任务和产物保留，模型清理独立进行。请先保存当前工作；活动任务和依赖保护由服务端检查。',
-      force_upgrade: '',
     }
-    const kind = actionKind === 'force_upgrade' ? 'force_upgrade' : normalizedKind
-    if (kind === 'force_upgrade' && !forceUpgradeTarget(card, store.state.stale)) return
+    const kind = normalizedKind
     if (confirmation.value || store.isSubmitting(card.cardKey)) return
     confirmation.value = {
-      card: structuredClone(card),
+      card: structuredClone(toRaw(card)),
       kind,
-      title: kind === 'force_upgrade' ? actionLabels.force_upgrade : actionButtonLabel(action, Boolean(upgradeBlocked(card, store.state.stale))),
+      title: actionButtonLabel(action),
       scope: JSON.stringify(store.state.value?.scope),
       impact: impacts[kind] ?? '',
       originView,
       originAppId: card.appId,
       purgeDataAvailable: normalizedKind === 'remove' ? Boolean(action.options?.purgeDataAvailable) : false,
     }
+    if (kind === 'upgrade') await checkUpgrade()
     return
   }
 
@@ -474,8 +488,7 @@ onBeforeUnmount(() => { store.setDetail(''); store.setVisible('directory', false
     <template #notice><AppRuntimeNotice :card="runtimeCard" @start="kind => runtimeCard && perform(runtimeCard, kind, 'runtime')" /></template>
   </LegacyWorkspace>
   <ComfyUIBookmarkWorkspace :target="legacy.comfyui" :return-location="returnLocation" />
-  <AppForceUpgradeConfirm v-if="confirmation?.kind === 'force_upgrade' && confirmationForceTarget" :name="confirmation.card.display.name" :current-version="confirmationForceTarget.currentVersion" :target-version="confirmationForceTarget.targetVersion" :busy="store.isSubmitting(confirmation.card.cardKey)" @confirm="confirmCommand()" @cancel="confirmation = null" />
-  <AppCommandConfirm v-else-if="confirmation" :title="confirmation.title" :name="confirmation.card.display.name" :version="confirmation.kind === 'install' ? confirmation.card.candidateVersion ?? '版本待确认' : confirmation.kind === 'upgrade' ? `${confirmation.card.installedVersion ?? '版本待确认'} → ${confirmation.card.candidateVersion ?? '版本待确认'}` : versionLabel(confirmation.card)" :installation-id="confirmation.card.openBinding?.installationId ?? null" :helm="null" :impact="confirmation.impact" :purge-data-available="confirmation.purgeDataAvailable" :busy="store.isSubmitting(confirmation.card.cardKey)" @confirm="confirmCommand" @cancel="confirmation = null" />
+  <AppCommandConfirm v-if="confirmation" :checking="confirmation.kind === 'upgrade' && !confirmation.preview" :title="confirmation.title" :name="confirmation.card.display.name" :version="confirmation.kind === 'install' ? confirmation.card.candidateVersion ?? '版本待确认' : confirmation.kind === 'upgrade' ? `${confirmation.card.installedVersion ?? '版本待确认'} → ${confirmation.card.candidateVersion ?? '版本待确认'}` : versionLabel(confirmation.card)" :installation-id="confirmation.preview?.installationId ?? confirmation.card.openBinding?.installationId ?? null" :helm="null" :impact="confirmation.impact" :purge-data-available="confirmation.purgeDataAvailable" :busy="store.isSubmitting(confirmation.card.cardKey)" @confirm="confirmCommand" @cancel="confirmation = null" />
 </template>
 
 <style scoped>

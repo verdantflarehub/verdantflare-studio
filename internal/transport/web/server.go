@@ -40,6 +40,7 @@ type mcpAuthEntry struct {
 
 type Server struct {
 	databaseAccess  databaseProvider
+	upgrades        upgradeProvider
 	station         *application.Station
 	origin          string
 	secure          bool

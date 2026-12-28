@@ -46,6 +46,9 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		if actor != nil {
 			return mcp.SiteTools(tools)
 		}
+		if s.upgrades != nil && c.GetBool("verifiedAppManager") && c.GetString("verifiedStationToken") != "" {
+			tools = append(tools, upgradeTool())
+		}
 		return tools
 	}
 	modern, valid := mcp.DirectoryVersion(c.Request.Header.Values(mcp.DirectoryHeader))
@@ -116,6 +119,9 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		var expectation map[string]any
 		if standard && (name == mcp.DiscoverTools || name == mcp.InvokeTool) {
 			catalog := mcp.SiteTools(directoryTools())
+			if actor == nil && s.upgrades != nil && c.GetBool("verifiedAppManager") && c.GetString("verifiedStationToken") != "" {
+				catalog = append(catalog, upgradeTool())
+			}
 			if name == mcp.DiscoverTools {
 				result, err := mcp.DiscoverCatalog(mcp.BusinessDirectory(mcp.WithDirectorMarker(catalog), modern), args, lite && actor != nil)
 				if err != nil {
@@ -202,6 +208,15 @@ func (s *Server) mcpHandler(c *gin.Context) {
 		defer func() { usage.Record(c.Request.Context(), principal, name, c.Writer.Status()) }()
 		if mcp.IsShotFallback(name, args) {
 			mcprpc.Reject(c.Writer, c.Request, request, 400, -32602, "Reserved shot key: use video.production_shoot for the original attempt. Do not change the key or use reference fallback.")
+			return
+		}
+		if name == upgradeName {
+			if actor != nil || s.upgrades == nil || !c.GetBool("verifiedAppManager") || c.GetString("verifiedStationToken") == "" {
+				mcprpc.Reject(c.Writer, c.Request, request, 403, -32602, "Station management permission required")
+				return
+			}
+			result := callUpgrade(c.Request.Context(), s.upgrades, c.GetString("verifiedStationToken"), raw)
+			mcprpc.Result(c.Writer, request, result)
 			return
 		}
 		if name == databaseRepairTool && s.databaseAccess != nil {

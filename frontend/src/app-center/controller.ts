@@ -121,7 +121,7 @@ export function createAppCenterController(transport: AppCenterTransport, now = D
     if (suspended || !state.value || state.status === 'error') return false
     const card = state.value.items.find(c => c.cardKey === cardKey)
     if (!card) return false
-    const normalizedKind = actionKind === 'force_upgrade' ? 'upgrade' : actionKind
+    const normalizedKind = actionKind
     if (expectedRevision) {
       const matches = normalizedKind === 'open'
         ? (card.openBinding?.bindingRevision === expectedRevision || card.revision === expectedRevision)

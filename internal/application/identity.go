@@ -43,11 +43,20 @@ func (s *Station) Principal(ctx context.Context, token, requestID string) (proje
 
 // PrincipalWithAdmin revalidates the Core session and reports whether the verified identity holds the org admin role.
 func (s *Station) PrincipalWithAdmin(ctx context.Context, token, requestID string) (project.Principal, bool, int) {
+	principal, admin, _, status := s.MCPPrincipal(ctx, token, requestID)
+	return principal, admin, status
+}
+
+// MCPPrincipal reports the actual Station permissions without projecting
+// an organization role into an application management grant.
+func (s *Station) MCPPrincipal(ctx context.Context, token, requestID string) (project.Principal, bool, bool, int) {
 	identity, status := s.verifiedIdentity(ctx, token, requestID)
 	if status != 200 {
-		return project.Principal{}, false, status
+		return project.Principal{}, false, false, status
 	}
-	return project.Principal{OrganizationID: identity.OrganizationID, SubjectID: identity.UserID, RequestID: requestID}, slices.Contains(identity.Roles, "admin"), 200
+	admin := slices.Contains(identity.Roles, "admin")
+	manage := admin && slices.Contains(identity.Scopes, "app:read") && slices.Contains(identity.Scopes, "app:manage")
+	return project.Principal{OrganizationID: identity.OrganizationID, SubjectID: identity.UserID, RequestID: requestID}, admin, manage, 200
 }
 
 // DashboardActor retains the Station and authorization lifetime that a Project

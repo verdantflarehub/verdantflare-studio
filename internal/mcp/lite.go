@@ -75,6 +75,9 @@ func Discover(tools []ToolDefinition, args map[string]any) (any, error) {
 	return DiscoverCatalog(tools, args, false)
 }
 
+// Station management tools are injected only into a verified Station directory.
+// They are never part of the vf:mcp site OAuth scope.
+func discoverable(name string) bool { return name == "appcenter.upgrade" || siteBusinessTool(name) }
 func DiscoverCatalog(tools []ToolDefinition, args map[string]any, siteReview bool) (any, error) {
 	f := liteFilter{Limit: 20}
 	for k, v := range args {
@@ -129,7 +132,7 @@ func DiscoverCatalog(tools []ToolDefinition, args map[string]any, siteReview boo
 	for _, t := range tools {
 		domain, _, _ := strings.Cut(t.Name, ".")
 		canonical := registeredBusinessName(t.Name)
-		if !siteBusinessTool(canonical) || !fixedBusinessDefinition(t) || f.Domain != "" && domain != f.Domain || f.Name != "" && t.Name != f.Name {
+		if !discoverable(canonical) || !fixedBusinessDefinition(t) || f.Domain != "" && domain != f.Domain || f.Name != "" && t.Name != f.Name {
 			continue
 		}
 		if hint := media[canonical]; hint != "" {
@@ -234,7 +237,7 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 	name = ResolveMusicName(name, tools)
 	name = ResolveBusinessName(name, tools)
 	inner, ok := args["arguments"].(map[string]any)
-	if _, nested := inner[DirectorExpectation]; !ok || inner == nil || nested || !siteBusinessTool(name) || len(name) > 160 {
+	if _, nested := inner[DirectorExpectation]; !ok || inner == nil || nested || !discoverable(name) || len(name) > 160 {
 		return "", nil, nil, errLite
 	}
 	var selected ToolDefinition

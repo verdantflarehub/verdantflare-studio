@@ -89,12 +89,12 @@ const installRestriction = computed(() => props.card.state === 'not_installed' &
       <span class="status" :class="{ running: card.state === 'running' }"><i class="dot" :class="{ on: card.state === 'running' }" />{{ statusText }}</span>
       <span v-if="submitting" role="status">提交中…</span>
       <div v-else ref="root" class="card-actions">
-        <button v-for="inline in inlineActions" :key="inline.kind" class="btn upgrade-btn" :disabled="!inline.enabled" :title="reasonLabel(inline.reasonCode)" @click="emit('action', card, inline.kind)">{{ actionButtonLabel(inline) }}</button>
+        <button v-for="inline in inlineActions" :key="inline.kind" class="btn upgrade-btn" :disabled="stale || !inline.enabled" :title="reasonLabel(inline.reasonCode)" @click="emit('action', card, inline.kind)">{{ actionButtonLabel(inline) }}</button>
         <button v-if="primary" class="btn" :disabled="disabled" :title="hint" @click="emit('action', card, primary.kind)">{{ actionButtonLabel(primary) }}</button>
         <button v-if="hasMenu" ref="trigger" class="btn menu-trigger" :aria-label="`${card.display.name} 管理操作`" aria-haspopup="menu" :aria-expanded="menuOpen" :aria-controls="menuId" @click="menuOpen ? close(true) : open()" @keydown.down.prevent="open()" @keydown.up.prevent="open(true)" @keydown.esc.prevent="close(true)">▾</button>
         <div v-if="menuOpen && hasMenu" :id="menuId" ref="menu" class="management-menu" role="menu" :aria-label="`${card.display.name} 管理操作`" @keydown="menuKey">
           <button v-if="canLog" role="menuitem" aria-haspopup="dialog" @click="showLog">日志</button>
-          <button v-for="item in management" :key="item.kind" role="menuitem" :class="{ danger: item.kind === 'force_upgrade' || item.kind === 'remove' }" :aria-disabled="!item.enabled" :title="item.reason" @click="manage(item)"><span>{{ item.label }}</span><small v-if="!item.enabled">{{ item.reason }}</small></button>
+          <button v-for="item in management" :key="item.kind" role="menuitem" :class="{ danger: item.kind === 'remove' }" :aria-disabled="!item.enabled" :title="item.reason" @click="manage(item)"><span>{{ item.label }}</span><small v-if="!item.enabled">{{ item.reason }}</small></button>
         </div>
       </div>
     </div>

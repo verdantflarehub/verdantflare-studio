@@ -626,7 +626,7 @@ test('D1 & template guard: AppCenterPage never passes directoryMessage into AppD
   const cardSource = readFileSync(new URL('../src/app-center/AppCard.vue', import.meta.url), 'utf8')
   const workspaceBlock = pageSource.split('<AppDashboardWorkspace')[1]?.split('</AppDashboardWorkspace>')[0] ?? ''
   assert.ok(!workspaceBlock.includes('directoryMessage'), 'directoryMessage must not be passed to AppDashboardWorkspace #notice')
-  assert.ok(pageSource.includes('AppForceUpgradeConfirm'), 'force_upgrade confirmation dialog flow must remain intact')
+  assert.ok(pageSource.includes('previewUpgrade') && !pageSource.includes('AppForceUpgradeConfirm'), 'one upgrade confirmation with preflight')
   assert.ok(pageSource.includes('aria-label="关闭提示"'), 'directoryMessage banner must expose a manual close button')
   for (const src of [pageSource, cardSource]) {
     assert.doesNotMatch(src, /\bpods?\b|副本数|容器数/i)

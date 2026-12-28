@@ -12,7 +12,6 @@ export const actionLabels: Record<string, string> = {
   remove: '移除',
   delete: '移除',
   progress: '查看进度',
-  force_upgrade: '强制升级…',
 }
 
 export function actionButtonLabel(action: { kind: string; variant?: string }, blocked = false): string {
@@ -81,7 +80,7 @@ export const reasonLabels: Record<string, string> = {
   APPCENTER_SUBMISSION_UNKNOWN: '尚无法确认提交结果，请刷新查看应用状态，避免重复提交。',
   CONFLICT: '请求与已有操作冲突，请检查原操作和应用状态。',
   RELEASE_UNVERIFIED: '此版本尚未完成发行校验。',
-  FORCE_BASIS_STALE: '应用状态已变化或已有另一次强制升级，请刷新后重试。',
+  FORCE_BASIS_STALE: '应用状态已变化，请刷新后重试。',
   INVALID_LEGACY_ROUTE: '旧入口地址无效，请从应用中心重新打开',
   LEGACY_ENTRY_AMBIGUOUS: '无法唯一确定此入口对应的应用，请从卡片打开',
   LEGACY_BACKEND_CHANGED: '应用部署或入口配置已变化，请刷新后重试',

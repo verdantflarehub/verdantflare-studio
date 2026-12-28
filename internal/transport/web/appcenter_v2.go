@@ -80,7 +80,7 @@ func (s *Server) serveAppCenterV2(c *gin.Context, token string, service AppCente
 		out := provider.RefreshV2(req.Context(), token)
 		writeV2JSON(c, out, fail)
 		return
-	case "/studio/appcenter/v2/commands", "/studio/appcenter/v2/open":
+	case "/studio/appcenter/v2/upgrade-preview", "/studio/appcenter/v2/upgrade-status", "/studio/appcenter/v2/commands", "/studio/appcenter/v2/open":
 		kind, _, err := mime.ParseMediaType(req.Header.Get("Content-Type"))
 		if err != nil || kind != "application/json" || req.Body == nil {
 			fail(400, "INVALID_APPCENTER_REQUEST")
@@ -92,7 +92,16 @@ func (s *Server) serveAppCenterV2(c *gin.Context, token string, service AppCente
 			return
 		}
 		var out application.Result
-		if req.URL.Path == "/studio/appcenter/v2/open" {
+		if req.URL.Path == "/studio/appcenter/v2/upgrade-preview" || req.URL.Path == "/studio/appcenter/v2/upgrade-status" {
+			upgrade, ok := service.(interface {
+				UpgradeV2(context.Context, string, string, []byte) application.Result
+			})
+			if !ok {
+				fail(503, "APPCENTER_DEPENDENCY_UNAVAILABLE")
+				return
+			}
+			out = upgrade.UpgradeV2(req.Context(), token, strings.TrimPrefix(req.URL.Path, "/studio/appcenter/v2/upgrade-"), raw)
+		} else if req.URL.Path == "/studio/appcenter/v2/open" {
 			opener, ok := service.(interface {
 				OpenV2(context.Context, string, []byte) application.Result
 			})

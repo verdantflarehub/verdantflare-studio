@@ -5,7 +5,6 @@ import AppNavigationPreferences from '../components/AppNavigationPreferences.vue
 import { actionButtonLabel, actionLabels, displayStatusLabel, factLabel, reasonLabel } from './labels'
 import { publisherLabel, observedTime, resourceLabel } from './presentation'
 import { computed } from 'vue'
-import { forceUpgradeTarget, inFlightLabel, upgradeBlocked } from './force-upgrade'
 import { openIntentV2 } from './v2-client'
 import { useNavigationStore } from '../platform/navigationStore'
 
@@ -17,11 +16,6 @@ const hasNavigation = computed(() =>
   && navigation.entries.some(entry => entry.installationId === props.card.openBinding?.installationId && entry.appId === props.card.appId),
 )
 const emit = defineEmits<{ back: []; action: [card: AppCenterCard, kind: string]; refreshOperation: [] }>()
-const blocked = computed(() => upgradeBlocked(props.card, props.stale))
-const retryAction = computed(() => props.card.actions.find(action => action.kind === 'upgrade'))
-const forceAvailable = computed(() => Boolean(forceUpgradeTarget(props.card, false)))
-const rowActions = computed(() => props.card.actions.filter(item => !(blocked.value && item.kind === 'upgrade')))
-
 function actionDisabled(action: V2CommonAction) {
   if (props.submitting || !action.enabled || props.stale) return true
   if (action.kind === 'open') return openIntentV2(props.card, props.stale) === 'unavailable'
@@ -60,12 +54,9 @@ const entryStatusLabel = computed(() => {
       <div class="detail-title"><AppIcon :icon-ref="card.display.iconRef" /><div><h2>{{ card.display.name }}</h2><p class="muted">{{ publisherLabel(card.display.publisherId) }} · {{ groupLabel }}</p></div></div>
       <p class="detail-description">{{ card.display.description || '应用说明待补充' }}</p>
       <p class="detail-state">{{ submitting ? '提交中…' : stale ? '信息已过期 · 请刷新' : displayStatusLabel(card.state) }}<span v-if="card.state === 'abnormal' && card.stateMessage"> · {{ card.stateMessage }}</span></p>
-      <div class="action-row"><span v-for="action in rowActions" :key="action.kind" class="detail-action" :tabindex="actionTip(action) ? 0 : undefined">
-        <button class="btn" :disabled="actionDisabled(action)" @click="emit('action', card, action.kind)">{{ actionButtonLabel(action, Boolean(blocked)) }}</button>
+      <div class="action-row"><span v-for="action in card.actions" :key="action.kind" class="detail-action" :tabindex="actionTip(action) ? 0 : undefined">
+        <button class="btn" :disabled="actionDisabled(action)" @click="emit('action', card, action.kind)">{{ actionButtonLabel(action) }}</button>
         <span v-if="actionTip(action)" class="action-tip" role="tooltip">{{ actionTip(action) }}</span>
-      </span><span v-if="forceAvailable && retryAction && !blocked" class="detail-action" :tabindex="actionTip(retryAction) ? 0 : undefined">
-        <button class="btn danger" :disabled="actionDisabled(retryAction)" @click="emit('action', card, 'force_upgrade')">{{ actionLabels.force_upgrade }}</button>
-        <span v-if="actionTip(retryAction)" class="action-tip" role="tooltip">{{ actionTip(retryAction) }}</span>
       </span></div>
     </header>
     <slot />
@@ -89,17 +80,6 @@ const entryStatusLabel = computed(() => {
       <section class="panel detail-section"><h3>声明能力</h3><ul v-if="card.display.capabilities?.length" class="detail-tags"><li v-for="capability in card.display.capabilities" :key="capability">{{ capability }}</li></ul><p v-else class="muted">{{ card.display.capabilities ? '未声明能力' : '能力资料待补充' }}</p><p class="muted detail-note">实际可用能力取决于服务状态与当前权限。</p></section>
       <section class="panel detail-section"><h3>管理服务声明资源</h3><dl v-if="card.display.resourceTags.length"><template v-for="tag in card.display.resourceTags" :key="tag.kind"><dt>{{ resourceLabel(tag.kind) }}</dt><dd>{{ tag.value }} {{ tag.unit }}</dd></template></dl><p v-else class="muted">未提供资源声明</p><p class="muted detail-note">实例的计算需求与实际占用由应用展示。</p></section>
       <section class="panel detail-section"><h3>最近操作</h3>
-        <section v-if="blocked" class="op-blocked" aria-label="升级被在途任务阻止">
-          <p class="op-warn">升级到 v{{ blocked.appVersion }} 被在途任务阻止</p>
-          <dl><dt>失败时间</dt><dd>{{ observedTime(blocked.failedAt) }}</dd><dt>原因码</dt><dd><code>INSTALLATION_BUSY</code></dd>
-            <dt>在途记录</dt><dd>{{ inFlightLabel(blocked.inFlight) }}</dd><dt>操作编号</dt><dd>{{ blocked.forceBasisOperationId }}</dd></dl>
-          <p class="muted">可等待任务完成后重试升级；强制升级可能中断正在执行的任务。</p>
-          <div class="op-actions">
-            <button v-if="retryAction" class="btn" :disabled="actionDisabled(retryAction)" :title="actionTip(retryAction)" @click="emit('action', card, 'upgrade')">重试升级</button>
-            <button v-if="forceAvailable && retryAction" class="btn danger" :disabled="actionDisabled(retryAction)" :title="actionTip(retryAction)" @click="emit('action', card, 'force_upgrade')">{{ actionLabels.force_upgrade }}</button>
-            <span v-else class="muted">强制升级需要应用管理权限</span>
-          </div>
-        </section>
         <div v-if="card.state === 'processing' && card.progress" class="operation-status">
           <dl>
             <dt>当前动作</dt><dd>{{ factLabel(card.progress.verb) }}</dd>

@@ -94,3 +94,10 @@ func (a *AppCenter) DatabaseAccess(ctx context.Context, token string, body []byt
 	}
 	return a.proxyV2JSON(ctx, http.MethodPost, "/appcenter/v2/database-repair", token, body)
 }
+
+func (a *AppCenter) UpgradeV2(ctx context.Context, token, phase string, body []byte) Result {
+	if phase != "preview" && phase != "status" {
+		return appCenterError(400, "INVALID_ARGUMENT", ID())
+	}
+	return a.proxyV2JSON(ctx, http.MethodPost, "/appcenter/v2/upgrade-"+phase, token, body)
+}

@@ -1,3 +1,4 @@
+import { upgradeStatus } from './upgrade'
 import { defineStore } from 'pinia'
 import { onScopeDispose, shallowReactive, shallowRef, watch } from 'vue'
 import { useHostStore } from '../platform/hostStore'
@@ -43,9 +44,9 @@ export const useAppCenterStore = defineStore('appcenter', () => {
   const submissions = shallowReactive(new Map<string, string>())
   const isSubmitting = (cardKey: string) => submissions.has(cardKey)
 
-  async function execute(card: AppCenterCard, actionInput: string, options?: { purgeData?: boolean; force?: boolean }) {
-    const isForceUpgrade = actionInput === 'force_upgrade'
-    const normalized = (isForceUpgrade ? 'upgrade' : actionInput === 'delete' ? 'remove' : actionInput) as V2CommonLifecycleAction
+  async function execute(card: AppCenterCard, actionInput: string, options?: { purgeData?: boolean; previewToken?: string }) {
+    if (actionInput === 'upgrade' && !options?.previewToken) throw new AppCenterError(409, 'STALE_REVISION')
+    const normalized = (actionInput === 'delete' ? 'remove' : actionInput) as V2CommonLifecycleAction
     if (!LIFECYCLE_ACTIONS.has(normalized)) throw new AppCenterError(400, 'ACTION_UNSUPPORTED')
     if (isSubmitting(card.cardKey)) throw new AppCenterError(409, 'OPERATION_IN_PROGRESS')
     if (!controller.canExecute(card.cardKey, normalized, card.revision)) {
@@ -61,8 +62,8 @@ export const useAppCenterStore = defineStore('appcenter', () => {
     }
     const reqOptions = normalized === 'remove' && options?.purgeData !== undefined
       ? { purgeData: options.purgeData }
-      : normalized === 'upgrade' && (isForceUpgrade || options?.force !== undefined)
-        ? { force: isForceUpgrade ? true : Boolean(options?.force) }
+      : normalized === 'upgrade'
+        ? { previewToken: options?.previewToken }
         : undefined
     const req: V2CommandRequest = {
       schemaVersion: 2,
@@ -80,11 +81,29 @@ export const useAppCenterStore = defineStore('appcenter', () => {
       // Bound the acknowledgement wait. A timeout does not cancel the server operation.
       const signal = AbortSignal.timeout(30_000)
       let unknown = false
+      const key = normalized === 'upgrade' ? 'vf.upgrade.' + JSON.stringify([state.value.value?.scope, card.cardKey, targetVersion]) : ''
+      const original = key && sessionStorage.getItem(key)
+      if (original) {
+        const op = await upgradeStatus(original, card.appId, targetVersion!).catch(() => null)
+        if (!op) throw new AppCenterError(504, 'APPCENTER_SUBMISSION_UNKNOWN')
+        if (op.status === 'failed' || op.status === 'succeeded') sessionStorage.removeItem(key)
+        await sharedRefresh.refreshLatest()
+        return
+      }
+      if (key) sessionStorage.setItem(key, req.idempotencyKey)
       try {
         await baseTransport.submitCommand!(req, signal)
+        if (key) sessionStorage.removeItem(key)
       } catch (error) {
-        if (!signal.aborted && error instanceof AppCenterError && error.code !== 'APPCENTER_SUBMISSION_UNKNOWN') throw error
+        if (!signal.aborted && error instanceof AppCenterError && error.code !== 'APPCENTER_SUBMISSION_UNKNOWN' && error.status < 500) {
+          if (key) sessionStorage.removeItem(key)
+          throw error
+        }
         unknown = true
+        if (key && await upgradeStatus(req.idempotencyKey, card.appId, targetVersion!).catch(() => null)) {
+          sessionStorage.removeItem(key)
+          unknown = false
+        }
       }
       if (submissions.get(card.cardKey) !== req.requestId) return
       await sharedRefresh.refreshLatest()

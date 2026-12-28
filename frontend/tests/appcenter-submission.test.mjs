@@ -15,7 +15,11 @@ async function fixture() {
   }
   const requests = [], notices = [], commandState = ref({ preparing: false })
   const confirmation = ref(null)
+  const saved = new Map()
   const deps = {
+    state: ref({ value: { scope: {} } }),
+    sessionStorage: { getItem: k=>saved.get(k), setItem: (k,v)=>saved.set(k,v), removeItem:k=>saved.delete(k) },
+    upgradeStatus: async () => null,
     confirmation, commandState, shallowReactive, AppCenterError,
     controller: { canExecute: () => true },
     createInMemoryIdempotencyKey: () => crypto.randomUUID(),
@@ -37,7 +41,7 @@ async function fixture() {
     return { store, confirmCommand }
   `)
   function select(key) {
-    confirmation.value = { kind: 'upgrade', scope: '{}', card: {
+    confirmation.value = { kind: 'upgrade', preview: {previewToken:'test', expiresAt:new Date(Date.now()+60000).toISOString()}, scope: '{}', card: {
       cardKey: key, display: { name: key }, revision: '1', candidateVersion: '0.1.24',
     } }
   }
@@ -52,7 +56,7 @@ test('slow upgrade releases modal immediately and only locks its own card', asyn
   assert.equal(confirmation.value, null)
   assert.equal(store.isSubmitting('APIMart'), true)
   await confirmCommand()
-  await assert.rejects(store.execute(card, 'upgrade'), /OPERATION_IN_PROGRESS/)
+  await assert.rejects(store.execute(card, 'upgrade', {previewToken:'test'}), /OPERATION_IN_PROGRESS/)
   assert.equal(requests.length, 1)
   select('B')
   const second = confirmCommand()
@@ -79,4 +83,7 @@ test('lost acknowledgement releases the card without automatically resubmitting'
   assert.equal(requests.length, 1)
   assert.equal(store.isSubmitting('APIMart'), false)
   assert.equal(notices.at(-1), 'APIMart：APPCENTER_SUBMISSION_UNKNOWN')
+  select('APIMart')
+  await confirmCommand()
+  assert.equal(requests.length, 1, 'unverified operation must only be queried')
 })

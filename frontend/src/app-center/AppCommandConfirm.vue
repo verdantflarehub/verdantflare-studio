@@ -9,6 +9,7 @@ defineProps<{
   helm?: CommonHelm | null
   impact: string
   purgeDataAvailable?: boolean
+  checking?: boolean
   busy: boolean
 }>()
 const emit = defineEmits<{ confirm: [options?: { purgeData?: boolean }]; cancel: [] }>()
@@ -31,12 +32,12 @@ onBeforeUnmount(() => dialog.value?.close())
         <dt>Namespace / Release</dt><dd><code>{{ helm.targetNamespace }} / {{ helm.releaseName }}</code></dd>
         <dt>Values 来源</dt><dd><code>{{ helm.valuesSource }}</code></dd>
       </dl>
-      <p id="app-command-impact">{{ impact }}</p>
+      <p id="app-command-impact" aria-live="polite">{{ impact }}</p>
       <label v-if="purgeDataAvailable" class="purge-ack">
         <input type="checkbox" :checked="purgeData" :disabled="busy" @change="purgeData = ($event.target as HTMLInputElement).checked" />
         <span>同时清除该应用的数据库 Schema 与持久化配置（不可恢复）</span>
       </label>
-      <div class="confirm-actions"><button class="btn ghost" autofocus :disabled="busy" @click="emit('cancel')">取消</button><button class="btn" :class="{ danger: purgeData }" :disabled="busy" @click="emit('confirm', purgeDataAvailable ? { purgeData } : undefined)">{{ busy ? '提交中…' : `确认${title}` }}</button></div>
+      <div class="confirm-actions"><button class="btn ghost" autofocus :disabled="busy" @click="emit('cancel')">取消</button><button class="btn" :class="{ danger: purgeData }" :disabled="busy || checking" @click="emit('confirm', purgeDataAvailable ? { purgeData } : undefined)">{{ busy ? '提交中…' : `确认${title}` }}</button></div>
     </dialog>
   </Teleport>
 </template>

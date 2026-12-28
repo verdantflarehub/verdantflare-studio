@@ -2,7 +2,10 @@ import { reasonLabel } from './labels.ts'
 import { forceReasonCodes, forceReasonText } from './force-upgrade.ts'
 
 type Scope = { stationId: string; organizationId: string; userId: string }
+import type { Activity } from './upgrade'
 export interface UpdateEntry {
+  preview?: Activity
+  execution?: Activity
   finishedAt: string
   sourceVersion: string
   targetVersion: string
