@@ -171,7 +171,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     })
     return { director: result.director, tasks }
   }
-  let referenceVersion: string | undefined
+  let referenceVersion: string | undefined, guideVersion: string | undefined
   if (write) {
     const board = record(record(manifest.extensions)['studio.workbench'])
     const row = record(board[String(object)])
@@ -188,6 +188,19 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     const prompt = currentPrompt(frame ? 'image' : String(manifest.category), row)
     if ((medium === 'music' ? input.style : input.prompt) !== prompt) return denied()
     if (medium === 'music' && input.lyrics !== record(row.lyrics).value) return denied()
+    if (frame && row.guide) {
+      const guide = record(row.guide)
+      if (guide.value !== '') {
+        const file = Array.isArray(manifest.files) && manifest.files.map(record).find(f => f.file_id === guide.value)
+        if (!file || guide.human !== true || !id.test(String(guide.version)) ||
+            guide.version !== record(row.reference).version || guide.version !== record(row.prompt).version ||
+            guide.version !== record(row.source).version || typeof file.path !== 'string' ||
+            file.path.startsWith('workbench/candidate/') || !/[.](png|jpe?g|webp)$/i.test(file.path) ||
+            typeof guide.file_version !== 'string' || !id.test(guide.file_version) ||
+            record(file.content_ref).version_id !== guide.file_version) return denied()
+        guideVersion = guide.file_version
+      }
+    }
     if (row.reference) {
       const reference = record(row.reference)
       if (reference.value) {
@@ -331,7 +344,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
         context,
         space,
         call,
-        project: { id: project, object, referenceVersion },
+        project: { id: project, object, referenceVersion, guideVersion },
         pick: async () => denied(),
         catalog: (kind) => readCreationCatalog(kind, list, call, true, true),
       })

@@ -398,7 +398,7 @@ test('a long human decision is never dropped or truncated to request a director 
   assert.equal(queries.length, 1)
 })
 
-for (const edit of [true, false]) test('drama frame binds the saved reference to ' + (edit ? 'image.edit' : 'image.create'), async () => {
+for (const guide of [true,false]) for (const edit of [true, false]) test('drama frame '+(guide?'with a guide ':'')+'binds the saved reference to ' + (edit ? 'image.edit' : 'image.create'), async () => {
   const { host, manifest, run, calls, opened } = setup('image')
   const object = 'frame/E2/S1/SH003'
   manifest.category = 'ai_short_drama'
@@ -411,18 +411,25 @@ for (const edit of [true, false]) test('drama frame binds the saved reference to
     source: { value:revisionId, human:true }, prompt:{value:'改风灯', human:true},
     reference:{ value:revisionId, file_version:intentId, human:true },
   }
+  const version = '01900000-0000-7000-8000-000000000049'
+  if (guide) {
+    for(const field of Object.values(row))field.version=revisionId
+    row.guide={value:version,file_version:version,version:revisionId,human:true}
+    manifest.files.push({file_id:version,path:'guide.webp',content_ref:{version_id:version}})
+  }
+  let maximum=1
   const list = host.list, call = host.call
   const string = {type:'string'}
   host.list = async () => [...(await list()).map(t => {
     if (t.name==='image.create') t.inputSchema.properties.reference_artifact_ids = {type:'array'}
     return t
-  }), {name:'image.edit',inputSchema:{properties:{engine:string,model:string,source_artifact_id:string,
+  }), {name:'image.edit',inputSchema:{properties:{engine:string,model:string,source_artifact_id:string,reference_artifact_ids:{type:'array'},
     prompt:string,project_id:string,idempotency_key:string}}}]
   const sent = []
   host.call = async (...args) => {
     const result = await call(...args)
     if (args[0]==='image.capabilities') Object.assign(result.engines[0], {
-      modes:edit?['generate','edit']:['generate'],max_reference_images:1,accepts_reference_artifacts:true,
+      modes:edit?['generate','edit']:['generate'],max_reference_images:maximum,accepts_reference_artifacts:true,
     })
     if (['image.edit','image.create'].includes(args[0])) sent.push(args)
     return result
@@ -442,13 +449,24 @@ for (const edit of [true, false]) test('drama frame binds the saved reference to
   opened.production_phase = 'shooting'
   assert.equal((await run(submit)).status,'not_sent')
   delete opened.production_phase
+  if (guide) {
+    assert.equal((await run(submit)).status,'not_sent')
+    maximum=2
+    submit.revision=(await run({object,action:"catalog"}))[0].revision
+    for(const patch of [{file_version:intentId},{human:false},{version:intentId}]) {
+      const saved=row.guide
+      row.guide={...saved,...patch}
+      assert.equal((await run(submit)).status,'not_sent')
+      row.guide=saved
+    }
+  }
   if (!edit) assert.equal((await run({...submit,edit:true})).status,'not_sent')
   assert.equal((await run(submit)).status,'running')
   assert.equal(sent.length,1)
   assert.equal(sent[0][0],edit?'image.edit':'image.create')
   const body=sent[0][1]
   assert.equal(body.source_artifact_id,edit?'vfa1_'+intentId:undefined)
-  assert.deepEqual(body.reference_artifact_ids,edit?undefined:['vfa1_'+intentId])
+  assert.deepEqual(body.reference_artifact_ids,guide?[...(edit?[]:['vfa1_'+intentId]),'vfa1_'+version]:edit?undefined:['vfa1_'+intentId])
   assert.equal((await run({object,action:'status',intentId})).status,'running')
   assert.equal(sent.length,1)
   assert.ok(!calls.includes('video.create'))
