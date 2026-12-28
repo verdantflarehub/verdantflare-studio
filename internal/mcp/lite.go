@@ -125,7 +125,8 @@ func DiscoverCatalog(tools []ToolDefinition, args map[string]any, siteReview boo
 			"project.production_read": "自然镜头查当版和归档回执。",
 			"artifact.read":           "仅按项目修订读取固定正文。",
 			"video.status":            "单镜按原号查状态。",
-			"video.result":            "核对同任务固定输出。"}
+			"video.result":            "核对同任务固定输出。",
+			"video.inspect_result":    inspectionHint}
 	case "基础剪辑", "短剧剪辑", "多镜剪辑", "剪辑", "拼接":
 		if basicCut {
 			cutQuery = true
@@ -273,7 +274,7 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 	if selected.Name == "" {
 		return "", nil, nil, errLite
 	}
-	if !validPreflightProject(selected, inner, "") {
+	if !validVideoProject(selected, inner, "") {
 		return "", nil, nil, ErrInvalidMediaArguments
 	}
 	if !BudgetTargetVisible(tools, name, inner) {
