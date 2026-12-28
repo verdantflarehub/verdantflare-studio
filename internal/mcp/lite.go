@@ -10,7 +10,7 @@ import (
 
 // Only returned by an explicit director lookup. The method itself stays
 // in Project, scoped to the authorized project and current revision.
-const filmCommission = `仅限用户明确委托电影导演。先用 project.production_read 取当前修订。` + filmRepairHint + `新作出图前调用 project.skill_guide，带 project_id、revision、role=director-film、stage=story，problem 写本镜具体难点。景物按可见变化问“本场想让观众看懂的变化、所选方法和保留项”，切镜问“触发剪点的可见或可听事件和两侧各自的源位置”，人物戏按实际行动问。核对 matched、角色和 method 正文。缺少例证前提就拒用，按原意最多换问一次。新作用 stage=plan 传用户原话，不传 role，按需取专员方法和工艺建议。导演审核剧本、备料和分镜，每镜只用一份稿。仅横版 4–15 秒连续自然单镜再查“自然单镜”，保留指定时长。切镜须能交付一条成片，不能以连续动作代替。缺方法或路线时说明缺口，不降级、不要求安装。严格按已有预检和批准投送，归档后交播放链接。`
+const filmCommission = `仅限用户明确委托电影导演。先用 project.production_read 取当前修订。` + filmRepairHint + `新作出图前调用 project.skill_guide，带 project_id、revision、role=director-film、stage=story，problem 写本镜具体难点。景物按可见变化问“本场想让观众看懂的变化、所选方法和保留项”，切镜问“触发剪点的可见或可听事件和两侧各自的源位置”，人物戏按实际行动问。核对 matched、角色和 method 正文。缺少例证前提就拒用，按原意最多换问一次。新作用 stage=plan 传用户原话，不传 role，按需取专员方法和工艺建议。导演审核剧本、备料和分镜，每镜只用一份稿。仅横版 4–15 秒连续自然单镜再查“自然单镜”，保留指定时长。切镜须能交付一条成片，不能以连续动作代替。缺方法或路线时说明缺口，不降级、不要求安装。归档后交候审链接。` + directorHandoff
 
 const DiscoverTools = "studio.discover_tools"
 const InvokeTool = "studio.invoke_tool"
@@ -39,6 +39,9 @@ func LiteCatalog(tools []ToolDefinition, siteReview bool) []ToolDefinition {
 	}
 	str := map[string]any{"type": "string", "maxLength": 160, "minLength": 1}
 	help := discoveryHelp
+	if siteReview && takeReadAvailable(tools) {
+		help += " 已拍镜头的导演委托查“导演收片”。"
+	}
 	if basicCutAvailable(tools) {
 		help += " 已委托导演剪辑现有短剧或创意视频时查“基础剪辑”。"
 	}
@@ -49,6 +52,10 @@ func LiteCatalog(tools []ToolDefinition, siteReview bool) []ToolDefinition {
 		"type": "object", "additionalProperties": false, "required": []string{"name", "arguments"}, "properties": map[string]any{"name": str, "arguments": map[string]any{"type": "object", "additionalProperties": true},
 			"preset": map[string]any{"type": "string", "enum": []string{natureFrame}, "description": "Only for image.create in an explicitly directed 4–15s nature shot. Supply project_id and prompt in arguments, plus shot_id for each shot in a sequence. Uses one project-scoped MOSS image at H3's locked frame size."}},
 	}})
+	if siteReview && takeReadAvailable(tools) {
+		properties := out[len(out)-1].InputSchema["properties"].(map[string]any)
+		properties[DirectorTake] = map[string]any{"type": "string", "minLength": 1, "maxLength": 128, "description": "Optional original Video task ID. Only for a fixed short-drama artifact.read text request. Returns advisory only. See 导演收片."}
+	}
 	if siteReview && rehearsalProofAvailable(tools) {
 		properties := out[len(out)-1].InputSchema["properties"].(map[string]any)
 		properties[DirectorExpectation] = map[string]any{"type": "object", "description": "Only for project.production_apply rehearse. Keep the pre-assembly shot separately. See 镜头排演."}
@@ -112,6 +119,13 @@ func DiscoverCatalog(tools []ToolDefinition, args map[string]any, siteReview boo
 	basicCut := basicCutAvailable(tools)
 	cutQuery := false
 	switch strings.TrimSpace(q) {
+	case "导演收片":
+		media = map[string]string{
+			"project.open":            "从原项目核对当前修订、视频任务及项目正文的固定引用。",
+			"project.production_read": "自然镜头查当版和归档回执。",
+			"artifact.read":           "仅按项目修订读取固定正文。",
+			"video.status":            "单镜按原号查状态。",
+			"video.result":            "核对同任务固定输出。"}
 	case "基础剪辑", "短剧剪辑", "多镜剪辑", "剪辑", "拼接":
 		if basicCut {
 			cutQuery = true
@@ -172,6 +186,12 @@ func DiscoverCatalog(tools []ToolDefinition, args map[string]any, siteReview boo
 			data["workflow"] = basicCutWorkflow
 		}
 		switch strings.TrimSpace(q) {
+		case "导演收片":
+			if siteReview && takeReadAvailable(tools) {
+				data["workflow"] = takeWorkflow
+			} else {
+				data["workflow"] = "按现有权限回读原任务、同项目当版候选和固定输出。缺项只报缺口，不重拍、不选用。"
+			}
 		case "自然多镜":
 			if sequence {
 				data["workflow"] = sequenceWorkflow
@@ -240,6 +260,9 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 	if _, nested := inner[DirectorExpectation]; !ok || inner == nil || nested || !discoverable(name) || len(name) > 160 {
 		return "", nil, nil, errLite
 	}
+	if _, nested := inner[DirectorTake]; nested {
+		return "", nil, nil, errLite
+	}
 	var selected ToolDefinition
 	for _, tool := range tools {
 		if tool.Name == name && fixedBusinessDefinition(tool) {
@@ -269,7 +292,12 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 		!validTelaInvocation(name, inner) {
 		return "", nil, nil, ErrInvalidMediaArguments
 	}
-	if preset, present := args["preset"]; present {
+	if v, present := args[DirectorTake]; present {
+		task, _ := v.(string)
+		if _, _, ok := takeReadScope(task, inner); !ok || len(args) != 3 || name != "artifact.read" || !takeReadAvailable(tools) {
+			return "", nil, nil, errLite
+		}
+	} else if preset, present := args["preset"]; present {
 		if len(args) != 3 || preset != natureFrame || name != "image.create" || !natureAvailable(tools) {
 			return "", nil, nil, ErrNatureFrame
 		}

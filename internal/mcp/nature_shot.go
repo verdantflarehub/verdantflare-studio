@@ -19,7 +19,7 @@ const natureFrame = "nature_first_frame"
 var ErrNatureFrame = errors.New("nature_first_frame requires the complete Studio route and image.create with project_id and prompt (add shot_id for a sequence); do not retry via an operator")
 
 const directorWorkflow = `先 project.production_read 查当版。` + filmRepairHint + `新作用 project.skill_guide 的 stage=plan 传原话和 locked。按本次交件分流。完整短片先审分场剧本、人物关系与读本估时，再核人物、造型、场景与用光依据，按调度和有声草板复核分镜。缺哪项先补哪项，前期止于给出缺口和决定，不以单镜绕过。单镜练习查“镜头排演”，组稿前另存预定的拍号、时段、全文和整镜限制。只用 rehearse。已有稿从受影响的决定续作。
-` + decisionTiming
+` + directorHandoff + decisionTiming
 
 const decisionTiming = `影响新首图的判断须在出图前取文。已有首图只核兼容，后取意见只影响后续可变项。按起势、触发、结果逐项核对，原话未覆盖的部分分问。只收到候选、例行检查或没有时序证据，均不能宣称已影响首图。`
 
@@ -36,7 +36,7 @@ const checkedDraft = `
 
 const natureWorkflow = rehearsalWorkflow + natureSteps
 const natureSteps = `
-正式横版自然镜头限 4 至 15 秒，先核实免费 MOSS、H3 和可写 creative_video 项目。只要图或其他片型不走此流程。
+导演审定动作与取舍，以下能力核对、适配、预检和查单交单镜及服务。正式横版自然镜头限 4 至 15 秒，先核实免费 MOSS、H3 和可写 creative_video 项目。只要图或其他片型不走此流程。
 1. 出图前按上述步骤定观众目标、首图要求和第一拍。新首图仅调用一次 studio.invoke_tool {"name":"image.create","preset":"nature_first_frame","arguments":{"project_id":"项目号","prompt":"首帧描述"}}。多镜须在 arguments 另带计划中的 shot_id。预设固定 MOSS、1344×768，单镜按项目、多镜按项目和镜号去重。只用 imgtask 任务号查 image.status、image.result。已有原图先查，不重画。
 2. 从 image.result 取得原图固定版本。frame 只传同项目的 image_task_id、artifact_id（vfa1_ 固定号）和 sha256。只需首帧，永不下载补传。
 3. 同版核对首图和第一拍，版本变化重查必要方法。单镜核执行，不相容先退回。正式 draft 要 frame 和 start_check={state:所见起势,compatible:true}，实际要求写入 composition、movement 或具体 beats。每个新操作用独立 UUIDv7 作 operation_id，同操作重试复用。仅改旧稿带 parent。approve 用最新修订和预览的 input_digest，不传 parent 和 shot。
@@ -198,7 +198,7 @@ func attachShotLink(resource, name string, args map[string]any, reply map[string
 		}
 		if prod["sequence"] != nil && prod["phase"] == "archived" && data["project_id"] == id {
 			next := maps.Clone(data)
-			next["delivery_instruction"] = "当前仅归档一镜。核对 production.takes，对照 sequence.shots 继续下一镜，收齐后按“自然多镜”选段 cut 并回读。"
+			next["delivery_instruction"] = "当前仅归档一镜。核对当版技术回执，导演实际连看声画前不得选用。核对 production.takes，对照 sequence.shots 继续下一镜，收齐后按“自然多镜”选段 cut 并回读。"
 			return setLiteContent(reply, next)
 		}
 		attempt, _ := prod["attempt"].(string)
@@ -208,7 +208,7 @@ func attachShotLink(resource, name string, args map[string]any, reply map[string
 			!project.ValidID(file) || strings.TrimSpace(task) == "" {
 			return false
 		}
-		instruction = "最终答复请直接提供 Studio 拍摄页的可点击链接，使用 playback_url 原值。"
+		instruction = "最终答复请直接提供 Studio 拍摄页的可点击链接，使用 playback_url 原值。归档仅为候审，按“导演收片”核对技术报告并实际连看声画后再决定选用或返修。"
 	default:
 		return false
 	}
