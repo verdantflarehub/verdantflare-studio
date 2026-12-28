@@ -100,6 +100,11 @@ func TestBudgetQuoteContract(t *testing.T) {
 		want   bool
 	}{
 		{"zero", map[string]any{"status": "estimated", "items": []any{priced}}, true},
+		{"duplicate total", map[string]any{"status": "estimated", "items": []any{priced, priced}}, false},
+		{"conflicting totals", map[string]any{"status": "estimated", "items": []any{priced, map[string]any{"source": "voice", "unit": "credits", "amount": "2"}}}, false},
+		{"same total known and unknown", map[string]any{"status": "partial", "items": []any{priced, map[string]any{"source": "voice", "unit": "credits", "amount": nil}}, "reason": "no rate"}, false},
+		{"separate providers", map[string]any{"status": "estimated", "items": []any{priced, map[string]any{"source": "other", "unit": "credits", "amount": "2"}}}, true},
+		{"separate units", map[string]any{"status": "estimated", "items": []any{priced, map[string]any{"source": "voice", "unit": "USD", "amount": "2"}}}, true},
 		{"mixed", map[string]any{"status": "partial", "items": []any{priced, missing}, "reason": "no rate"}, true},
 		{"unknown", map[string]any{"status": "unknown", "items": []any{missing}, "reason": "no rate"}, true},
 		{"partial without reason", map[string]any{"status": "partial", "items": []any{priced, missing}}, false},

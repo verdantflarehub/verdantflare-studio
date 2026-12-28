@@ -224,6 +224,8 @@ func validBudgetQuote(q map[string]any, target string) bool {
 		return false
 	}
 	known := 0
+	type chargeKey struct{ source, unit string }
+	seen := make(map[chargeKey]bool)
 	for _, item := range items {
 		row, _ := item.(map[string]any)
 		source, hasSource := row["source"]
@@ -231,6 +233,15 @@ func validBudgetQuote(q map[string]any, target string) bool {
 		amount, hasAmount := row["amount"]
 		if len(row) != 3 || !hasSource || !hasUnit || !hasAmount || !budgetTextOrNull(source) || !budgetTextOrNull(unit) || !budgetDecimalOrNull(amount) {
 			return false
+		}
+		// Each identified source and unit carries a request total. Only the
+		// producer can distinguish split costs from a duplicated total.
+		if source != nil && unit != nil {
+			key := chargeKey{source.(string), unit.(string)}
+			if seen[key] {
+				return false
+			}
+			seen[key] = true
 		}
 		if amount != nil {
 			if unit == nil {
