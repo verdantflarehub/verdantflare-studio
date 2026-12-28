@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -354,6 +355,121 @@ func TestVideoCompletionChecksPrimaryOutput(t *testing.T) {
 			checkRunPage(t, g, "video", []string{"task"}, []string{tc.want})
 			if g.calls.Load() != 2 {
 				t.Error("expected only original status and result")
+			}
+		})
+	}
+}
+
+func TestVideoOrderRunStatus(t *testing.T) {
+	const pid = "01900000-0000-7000-8000-000000000001"
+	const rev = "01900000-0000-7000-8000-000000000002"
+	p := project.Principal{SubjectID: pid, OrganizationID: rev, RequestID: rev}
+	request := []byte(`{"project_id":"` + pid + `","revision_id":"` + rev + `","offset":0}`)
+	order := "video_order_" + strings.Repeat("a", 32)
+	task := "video_task_" + strings.Repeat("b", 32)
+	page := []byte(`{"project_id":"` + pid + `","revision_id":"` + rev + `","offset":0,"total":2,"items":[{"service_id":"video","run_id":"` + order + `","task_id":"untrusted"},{"service_id":"video","run_id":"video_order_cccccccccccccccccccccccccccccccc","task_id":"untrusted"}]}`)
+	for _, mode := range []string{"ok", "proofV1", "missing", "duplicate", "multiple", "offset", "moved", "project", "task", "order", "output", "incomplete", "wrongProof", "missingDigest", "otherProject", "interrupted"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var lists atomic.Int32
+			output := func() map[string]any {
+				return map[string]any{"order_id": order, "output_id": "0", "task_id": task, "generation": "completed", "collection": "stored", "delivery": "validated", "integrity": "passed"}
+			}
+			g := &runTestGateway{call: func(name string, args map[string]any, actor project.Principal, scope string) any {
+				if p != actor {
+					t.Error("wrong actor")
+				}
+				if name == "video.list" {
+					lists.Add(1)
+					if scope != pid || args["project_id"] != pid || args["view"] != "orders" || args["limit"] != 50 {
+						t.Error("wrong project or view")
+					}
+					offset := args["offset"].(int)
+					rows := []any{}
+					total := 51
+					if offset == 0 {
+						for i := 0; i < 50; i++ {
+							rows = append(rows, map[string]any{"order_id": fmt.Sprintf("video_order_%032x", i), "output_count": 2, "outputs": []any{}})
+						}
+					} else {
+						id := order
+						if mode == "duplicate" {
+							id = "video_order_" + strings.Repeat("0", 32)
+						}
+						if mode == "missing" {
+							id = "other"
+						}
+						outputs := []any{output()}
+						if mode == "multiple" {
+							outputs = append(outputs, output())
+						}
+						rows = append(rows, map[string]any{"order_id": id, "output_count": len(outputs), "outputs": outputs})
+						if mode == "offset" {
+							offset = 0
+						}
+						if mode == "moved" {
+							total++
+						}
+					}
+					return map[string]any{"orders": rows, "total": total, "limit": 50, "offset": offset}
+				}
+				if args["task_id"] != task {
+					t.Errorf("%s received an order instead of a task", name)
+					return nil
+				}
+				if name == "video.status" {
+					slot := output()
+					data := map[string]any{"task_id": task, "order_id": order, "order": slot, "status": "succeeded"}
+					switch mode {
+					case "project":
+						data["project_id"] = rev
+					case "task":
+						data["task_id"] = "other"
+					case "order":
+						data["order_id"] = "other"
+					case "output":
+						slot["output_id"] = "1"
+					case "incomplete":
+						slot["integrity"] = "unverified"
+					}
+					return data
+				}
+				if name != "video.result" || args["execution_proof_only"] != true {
+					t.Error("not proof only")
+					return nil
+				}
+				proof := map[string]any{"order_id": order, "task_id": task, "status": "succeeded", "sha256": strings.Repeat("d", 64)}
+				switch mode {
+				case "wrongProof":
+					proof["order_id"] = "different"
+				case "missingDigest":
+					delete(proof, "sha256")
+				case "interrupted":
+					cancel()
+				case "proofV1", "otherProject":
+					proof = map[string]any{"schema_version": 1, "run_id": task, "project_id": pid, "service_id": "video", "state": "succeeded", "outputs": []any{map[string]any{"sha256": strings.Repeat("d", 64), "size": 42, "mime": "video/mp4"}}}
+					if mode == "otherProject" {
+						proof["project_id"] = rev
+					}
+				}
+				return map[string]any{"execution_proof": proof}
+			}}
+			raw, err := readRunStatus(ctx, g, p, request, page)
+			var got struct {
+				Items []map[string]string `json:"items"`
+			}
+			if err != nil || json.Unmarshal(raw, &got) != nil || len(got.Items) != 2 || lists.Load() != 2 || strings.Contains(string(raw), "untrusted") || strings.Contains(string(raw), "sha256") {
+				t.Fatalf("unexpected response %s, lists %d", raw, lists.Load())
+			}
+			for i, item := range got.Items {
+				if i == 0 && (mode == "ok" || mode == "proofV1") {
+					if item["state"] != "completed" || item["task_id"] != task || item["run_id"] != order {
+						t.Error("lost verified order")
+					}
+				} else if item["state"] != "unknown" || item["task_id"] != "" {
+					t.Error("unverified order")
+				}
 			}
 		})
 	}
