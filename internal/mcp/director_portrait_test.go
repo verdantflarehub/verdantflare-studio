@@ -41,7 +41,13 @@ func TestDirectorPortraitLookup(t *testing.T) {
 	if n := directorPlan(other, "表演已定", nil); n["action"] != "clarify" {
 		t.Fatal(n)
 	}
-	for _, s := range []string{"不要抬手挡住眼睛，只调灯光", "只查上次手挡脸的播放链接", "手指触碰书页，眼神看向窗外。", "手指挡住眼睛的实验稿待审批", "一部完整短片，手指不能挡住眼睛。", "只抄台词“她抬手不能挡住眼睛”。"} {
+	// The approved path can describe clearance positively without saying "不挡".
+	for _, s := range []string{"指尖沿颧骨把发丝拢到耳后，手始终在眼鼻唇外侧，视线回到镜头。", "抬手时指腹避开双眼，怎样同时交代表情？"} {
+		if n := directorPlan(s, "", nil); n["scope"] != "portrait" {
+			t.Fatal(s, n)
+		}
+	}
+	for _, s := range []string{"不要抬手挡住眼睛，只调灯光", "只查上次手挡脸的播放链接", "手指触碰书页，眼神看向窗外。", "手指沿杯子外侧滑落，眼神看向门边。", "手指挡住眼睛的实验稿待审批", "一部完整短片，手指不能挡住眼睛。", "只抄台词“她抬手不能挡住眼睛”。"} {
 		if n := directorPlan(s, "", nil); n["scope"] == "portrait" {
 			t.Fatal(s, n)
 		}

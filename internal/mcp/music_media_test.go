@@ -69,6 +69,16 @@ func TestMusicTaskMedia(t *testing.T) {
 	if _, status, _ := g.MusicMedia(t.Context(), p, pid, task, "vfa1_"+desktopArtifactID()); status != 403 {
 		t.Fatal("wrong version", status)
 	}
+	// The exact authorized task receipt can be read by another organization
+	// member. An old handle cannot follow a change of the stored author.
+	v.CreatedBy = desktopArtifactID()
+	if _, status, _ := g.DownloadMusicMedia(t.Context(), p, pid, task, current); status != 403 || reads != 0 {
+		t.Fatal("changed author", status)
+	}
+	current, status, err = g.MusicMedia(t.Context(), p, pid, task, fixed)
+	if err != nil || status != 200 || current.CreatedBy != v.CreatedBy {
+		t.Fatal("peer receipt", status, err)
+	}
 	resp, status, err := g.DownloadMusicMedia(t.Context(), p, pid, task, current)
 	if err != nil || status != 200 || reads != 1 {
 		t.Fatal(status, err, reads)
