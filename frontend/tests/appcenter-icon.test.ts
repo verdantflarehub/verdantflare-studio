@@ -37,3 +37,11 @@ test('AppIcon renders dedicated Jimeng official brand mark', async () => {
   const jimengSvg = await readFile(new URL('../src/assets/jimeng.svg', import.meta.url), 'utf8')
   assert.ok(jimengSvg.includes('<svg') && jimengSvg.includes('#27B2F0'), 'jimeng svg must be valid')
 })
+
+test('AppIcon uses the Muse channel mark in cards and details', async () => {
+  const icon = await readFile(new URL('../src/app-center/AppIcon.vue', import.meta.url), 'utf8')
+  assert.ok(icon.includes("import museLogo from '../assets/muse.svg'"))
+  assert.ok(icon.includes(`iconRef === 'brand:muse'" :src="museLogo"`))
+  const svg = await readFile(new URL('../src/assets/muse.svg', import.meta.url), 'utf8')
+  assert.ok(svg.includes('viewBox="0 0 100 100"') && svg.includes('#0082FB'))
+})

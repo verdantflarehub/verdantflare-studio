@@ -50,6 +50,7 @@ var appBrandIcons = map[string]string{
 	"midjourney":  "brand:midjourney",
 	"apimart":     "brand:apimart",
 	"jimeng":      "brand:jimeng",
+	"muse":        "brand:muse",
 	"blender":     "brand:blender",
 	"comfyui":     "brand:comfyui",
 }
@@ -69,6 +70,7 @@ var renderableIconRefs = map[string]bool{
 	"brand:vf": true, "brand:minimax": true, "brand:github": true, "brand:blender": true,
 	"brand:comfyui": true, "brand:higgsfield": true, "brand:fal": true, "brand:google": true,
 	"brand:chatgpt": true, "brand:grok": true, "brand:midjourney": true, "brand:apimart": true, "brand:jimeng": true,
+	"brand:muse": true,
 }
 
 // ResolveIconRef picks the first renderable candidate. A generic brand:vf mark
