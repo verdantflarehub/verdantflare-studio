@@ -102,3 +102,42 @@ func TestTryonFaceRoute(t *testing.T) {
 		}
 	}
 }
+
+func TestTryonEditChargesMatchEngine(t *testing.T) {
+	for _, tc := range []struct {
+		engine, status, reason, items string
+		valid                         bool
+	}{
+		{"gemini", "unknown", "estimate_unavailable", `[{"source":"google","unit":"USD","amount":null}]`, true},
+		{"gemini", "estimated", "", `[{"source":"google","unit":"USD","amount":"0"}]`, true},
+		{"gemini", "free", "", "[]", false},
+		{"gemini", "unknown", "chatgpt_budget_exempt", `[{"source":"google","unit":"USD","amount":null}]`, false},
+		{"gemini", "estimated", "", `[{"source":"apimart","unit":"USD","amount":"1"}]`, false},
+		{"gemini", "estimated", "", `[{"source":"google","unit":"credits","amount":"1"}]`, false},
+		{"gemini", "partial", "rate_unknown", `[{"source":"google","unit":"USD","amount":"1"},{"source":"facefusion","unit":null,"amount":null}]`, false},
+		{"codex", "free", "", "[]", false},
+		{"codex", "estimated", "", `[{"source":"chatgpt","unit":"USD","amount":"1"}]`, false},
+		{"codex", "unknown", "rate_unknown", `[{"source":"chatgpt","unit":null,"amount":null}]`, false},
+		{"codex", "unknown", "chatgpt_budget_exempt", `[{"source":"chatgpt","unit":"credits","amount":null}]`, false},
+		{"codex", "unknown", "chatgpt_budget_exempt", `[{"source":"chatgpt","unit":null,"amount":null},{"source":"chatgpt","unit":null,"amount":null}]`, false},
+	} {
+		steps := tryonSteps{Engine: tc.engine, Model: "fixture", References: 1, Edits: 1}
+		var reason any
+		if tc.reason != "" {
+			reason = tc.reason
+		}
+		q, err := json.Marshal(map[string]any{
+			"tool": "image.edit", "estimated_at": "2026-12-29T00:00:00Z", "points": nil,
+			"basis":  map[string]any{"engine": tc.engine, "model": steps.Model, "reference_count": 1, "count": 1, "action": "edit", "channel_operation": "image.edit"},
+			"status": tc.status, "items": json.RawMessage(tc.items), "reason": reason,
+		})
+		if err != nil || !budgetResultFor(budgetObject(q), "image.edit") {
+			t.Fatalf("invalid fixture: %s", q)
+		}
+		for _, target := range []string{"tryon.create", "tryon.retry"} {
+			if got := steps.total(target, q); (got != nil) != tc.valid {
+				t.Errorf("%s engine=%s status=%s items=%s valid=%v", target, tc.engine, tc.status, tc.items, tc.valid)
+			}
+		}
+	}
+}

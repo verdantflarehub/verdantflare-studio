@@ -175,8 +175,25 @@ func (s tryonSteps) total(target string, result json.RawMessage) json.RawMessage
 		return nil
 	}
 	rows, _ := q["items"].([]any)
+	// Only the selected edit can be multiplied. FaceFusion is accounted for below.
+	if len(rows) == 0 {
+		return nil
+	}
 	for _, v := range rows {
 		row, _ := v.(map[string]any)
+		switch s.Engine {
+		case "gemini":
+			if row["source"] != "google" || row["unit"] != "USD" || q["reason"] == "chatgpt_budget_exempt" {
+				return nil
+			}
+		case "codex":
+			if len(rows) != 1 || q["status"] != "unknown" || q["reason"] != "chatgpt_budget_exempt" ||
+				row["source"] != "chatgpt" || row["unit"] != nil || row["amount"] != nil {
+				return nil
+			}
+		default:
+			return nil
+		}
 		if row["amount"] == nil {
 			continue
 		}
@@ -196,9 +213,6 @@ func (s tryonSteps) total(target string, result json.RawMessage) json.RawMessage
 		rows = append(rows, map[string]any{"source": "facefusion", "unit": nil, "amount": nil})
 		if q["status"] == "estimated" {
 			q["status"] = "partial"
-		}
-		if q["status"] == "free" {
-			q["status"] = "unknown"
 		}
 		if q["reason"] == nil {
 			q["reason"] = "face_route_unknown"
