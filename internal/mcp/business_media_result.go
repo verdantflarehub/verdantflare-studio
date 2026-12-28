@@ -106,6 +106,9 @@ func businessMediaReply(raw json.RawMessage, name string, args map[string]any) (
 
 func projectBusinessData(name string, obj, args map[string]any, failed bool) bool {
 	if strings.HasPrefix(name, "project.") && !productionTool(name) {
+		if name == "project.drama_rewrite" && !rewriteReceiptMatches(obj, args, failed) {
+			return false
+		}
 		return validProjectReply(obj, 0)
 	}
 	if name == "music.production_capabilities" {

@@ -143,6 +143,39 @@ func validDocumentUpdate(file map[string]any) bool {
 	return ok && err == nil && (strings.HasPrefix(media, "text/") || media == "application/json")
 }
 
+// A proposal is only for the requested draft, shot or literal selection.
+// Project omits empty optional target fields, but preserves excerpt whitespace.
+func rewriteReceiptMatches(obj, args map[string]any, failed bool) bool {
+	if failed {
+		for key := range obj {
+			switch key {
+			case "code", "message", "request_id", "details":
+			default:
+				return false
+			}
+		}
+		return textOf(obj, "code") != ""
+	}
+	text := textOf(obj, "text")
+	if len(obj) != 5 || text == "" || len(text) > 128<<10 || strings.ContainsRune(text, 0) ||
+		!project.ValidID(textOf(obj, "project_id")) || obj["project_id"] != args["project_id"] ||
+		!project.ValidID(textOf(obj, "revision_id")) || obj["revision_id"] != args["expected_revision_id"] ||
+		!project.ValidID(textOf(obj, "operation_id")) || obj["operation_id"] != args["operation_id"] {
+		return false
+	}
+	request, ok := normalizedBusinessArgs(args)
+	target, _ := request["target"].(map[string]any)
+	if !ok || textOf(target, "kind") == "" || textOf(target, "key") == "" {
+		return false
+	}
+	for _, field := range []string{"episode", "scene", "excerpt"} {
+		if target[field] == "" {
+			delete(target, field)
+		}
+	}
+	return sameContent(target, obj["target"])
+}
+
 // Do not strip fields from a saved manifest: doing so could turn a later
 // round trip into a destructive edit. Reject an invalid response as a unit.
 func validProjectReply(value any, depth int) bool {
