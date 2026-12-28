@@ -86,6 +86,8 @@ func TestGeneratedMediaHandoffGuidance(t *testing.T) {
 	g := NewGatewayWithClient(nil)
 	schema := map[string]any{"type": "object"}
 	cases := []struct{ domain, name, query, original, exact, short string }{
+		{"video", "video.production_shoot", "自然单镜", "Reviewed shot.", "quote action=submit", "预检免费不代表拍摄免费"},
+		{"video", "video.create", "出视频", "Create one video.", "Quote the generation separately", "video.budget"},
 		{"image", "image.result", "出图", "Returns a download path.", "on explicit user request only", "用户明确要求下载或导出"},
 		{"video", "video.result", "", "Returns download URLs.", "on explicit user request only", "never for handoff or recovery"},
 		{"video", "video.preflight", "图生视频", "Check inputs.", "first frame alone", "只传首帧"},

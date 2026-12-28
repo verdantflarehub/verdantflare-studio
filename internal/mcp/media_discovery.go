@@ -15,11 +15,11 @@ func generatedMediaHint(name string) string {
 	case "image.capabilities", "image.create":
 		return "Use image.create directly. For video handoff, keep the imgtask ID. Only use nature_first_frame for a commissioned nature shot. Never use imagemoss.generate for handoff."
 	case "video.create", "video.generate", "videoh3.generate":
-		return "Direct video: preflight then submit once. Check video.status and return the Studio link. For an approved shot use video.production_shoot; never switch to reference mode on failure."
+		return "Check inputs and admission with preflight. Quote the generation separately and disclose unknown costs. Submit once if approved. Check video.status and return the Studio link. For an approved shot use video.production_shoot; never switch to reference mode on failure."
 	case "video.status":
 		return "For a completed direct video return playback_url. If absent check video.result with the same task ID. Never submit again to obtain a link."
 	case "video.production_shoot":
-		return "Only submit via this tool for reviewed nature shots. Use approved input_digest throughout; submit also takes preflight_digest from the preflight response's input_digest. Wait for archived, then verify production.file_id via project.production_read and return the clickable playback_url."
+		return "For reviewed nature shots, quote action=submit separately from preflight. Disclose unknown costs. Use the approved input_digest throughout. Submit once if approved, with the preflight response's input_digest as preflight_digest. Wait for archived, then verify production.file_id via project.production_read and return the clickable playback_url."
 	case "project.production_read":
 		return "For an archived shot verify production.file_id and return the top-level playback_url as a clickable Studio link."
 	case "image.result", "video.result":
@@ -40,7 +40,7 @@ const inspectionHint = "按项目、原任务和固定视频核对解码与音�
 func mediaDiscoveryHints(query string) map[string]string {
 	const space = "未指定项目时先查本人空间，首次写入才创建。指定项目无权时停止。"
 	const check = "先核对可用模型和费用，免费要求下不得切换到付费路线。"
-	const video = "直接生成，先预检，只投一次。已审镜头不可改走此工具。"
+	const video = "预检核对输入与准入条件。用 video.budget 查询本次生成，说明未知费用，沿用覆盖本次的批准，只投一次。已审镜头不可改走此工具。"
 	const frame = "直接用 image.create，做视频首图时保留原项目及 imgtask 编号。"
 	switch query {
 	case "剧本改写", "改写剧本", "剧本试写":
@@ -89,7 +89,7 @@ func mediaDiscoveryHints(query string) map[string]string {
 			"project.production_read":  "读取原项目的当前修订和拍摄进度。",
 			"project.skill_guide":      "电影导演受托返修先查 review，新作查 stage=plan 原话和 locked。按 director_next 和原候选分题，一次只取一条。检查入口及反例，具体争议才查专家。仅实际改稿绑定同版 ref。",
 			"project.production_apply": "只排演传 rehearse，不传图。按指定时长和 24fps 排拍。正式 draft 绑定原图和 start_check，审后才 approve。",
-			"video.production_shoot":   "action 先 preflight，核对首帧和提示，绑定预检摘要只 submit 一次。用原 attempt 和已审摘要查 status。",
+			"video.production_shoot":   "先 preflight 核对首帧和提示。用 video.budget 查询 action=submit，预检免费不代表拍摄免费。说明未知费用，批准覆盖本次后绑定预检摘要只提交一次。用原 attempt 和已审摘要查 status。",
 		}
 		if query == "导演派单" {
 			hints["project.skill_guide"] = "明确委托时先按用户指定的导演角色、当前项目修订与问题读取方法，电影导演返修先查 review，按 director_next 分题。新作确认匹配后再按原话查 plan。找不到时说明缺口，不换导演。"
