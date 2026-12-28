@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
-	"strings"
 	"sync"
 	"time"
 
@@ -117,7 +116,6 @@ type producerReceipt struct {
 	Project   string `json:"project_id"`
 	Status    string `json:"status"`
 	Artifact  string `json:"artifact_id"`
-	Output    string `json:"output_artifact_id"`
 	Artifacts []struct {
 		ID string `json:"artifact_id"`
 	} `json:"artifacts"`
@@ -151,15 +149,7 @@ func verifyMediaResult(ctx context.Context, g DashboardContentGateway, p project
 		return false
 	}
 	if service == "video" {
-		// Video services may use either primary output field. Never take a
-		// secondary artifact or an inconsistent pair as proof of completion.
-		id := receipt.Artifact
-		if id == "" {
-			id = receipt.Output
-		}
-		return receipt.Status == "succeeded" && id != "" && strings.TrimSpace(id) == id &&
-			(receipt.Output == "" || receipt.Output == id) &&
-			(status.Artifact == "" || status.Artifact == id) && (status.Output == "" || status.Output == id)
+		return receipt.Status == "succeeded"
 	}
 	return receipt.Artifact == status.Artifact && (receipt.Status == "" || receipt.Status == "completed")
 }

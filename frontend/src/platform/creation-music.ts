@@ -7,7 +7,6 @@ type Host = {
   call: (tool: string, args: Row, project?: string) => Promise<unknown>
   storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
   scope: string
-  beforeRelease?: (request: string, busy: boolean) => void
   uuid: () => string
   lock: <T>(name: string, op: () => Promise<T>) => Promise<T>
 }
@@ -117,10 +116,7 @@ export async function runMusicCreation(value: unknown, host: Host) {
     if (res.project_id !== id || res.request_id !== request || res.operation !== 'music.generate' ||
         !['running', 'archiving', 'completed', 'failed', 'unknown', 'busy'].includes(String(res.status))) throw Error('SONG_UNCONFIRMED')
     const taskId = res.status === 'completed' ? task(res, id).taskId : undefined
-    if ((taskId || res.status === 'failed' || res.status === 'busy') && host.storage.getItem(key) === request) {
-      host.beforeRelease?.(request, res.status === 'busy')
-      host.storage.removeItem(key)
-    }
+    if ((taskId || res.status === 'failed' || res.status === 'busy') && host.storage.getItem(key) === request) host.storage.removeItem(key)
     return { status: res.status === 'archiving' ? 'running' : res.status, taskId }
   })
 }

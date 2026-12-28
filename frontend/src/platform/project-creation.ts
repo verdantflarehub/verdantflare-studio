@@ -1,5 +1,5 @@
 import type { AppContext, Json } from '../app-dashboard/types'
-import { fields, record, type Row } from './creation-request.ts'
+import { record, type Row } from './creation-request.ts'
 import { readCreationCatalog } from './creation-catalog.ts'
 import { receipt, projectResult, validTask } from './creation-receipt.ts'
 import { runCreation } from './creation-flow.ts'
@@ -83,9 +83,6 @@ export async function projectCreation(value: Json, context: AppContext, host: Ho
 
 async function execute(value: Json, context: AppContext, host: Host, dispatch: () => void): Promise<Json> {
   const { projectId, revisionId, medium, object, ...input } = record(value)
-  const sharedLook = medium === 'image' && typeof object === 'string' && /^look(\/[A-Za-z0-9_-]{1,128}){2}$/.test(object)
-  const look = sharedLook || medium === 'image' && typeof object === 'string' && /^look(\/[A-Za-z0-9_-]{1,128}){4}$/.test(object)
-  const frame = look || medium === 'image' && typeof object === 'string' && /^frame(\/[A-Za-z0-9_-]{1,64}){3}$/.test(object)
   if (
     context.appId !== 'project' ||
     typeof projectId !== 'string' ||
@@ -98,8 +95,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     !['plan', 'catalog', 'submit', 'status', 'result', 'recover'].includes(String(input.action)) ||
     'reference' in input ||
     'references' in input ||
-    ('inpaint' in input && (!frame || input.action !== 'submit' || input.inpaint !== true || 'edit' in input)) ||
-    ('edit' in input && (!frame || input.action !== 'submit' || input.edit !== true))
+    'edit' in input
   )
     return denied()
   const project = projectId
@@ -114,9 +110,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
       current.can_write !== true ||
       ((write || input.action === 'plan') && current.revision_id !== revisionId) ||
       !Array.isArray(m.domain_documents) ||
-      (frame
-        ? (write && !!current.production_phase) || m.category !== 'ai_short_drama' || !m.domain_documents.some((d) => record(d).document_type === 'project-content')
-        : medium === 'video'
+      (medium === 'video'
         ? !['video', 'creative_video', 'ai_short_drama'].includes(String(m.category))
         : m.category !== medium)
     )
@@ -174,57 +168,13 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     })
     return { director: result.director, tasks }
   }
-  let referenceVersion: string | undefined, guideVersion: string | undefined, maskVersion: string | undefined
+  let referenceVersion: string | undefined
   if (write) {
     const board = record(record(manifest.extensions)['studio.workbench'])
     const row = record(board[String(object)])
-    if (frame) {
-      // The page supplies neither a source ID nor a second prompt. Only an
-      // interactive frame edit saved against this exact document may start.
-      const docs = (manifest.domain_documents as unknown[]).map(record).filter(d => d.document_type === 'project-content')
-      const doc = Array.isArray(manifest.files) && manifest.files.map(record).find(f => f.file_id === docs[0]?.file_id)
-      const source = record(row.source)
-      if (docs.length !== 1 || !doc || source.human !== true || !id.test(String(source.value)) ||
-          source.value !== record(doc.content_ref).version_id || record(row.prompt).human !== true ||
-          (!look && !record(row.reference).value) || record(row.reference).human !== true) return denied()
-      if (look) {
-        const ref=record(row.reference)
-        if ((sharedLook && String(object).split('/')[2] !== record(row.look_state).value) ||
-            !id.test(String(source.version)) || !/^[a-zA-Z0-9_-]+$/.test(String(record(row.look_state).value || '')) ||
-            typeof record(row.look_version).value !== 'string' ||
-            [row.prompt, row.reference, row.look_state, row.look_version].some(field =>
-              record(field).human !== true || record(field).version !== source.version) ||
-            (ref.value === '' && (ref.file_version || input.edit || input.inpaint || (row.guide && record(row.guide).value))) ||
-            typeof ref.value !== 'string') return denied()
-      }
-    }
-    const prompt = frame ? record(row.prompt).value : currentPrompt(String(manifest.category), row)
+    const prompt = currentPrompt(String(manifest.category), row)
     if ((medium === 'music' ? input.style : input.prompt) !== prompt) return denied()
     if (medium === 'music' && input.lyrics !== record(row.lyrics).value) return denied()
-    if (frame && row.guide) {
-      const guide = record(row.guide)
-      if (guide.value !== '') {
-        const file = Array.isArray(manifest.files) && manifest.files.map(record).find(f => f.file_id === guide.value)
-        if (!file || guide.human !== true || !id.test(String(guide.version)) ||
-            guide.version !== record(row.reference).version || guide.version !== record(row.prompt).version ||
-            guide.version !== record(row.source).version || typeof file.path !== 'string' ||
-            file.path.startsWith('workbench/candidate/') || file.path.startsWith('workbench/mask/') || !/[.](png|jpe?g|webp)$/i.test(file.path) ||
-            typeof guide.file_version !== 'string' || !id.test(guide.file_version) ||
-            record(file.content_ref).version_id !== guide.file_version) return denied()
-        guideVersion = guide.file_version
-      }
-    }
-    if (frame && (row.mask || (row.region && record(row.region).value) || input.inpaint)) {
-      const mask = record(row.mask), region = record(row.region)
-      const file = Array.isArray(manifest.files) && manifest.files.map(record).find(f => f.file_id === mask.value)
-      if (!guideVersion || input.inpaint !== true || !file || !id.test(String(mask.value)) ||
-          file.path !== 'workbench/mask/'+mask.value+'.png' || file.role !== 'mask' ||
-          mask.human !== true || mask.version !== record(row.source).version ||
-          region.version !== mask.version || region.human !== true || !region.value ||
-          typeof mask.file_version !== 'string' || !id.test(mask.file_version) ||
-          record(file.content_ref).version_id !== mask.file_version) return denied()
-      maskVersion=mask.file_version
-    }
     if (row.reference) {
       const reference = record(row.reference)
       if (reference.value) {
@@ -232,7 +182,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
         const file = manifest.files.map(record).find((f) => f.file_id === reference.value)
         const version = record(file?.content_ref).version_id
         if (
-          typeof file?.path !== 'string' || file.path.startsWith('workbench/mask/') ||
+          typeof file?.path !== 'string' ||
           !/[.](png|jpe?g|webp)$/i.test(file.path) ||
           typeof version !== 'string' ||
           !id.test(version) ||
@@ -254,13 +204,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
       (args.project_id !== undefined && args.project_id !== project)
     )
       return denied()
-    if (tool.endsWith('.create') || tool === 'image.edit' || tool === 'image.inpaint') {
-      if (maskVersion || tool === 'image.inpaint') {
-        if (tool !== 'image.inpaint' || !frame || !maskVersion || args.mask_artifact_id !== 'vfa1_'+maskVersion ||
-            args.source_artifact_id !== 'vfa1_'+referenceVersion || !Array.isArray(args.reference_artifact_ids) ||
-            args.reference_artifact_ids.length !== 1 || args.reference_artifact_ids[0] !== 'vfa1_'+guideVersion) return denied()
-      }
-      if (tool === 'image.edit' && (!frame || args.source_artifact_id !== 'vfa1_' + referenceVersion)) return denied()
+    if (tool.endsWith('.create')) {
       await check()
       dispatch()
     } else await host.authorize()
@@ -297,33 +241,16 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     if (!id.test(String(input.intentId)) || saved.intentId !== input.intentId) return denied()
     return saved
   }
-  // A task-only status can omit project_id. Without a local submission
-  // key, confirm membership in the authorized project's own history.
-  async function listedTask(kind: 'image' | 'video', taskId: string) {
-    let offset = 0, total = Infinity
-    const limit = 50
-    while (offset < total) {
-      const page = record(await call(kind + '.list', { project_id: project, offset, limit }, project))
-      if (page.isError || page.error || !Array.isArray(page.tasks) || !page.tasks.length ||
-          page.tasks.length > limit || typeof page.total !== 'number' || !Number.isSafeInteger(page.total) ||
-          page.total < offset + page.tasks.length || page.tasks.some(item => record(item).project_id !== project))
-        return false
-      if (page.tasks.some(item => record(item).task_id === taskId)) return true
-      offset += page.tasks.length
-      total = Math.min(total, page.total)
-    }
-    return false
-  }
   async function readSaved(kind: 'image' | 'video') {
     const { taskId } = original()
     if (!validTask(kind, taskId) || !['status', 'recover', 'result'].includes(String(input.action)))
       return denied()
     const action = input.action === 'result' ? 'result' : 'status'
     const data = record(await call(kind + '.' + action, { task_id: taskId }, project))
-    if (action === 'result') return projectResult(kind, data, project, taskId)
-    const status = receipt(kind, data, project, taskId)
-    if (data.project_id === undefined && !await listedTask(kind, taskId)) return denied()
-    return status
+    if (data.project_id !== project) return denied()
+    return action === 'result'
+      ? projectResult(kind, data, project, taskId)
+      : receipt(kind, data, project, taskId)
   }
   let result: unknown
   if (medium === 'music') {
@@ -344,19 +271,11 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
         object,
       ])
     const key = scope + ':' + project
-    // Music may finish before the dashboard receives its first reply. Keep
-    // one scoped request ID across that gap. A busy request has no server row.
-    const last = key + ':last'
+    // The dashboard's original intent is also Music's request_id. Across
+    // devices, only restore the operation bound to this object in Project.
     if (input.action === 'status' && host.storage.getItem(key) !== intentId) {
       if (host.storage.getItem(key) !== null) return denied()
-      const recent = host.storage.getItem(last)
-      const refused = recent === 'busy:' + intentId
-      const saved = !refused && recent !== intentId ? original() : undefined
-      if (refused || saved?.status === 'busy') {
-        fields(musicInput, ['action'])
-        await host.authorize()
-        return { status: 'busy' }
-      }
+      original()
     }
     const storage = {
       getItem(k: string) {
@@ -371,12 +290,6 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     }
     result = await runMusicCreation(musicInput, {
       ...host,
-      beforeRelease(request, busy) {
-        if (host.storage.getItem(key) !== request) return
-        const marker = busy ? 'busy:' + request : request
-        host.storage.setItem(last, marker)
-        if (host.storage.getItem(last) !== marker) throw Error('RECOVERY_STORAGE_UNAVAILABLE')
-      },
       async call(tool, args, scope) {
         if (tool !== 'music.generate') return call(tool, args, scope)
         // The song journal was reserved under the same lock. Release only
@@ -404,17 +317,12 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
         context,
         space,
         call,
-        project: { id: project, object, referenceVersion, guideVersion, maskVersion },
+        project: { id: project, object, referenceVersion },
         pick: async () => denied(),
         catalog: (kind) => readCreationCatalog(kind, list, call, true, true),
       })
     } catch (error) {
       if (write || !(error instanceof Error) || error.message !== 'NO_CREATION_RECEIPT') throw error
-      result = await readSaved(medium)
-    }
-    if (input.action === 'status' && record(result).status === 'not_sent' &&
-        generation(manifest)?.intentId === input.intentId) {
-      // The saved task wins over a local refusal from an earlier attempt.
       result = await readSaved(medium)
     }
     if (input.action === 'result') {

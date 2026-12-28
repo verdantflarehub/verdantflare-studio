@@ -17,7 +17,7 @@ const sequenceWorkflow = sequenceIntro + "两至三镜共 360 帧，" + sequence
 
 // Existing sources can be cut without any image or video generation tools.
 const basicCutWorkflow = `仅用于已委托的导演剪辑。project.production_read 取最新 revision。短剧生产记录为空仍可用 project.open 核对原有集、场、镜，不得重建项目或冒充自然景物。
-1. 剪辑岗核技术条件，导演按“导演收片”连看当版声画后审定选段。挂接缺失交项目岗只补挂。按成片顺序选 2–12 镜同尺寸 24fps MP4。入帧含、出帧不含，单段至多 360 帧、原片至多 384 帧，target_frames 等于各段帧数之和，最多 2880 帧。单文件含输出最多 64 MiB，输入合计至多 384 MiB。
+1. 按成片顺序选 2–12 镜同尺寸 24fps MP4。入帧含、出帧不含，单段至多 360 帧、原片至多 384 帧，target_frames 等于各段帧数之和，最多 2880 帧。单文件含输出最多 64 MiB，输入合计至多 384 MiB。
 2. 在同一修订用 project.skill_guide stage=review，剪辑专员 crew-editing 或 crew-videoedit 按实际动作、声音选片、定入出帧与顺序，按委托由对应导演（如 director-drama、director-film）复核切点前后信息与约定时长。逐岗核对 matched 和正文。缺依据或复核不通过先退回。两项决定各填 {role,ref,field:"clips",reason}，理由明确到切点。
 3. project.production_apply 传 project_id、expected_revision_id、operation_id（新 UUIDv7）、reason、action=cut、target_frames、edit_decision 和 director_review。仅传一组列表。creative_video 用 clips，每项 {take_key,source_in_frame,source_out_frame}，从 production.takes 每镜选一条，长度符合计划。ai_short_drama 用 drama_clips，每项 {episode_key,scene_key,shot_key,artifact_id,source_in_frame,source_out_frame}，artifact_id 用同项目 Video 输出的 vfa1_ 版本，已有选片须一致。缺片先报告，不下载或上传中转。
 4. 原声随画面硬切，超时原操作号原参恢复。project.production_read 回读 production.cut，核对 edit_id、target_frames、timeline_file_id、file_id 和两项决定，再返回可点击的 playback_url，标明候审。`
@@ -61,6 +61,6 @@ func attachCutLink(host, id string, data, prod, reply map[string]any) bool {
 	if items, ok := cut["drama_clips"].([]any); ok && len(items) >= 2 {
 		result["playback_url"] = "https://" + host + "/#/apps/project/ai_short_drama/" + id + "/delivery/" + edit
 	}
-	result["delivery_instruction"] = "请返回可点击的 Studio 成片交付页链接，并标为候审版。技术岗核解码和音轨，导演实际连看声画后再判叙事与表演，不自动选用。"
+	result["delivery_instruction"] = "请返回可点击的 Studio 成片交付页链接，并标为候审版。"
 	return setLiteContent(reply, result)
 }

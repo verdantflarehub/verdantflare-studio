@@ -33,8 +33,6 @@ func generatedMediaHint(name string) string {
 	return ""
 }
 
-const inspectionHint = "按项目、原任务和固定视频核对解码与音轨。只返回技术结果，仍需实际听看。"
-
 // Match intent keywords only against the caller's live directory. Hints are
 // for short search results, never tool definitions, arguments or dispatch.
 func mediaDiscoveryHints(query string) map[string]string {
@@ -43,12 +41,6 @@ func mediaDiscoveryHints(query string) map[string]string {
 	const video = "直接生成，先预检，只投一次。已审镜头不可改走此工具。"
 	const frame = "直接用 image.create，做视频首图时保留原项目及 imgtask 编号。"
 	switch query {
-	case "剧本改写", "改写剧本", "剧本试写":
-		return map[string]string{"project.drama_rewrite": "按指定项目、修订和稿次返回建议。由创作者决定是否保存。"}
-	case "首帧适配", "准备首帧":
-		return map[string]string{"video.prepare_first_frame": "核对 H3 原图版本和摘要。裁切或补边先确认方案，得到首帧后仍需预检。"}
-	case "回片检查", "检查回片":
-		return map[string]string{"video.inspect_result": inspectionHint}
 	case "舞蹈", "舞台舞蹈", "舞蹈单镜":
 		return mediaDiscoveryHints("出视频")
 	case "音乐", "歌曲", "生成音乐":

@@ -107,67 +107,6 @@ func TestDesktopStationMediaReceipt(t *testing.T) {
 	}
 }
 
-func TestPortraitFrameLookupWithNamedProjectSource(t *testing.T) {
-	// Decode the actual Project wire shape independently of Studio's snapshot type.
-	// A group display name must never confer write access or escape into the reply.
-	for _, tc := range []struct {
-		name      string
-		source    string
-		write, ok bool
-	}{
-		{"named", `{"kind":"group","role":"editor","name":"示例组"}`, true, true},
-		{"no grant", `{"kind":"group","role":"editor","name":"示例组"}`, false, false},
-		{"wrong type", `{"kind":"group","role":"editor","name":7}`, true, false},
-		{"unexpected field", `{"kind":"group","role":"editor","extra":true}`, true, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			p := project.Principal{OrganizationID: desktopArtifactID(), SubjectID: desktopArtifactID(), RequestID: desktopArtifactID()}
-			snap := desktopSnapshotFixture()
-			snap.CanWrite = tc.write
-			wire := struct {
-				desktopProjectSnapshot
-				Sources []json.RawMessage `json:"access_sources"`
-			}{snap, []json.RawMessage{json.RawMessage(`{"kind":"ownership","role":"owner"}`), json.RawMessage(tc.source)}}
-			aid := "vfa1_" + desktopArtifactID()
-			var opens, lookups atomic.Int32
-			peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("X-Request-Id", p.RequestID)
-				switch r.URL.Path {
-				case "/internal/v1/project/open":
-					opens.Add(1)
-					json.NewEncoder(w).Encode(wire)
-				case "/mcp":
-					lookups.Add(1)
-					hit := mediaReceipt{Status: "hit", ArtifactID: aid, SHA256: strings.Repeat("b", 64), Size: 32, MIME: "image/png"}
-					json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"structuredContent": hit}})
-				default:
-					t.Error("unexpected route")
-					w.WriteHeader(404)
-				}
-			}))
-			defer peer.Close()
-			t.Setenv("STUDIO_CONTENT_SERVICE_MODE", "legacy")
-			t.Setenv("STUDIO_PROJECT_SERVICE_TOKEN", strings.Repeat("p", 32))
-			t.Setenv("STUDIO_ARTIFACT_SERVICE_TOKEN", strings.Repeat("a", 32))
-			g := NewGatewayWithClient(nil)
-			g.services["project"] = ServiceRegistration{Domain: "project", Endpoint: peer.URL + "/mcp"}
-			g.services["artifact"] = ServiceRegistration{Domain: "artifact", Endpoint: peer.URL + "/mcp", Tools: []ToolDefinition{{Name: "artifact.lookup"}}}
-			out, status, err := g.CallVerified(t.Context(), "artifact.lookup", map[string]any{"project_id": snap.ProjectID, "artifact_id": aid}, p, snap.ProjectID)
-			if !tc.ok {
-				if err == nil || out != nil || lookups.Load() != 0 {
-					t.Fatal("untrusted snapshot reached lookup")
-				}
-				return
-			}
-			data, _ := json.Marshal(out)
-			if err != nil || status != 200 || opens.Load() != 2 || lookups.Load() != 1 || !strings.Contains(string(data), aid) || strings.Contains(string(data), "示例组") {
-				t.Fatalf("status=%d error=%v opens=%d lookups=%d", status, err, opens.Load(), lookups.Load())
-			}
-		})
-	}
-}
-
 func TestProjectMediaRevokedDuringDispatch(t *testing.T) {
 	p := project.Principal{OrganizationID: desktopArtifactID(), SubjectID: desktopArtifactID(), RequestID: desktopArtifactID()}
 	snap := desktopSnapshotFixture()

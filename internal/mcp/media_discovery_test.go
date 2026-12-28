@@ -130,29 +130,3 @@ func TestGeneratedMediaHandoffGuidance(t *testing.T) {
 		}
 	}
 }
-
-func TestProjectProductionDiscovery(t *testing.T) {
-	for _, test := range []struct{ query, tool string }{
-		{"剧本改写", "project.drama_rewrite"}, {"首帧适配", "video.prepare_first_frame"},
-		{"回片检查", "video.inspect_result"}, {"导演收片", "video.inspect_result"},
-	} {
-		for _, modern := range []bool{false, true} {
-			only := ToolDefinition{Name: test.tool, Description: "original", InputSchema: map[string]any{"type": "object"}}
-			tools := BusinessDirectory([]ToolDefinition{only}, modern)
-			for _, visible := range []bool{false, true} {
-				var list []ToolDefinition
-				if visible {
-					list = tools
-				}
-				value, err := DiscoverCatalog(list, map[string]any{"query": test.query}, true)
-				if err != nil {
-					t.Fatal(err)
-				}
-				rows := value.(map[string]any)["structuredContent"].(map[string]any)["tools"].([]any)
-				if len(rows) != len(list) || visible && rows[0].(map[string]string)["name"] != tools[0].Name {
-					t.Errorf("%s visible=%t modern=%t: %v", test.query, visible, modern, rows)
-				}
-			}
-		}
-	}
-}

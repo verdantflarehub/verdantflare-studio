@@ -117,7 +117,6 @@ func (s *Server) mcpHandler(c *gin.Context) {
 			name = canonical
 		}
 		var expectation map[string]any
-		var directorTake string
 		if standard && (name == mcp.DiscoverTools || name == mcp.InvokeTool) {
 			catalog := mcp.SiteTools(directoryTools())
 			if actor == nil && s.upgrades != nil && c.GetBool("verifiedAppManager") && c.GetString("verifiedStationToken") != "" {
@@ -134,13 +133,6 @@ func (s *Server) mcpHandler(c *gin.Context) {
 				}
 				mcprpc.Result(c.Writer, request, result)
 				return
-			}
-			if take, present := args[mcp.DirectorTake]; present {
-				if !lite || actor == nil {
-					mcprpc.Reject(c.Writer, c.Request, request, 403, -32602, "Director handoff requires the Studio site entry")
-					return
-				}
-				directorTake, _ = take.(string)
 			}
 			if pre, present := args[mcp.DirectorExpectation]; present {
 				if !lite || actor == nil {
@@ -316,9 +308,6 @@ func (s *Server) mcpHandler(c *gin.Context) {
 				}
 				actor.RecordCall(ctx)
 			}
-		}
-		if directorTake != "" && name == "artifact.read" {
-			result = mcp.DirectorTakeReply(directorTake, args, result)
 		}
 		c.Status(status)
 		mcprpc.Result(c.Writer, request, result)

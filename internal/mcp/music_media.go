@@ -70,7 +70,7 @@ func (g *Gateway) MusicMedia(ctx context.Context, p project.Principal, pid, task
 		status, _ = desktopArtifactHTTPError(err)
 		return zero, status, err
 	}
-	if v.Source != (project.Source{Kind: "task_output", ProjectID: pid, ServiceID: "music", RunID: task}) ||
+	if v.CreatedBy != p.SubjectID || v.Source != (project.Source{Kind: "task_output", ProjectID: pid, ServiceID: "music", RunID: task}) ||
 		v.Size != track.Size || v.MIME != track.MIME || v.SHA256 != track.SHA {
 		return zero, 403, project.ErrForbidden
 	}

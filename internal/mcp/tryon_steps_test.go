@@ -81,24 +81,3 @@ func TestTryonRetryExemption(t *testing.T) {
 		t.Fatal("wrong input count")
 	}
 }
-
-func TestTryonFaceRoute(t *testing.T) {
-	steps := tryonSteps{Engine: "gemini", Model: "gemini-nano-banana-3", Edits: 3, References: 1, Faces: 3}
-	for _, test := range []struct {
-		proof   string
-		unknown bool
-	}{
-		{"", true}, {`,"face_lock_internal":false`, true}, {`,"face_lock_internal":"true"`, true}, {`,"face_lock_internal":true`, false},
-	} {
-		q := json.RawMessage(`{"tool":"image.edit","status":"estimated","estimated_at":"2026-12-28T00:00:00Z","basis":{"engine":"gemini","model":"gemini-nano-banana-3","action":"edit","channel_operation":"image.edit","reference_count":1,"count":1` + test.proof + `},"items":[{"source":"google","unit":"USD","amount":"0.0504"}],"points":null,"reason":null}`)
-		out := steps.total("tryon.create", q)
-		if !budgetResultFor(budgetObject(out), "tryon.create") || !strings.Contains(string(out), "0.1512") || strings.Contains(string(out), "facefusion") != test.unknown || strings.Contains(string(out), "partial") != test.unknown || strings.Contains(string(out), "face_lock_internal") {
-			t.Fatalf("unexpected face estimate for %q: %s", test.proof, out)
-		}
-		retry := steps
-		retry.Edits, retry.Faces = 1, 0
-		if out := retry.total("tryon.retry", q); !budgetResultFor(budgetObject(out), "tryon.retry") || strings.Contains(string(out), "facefusion") || !strings.Contains(string(out), "0.0504") {
-			t.Fatal("existing face operation counted again")
-		}
-	}
-}

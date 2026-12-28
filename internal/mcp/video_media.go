@@ -10,15 +10,7 @@ import (
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 )
 
-func shotDeliveryTool(name string) bool {
-	return name == "video.prepare_first_frame" || name == "video.inspect_result"
-}
-
-func validVideoProject(tool ToolDefinition, args map[string]any, header string) bool {
-	if shotDeliveryTool(tool.Name) {
-		id := textOf(args, "project_id")
-		return project.ValidID(id) && (header == "" || header == id)
-	}
+func validPreflightProject(tool ToolDefinition, args map[string]any, header string) bool {
 	if tool.Name != "video.preflight" || HasMediaScope(tool.Name, args) {
 		return true
 	}
@@ -36,44 +28,6 @@ func validVideoProject(tool ToolDefinition, args map[string]any, header string) 
 		return !slices.Contains(required, "project_id")
 	}
 	return true
-}
-
-// Validate after transport cleanup. A proposed crop is not a usable frame,
-// and an inspection only describes the exact task and version requested.
-func matchesShotDelivery(name string, args, data map[string]any) bool {
-	pid, fixed := textOf(args, "project_id"), textOf(args, "artifact_id")
-	if !project.ValidID(pid) || data["project_id"] != pid || !validMediaID(fixed) || data["error"] != nil {
-		return false
-	}
-	if name == "video.inspect_result" {
-		task := textOf(args, "task_id")
-		media, _ := data["media"].(map[string]any)
-		_, audioKnown := media["has_audio"].(bool)
-		return videoTaskID.MatchString(task) && data["task_id"] == task && data["artifact_id"] == fixed &&
-			data["status"] == "inspected" && data["scope"] == "technical_only" && media["complete_decode_verified"] == true && audioKnown
-	}
-	source, plan := textOf(args, "source_sha256"), textOf(data, "plan_digest")
-	if data["source_artifact_id"] != fixed || !projectTransferSHA(source) || data["source_sha256"] != source || !projectTransferSHA(plan) {
-		return false
-	}
-	output, hash := textOf(data, "artifact_id"), textOf(data, "sha256")
-	fit := textOf(args, "fit")
-	auto := fit == "" || fit == "auto"
-	if auto && (textOf(args, "decision_ref") != "" || textOf(args, "plan_digest") != "") {
-		return false
-	}
-	if data["status"] == "decision_required" {
-		return auto && data["artifact_id"] == nil && data["sha256"] == nil
-	}
-	if data["status"] != "ready" || !validMediaID(output) || !projectTransferSHA(hash) {
-		return false
-	}
-	if auto {
-		return data["fit"] == "reuse" && output == fixed && hash == source || data["fit"] == "resize" && output != fixed
-	}
-	decision := textOf(args, "decision_ref")
-	return (fit == "pad" || fit == "center_crop") && data["fit"] == fit && output != fixed &&
-		args["plan_digest"] == plan && decision != "" && data["decision_ref"] == decision
 }
 
 func legacyVideoImport(name string) bool {
