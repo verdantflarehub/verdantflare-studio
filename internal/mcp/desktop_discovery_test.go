@@ -132,7 +132,7 @@ func TestDiscoveringDesktopTLSColdStartAndRecovery(t *testing.T) {
 	}
 	replaceDiscoveringDirectory(g, complete)
 	tools, err := d.Tools(t.Context(), f.resolve)
-	if err != nil || len(tools) != 27 || d.compiled == nil {
+	if err != nil || !exactLegacyDesktopDirectory(tools) || d.compiled == nil {
 		t.Fatal("discovery did not recover", len(tools), err)
 	}
 	for _, tool := range tools {
@@ -286,7 +286,7 @@ func TestDiscoveringDesktopTLSConcurrentFirstUse(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			tools, err := d.Tools(t.Context(), f.resolve)
-			if err == nil && len(tools) != 27 {
+			if err == nil && !exactLegacyDesktopDirectory(tools) {
 				err = errors.New("incomplete exact directory")
 			}
 			errs <- err

@@ -117,6 +117,7 @@ type desktopDownloadBody struct {
 	expected  string
 	digest    hash.Hash
 	pending   []byte
+	started   bool
 	finished  bool
 	err       error
 	authorize func() error
@@ -166,10 +167,15 @@ func (b *desktopDownloadBody) Read(p []byte) (int, error) {
 		if n != 0 || e != io.EOF || !bytes.Equal([]byte(hex.EncodeToString(b.digest.Sum(nil))), []byte(b.expected)) {
 			return b.fail(project.ErrDependency)
 		}
-		if e = b.authorize(); e != nil {
+		b.finished = true
+	}
+	// A grant can expire while the upstream response or first block is
+	// pending. Check both boundaries, once for a single block.
+	if !b.started || b.finished {
+		if e := b.authorize(); e != nil {
 			return b.fail(e)
 		}
-		b.finished = true
+		b.started = true
 	}
 	b.pending = chunk
 	if len(chunk) == 0 {

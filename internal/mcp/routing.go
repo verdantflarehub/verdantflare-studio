@@ -413,8 +413,9 @@ func projectPreviewTool(name string) bool {
 }
 
 func fixedBusinessDefinition(t ToolDefinition) bool {
-	if projectPreviewTool(t.Name) {
-		return false
+	if strings.HasPrefix(t.Name, "project.") {
+		name := registeredBusinessName(t.Name)
+		return !projectPreviewTool(name) && mediaTransportSchemaSafe(name, t.InputSchema, 0)
 	}
 	return fixedVisualDefinition(t) && fixedImageDefinition(t) && fixedSpeechDefinition(t) && fixedWorldDefinition(t) && fixedMusicDefinition(t) && fixedPhotoDefinition(t)
 }

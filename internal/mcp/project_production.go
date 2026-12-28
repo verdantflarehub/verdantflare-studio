@@ -11,13 +11,17 @@ func productionTool(name string) bool {
 	return name == "project.production_read" || name == "project.production_apply"
 }
 
-func validProductionArguments(name string, args map[string]any) bool {
+func validProjectArguments(name string, args map[string]any) bool {
 	quote := name == "project.budget"
 	if quote {
-		name = textOf(args, "tool")
+		name = registeredBusinessName(textOf(args, "tool"))
+		if !productionTool(name) {
+			inner, ok := args["arguments"].(map[string]any)
+			return len(args) == 2 && ok && validProjectDocument(name, inner)
+		}
 	}
 	if !productionTool(name) {
-		return true
+		return validProjectDocument(name, args)
 	}
 	data, ok := normalizedBusinessArgs(args)
 	if !ok || !validBusinessValue(data, "project", "") {

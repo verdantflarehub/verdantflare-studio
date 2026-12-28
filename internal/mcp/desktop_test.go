@@ -205,7 +205,7 @@ func TestDesktopDirectoryTLSExactDirectoryNativeBusinessErrors(t *testing.T) {
 		imageReply(w, r, json.RawMessage(`{"content":[{"type":"text","text":"denied"}],"structuredContent":{"code":"PERMISSION_DENIED","extension":9007199254740993},"isError":true}`))
 	})
 	tools, e := d.Tools(t.Context(), f.resolve)
-	if e != nil || len(tools) != 27 {
+	if e != nil || !exactLegacyDesktopDirectory(tools) {
 		t.Fatal(e, len(tools))
 	}
 	names := make([]string, len(tools))
@@ -296,7 +296,7 @@ func TestDesktopDirectoryTLSPostDispatchBindingAndDirectoryDrift(t *testing.T) {
 						t.Error(e)
 					}
 				}
-				imageReply(w, r, json.RawMessage(`{"content":[{"type":"text","text":"PRIVATE"}]}`))
+				imageReply(w, r, json.RawMessage(`{"structuredContent":{"items":[],"note":"PRIVATE"},"isError":false}`))
 			})
 			g = gw
 			if v, _, e := d.Call(ctx, f.resolve, "project.list", []byte(`{}`)); e == nil || v != nil || calls != 1 {

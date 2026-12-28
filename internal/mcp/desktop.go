@@ -373,6 +373,9 @@ func (d *Desktop) arguments(name string, raw []byte) (map[string]any, error) {
 	if decoder.Decode(&args) != nil || args == nil || validator.Validate(args) != nil {
 		return nil, project.ErrInvalid
 	}
+	if !validProjectArguments(name, args) {
+		return nil, project.ErrInvalid
+	}
 	if strings.HasSuffix(name, ".budget") {
 		target, _ := args["tool"].(string)
 		values, _ := args["arguments"].(map[string]any)
@@ -393,7 +396,7 @@ func (d *Desktop) admitted(name string) bool {
 	if projectPreviewTool(name) {
 		return false
 	}
-	if _, ok := d.definitions[name]; !ok {
+	if tool, ok := d.definitions[name]; !ok || strings.HasPrefix(name, "project.") && !fixedBusinessDefinition(tool) {
 		return false
 	}
 	if name == "project.budget" || !strings.HasPrefix(name, "project.") || d.audio != nil {

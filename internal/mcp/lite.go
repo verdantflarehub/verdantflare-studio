@@ -260,7 +260,7 @@ func UnwrapInvocation(tools []ToolDefinition, args map[string]any) (string, map[
 		return "", nil, nil, UnsupportedControl(field)
 	}
 	inner = canonicalBudgetArgs(name, inner)
-	if !validProductionArguments(name, inner) || !validWorldMediaArguments(name, inner) || !validSpeechArguments(name, inner) ||
+	if !validCreationSpaceArguments(name, inner, "") || !validProjectArguments(name, inner) || !validWorldMediaArguments(name, inner) || !validSpeechArguments(name, inner) ||
 		!validImageArguments(name, inner) || !validVideoArguments(name, inner) ||
 		!validMusicArguments(name, inner) || !validPhotoArguments(name, inner) ||
 		!validTelaInvocation(name, inner) {

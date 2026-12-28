@@ -149,13 +149,10 @@ func TestDesktopVideoTLSScopedDirectoryAndDispatch(t *testing.T) {
 				t.Fatal(err)
 			}
 			tools, err := d.Tools(t.Context(), f.resolve)
-			want := 27
-			if scope == desktopconnection.WorkBuddyVideoScope {
-				want += 39
+			if err != nil {
+				t.Fatal(err)
 			}
-			if err != nil || len(tools) != want {
-				t.Fatal("scope directory", len(tools), err)
-			}
+			checkLegacyProfile(t, tools, scope)
 			if scope == desktopconnection.WorkBuddyImageScope {
 				if _, _, err := d.Call(t.Context(), f.resolve, "video.status", []byte(`{"task_id":"original-task"}`)); !errors.Is(err, project.ErrForbidden) || calls.Load() != 0 {
 					t.Fatal("B01 gained Video", err)

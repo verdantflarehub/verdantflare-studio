@@ -124,7 +124,7 @@ func TestDesktopProjectReadRealServicesAndCurrentPermissions(t *testing.T) {
 			t.Fatal("ungranted project released")
 		}
 	}
-	if tools, err := desktop.Tools(ctx, f.resolve); err != nil || len(tools) != 27 {
+	if tools, err := desktop.Tools(ctx, f.resolve); err != nil || !exactLegacyDesktopDirectory(tools) {
 		t.Fatal("actual dispatcher directory unavailable", err)
 	}
 	list(false, 1)

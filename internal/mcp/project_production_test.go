@@ -121,7 +121,7 @@ func TestProductionGateway(t *testing.T) {
 			}
 		}
 	}
-	if !validProductionArguments(apply, map[string]any{"action": "cut", "clips": []any{}}) {
+	if !validProjectArguments(apply, map[string]any{"action": "cut", "clips": []any{}}) {
 		t.Fatal("take-based edit should not require media IDs")
 	}
 	if calls.Load() != before {

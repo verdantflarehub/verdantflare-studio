@@ -162,10 +162,10 @@ func TestDesktopBlenderTLSOneConnectionScopesAndPinnedCalls(t *testing.T) {
 			}
 			t.Setenv("STUDIO_BLENDER_SERVICE_TOKEN", strings.Repeat("b", 32))
 			tools, err := d.Tools(t.Context(), f.resolve)
-			want := map[string]int{desktopconnection.WorkBuddyImageScope: 27, desktopconnection.WorkBuddyVideoScope: 27 + 39, desktopconnection.WorkBuddyMediaScope: 27 + 39 + 33 + 11}[scope]
-			if err != nil || len(tools) != want {
-				t.Fatal("scope directory", len(tools), err)
+			if err != nil {
+				t.Fatal(err)
 			}
+			checkLegacyProfile(t, tools, scope, append(extraProjectNames(), "blender.call", "blender.instances", "blender.tools")...)
 			call := func(name, raw string) (any, int, error) { return d.Call(t.Context(), f.resolve, name, []byte(raw)) }
 			if scope != desktopconnection.WorkBuddyMediaScope {
 				if _, _, err = call("blender.instances", `{}`); err == nil || requests.Load() != 0 {

@@ -9,7 +9,7 @@ import (
 // Image and Video task receipts have stricter projections. This boundary
 // also covers operator, budget, capability and submission responses.
 func businessMediaTool(name string) bool {
-	if productionTool(name) {
+	if strings.HasPrefix(name, "project.") && name != "project.budget" {
 		return true
 	}
 	if strings.HasPrefix(name, "world.") || worldMediaTarget(name) != "" {
@@ -105,6 +105,9 @@ func businessMediaReply(raw json.RawMessage, name string, args map[string]any) (
 }
 
 func projectBusinessData(name string, obj, args map[string]any, failed bool) bool {
+	if strings.HasPrefix(name, "project.") && !productionTool(name) {
+		return validProjectReply(obj, 0)
+	}
 	if name == "music.production_capabilities" {
 		// Check declarations before cleanup can remove properties but leave required names.
 		if value, present := obj["schemas"]; present {

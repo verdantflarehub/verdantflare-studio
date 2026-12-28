@@ -69,6 +69,31 @@ func TestDesktopCompleteProjectBoundaryAndOriginalSchema(t *testing.T) {
 	}
 }
 
+func legacyDesktopPublicNames() []string {
+	// These snapshots predate fixed-only imports. Their full definitions
+	// still pin the service, but retired routes must never reach discovery.
+	return []string{
+		"artifact.read", "artifact.write", "world.commit_status", "world.get", "world.list", "world.register",
+		"project.commit", "project.commit_status", "project.list", "project.open", "project.use_asset",
+		"image.cancel", "image.capabilities", "image.create", "image.edit", "image.faceswap", "image.import_delete",
+		"image.inpaint", "image.list", "image.rate_content", "image.result", "image.status",
+	}
+}
+
+func exactLegacyDesktopDirectory(tools []ToolDefinition) bool {
+	want := legacyDesktopPublicNames()
+	sort.Strings(want)
+	if len(tools) != len(want) {
+		return false
+	}
+	for i, tool := range tools {
+		if tool.Name != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // Real CredentialConsumer and disposable PostgreSQL; the Project and media TLS
 // peers are protocol fixtures, not the independent Project service or WorkBuddy.
 func TestDesktopCompleteProjectTLSProfileIsolationAndDispatch(t *testing.T) {
@@ -119,39 +144,7 @@ func TestDesktopCompleteProjectTLSProfileIsolationAndDispatch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// These snapshots predate fixed-only imports. Their full definitions
-			// still pin the service, but retired routes must never reach discovery.
-			want := []string{
-				"artifact.read", "artifact.write", "world.commit_status", "world.get", "world.list", "world.register",
-				"project.commit", "project.commit_status", "project.list", "project.open", "project.use_asset",
-				"image.cancel", "image.capabilities", "image.create", "image.edit", "image.faceswap", "image.import_delete",
-				"image.inpaint", "image.list", "image.rate_content", "image.result", "image.status",
-			}
-			if scope != desktopconnection.WorkBuddyImageScope {
-				for _, name := range desktopVideoNames {
-					if !strings.HasPrefix(name, "video.import") {
-						want = append(want, name)
-					}
-				}
-			}
-			if scope == desktopconnection.WorkBuddyMediaScope {
-				want = append(want, "project.create", "project.delete", "project.restore", "project.lifecycle_status",
-					"project.review_open", "project.review_append", "project.review_status",
-					"speech.capabilities", "speech.list", "speech.result", "speech.status", "speech.voices")
-				for _, name := range desktopMusicNames {
-					if name != "asset.import" {
-						want = append(want, name)
-					}
-				}
-			}
-			sort.Strings(want)
-			got := make([]string, len(tools))
-			for i, tool := range tools {
-				got[i] = tool.Name
-			}
-			if !slices.Equal(got, want) {
-				t.Fatalf("profile directory: got %v, want %v", got, want)
-			}
+			checkLegacyProfile(t, tools, scope, extraProjectNames()...)
 			id := "01900000-0000-7000-8000-000000000001"
 			raw := []byte(`{"commit_id":"` + id + `","name":"Desktop project","category":"test","entry_path":"entry.md","entry_text":"# Draft"}`)
 			if scope != desktopconnection.WorkBuddyMediaScope {
@@ -470,4 +463,45 @@ func TestProductionProjectSourceSchemas(t *testing.T) {
 		t.Fatal("interactive action exposed to desktop")
 	}
 	t.Logf("production project directory: %d tools, sha256 %s", len(production), hash)
+}
+
+func extraProjectNames() []string {
+	return []string{"project.create", "project.delete", "project.restore", "project.lifecycle_status", "project.review_open", "project.review_append", "project.review_status"}
+}
+
+func legacyProfileNames(scope string) []string {
+	want := legacyDesktopPublicNames()
+	if scope != desktopconnection.WorkBuddyImageScope {
+		for _, name := range desktopVideoNames {
+			if !strings.HasPrefix(name, "video.import") {
+				want = append(want, name)
+			}
+		}
+	}
+	if scope == desktopconnection.WorkBuddyMediaScope {
+		want = append(want,
+			"speech.capabilities", "speech.list", "speech.result", "speech.status", "speech.voices")
+		for _, name := range desktopMusicNames {
+			if name != "asset.import" {
+				want = append(want, name)
+			}
+		}
+	}
+	return want
+}
+
+func checkLegacyProfile(t *testing.T, tools []ToolDefinition, scope string, extras ...string) {
+	t.Helper()
+	want := legacyProfileNames(scope)
+	if scope == desktopconnection.WorkBuddyMediaScope {
+		want = append(want, extras...)
+	}
+	sort.Strings(want)
+	got := make([]string, len(tools))
+	for i, tool := range tools {
+		got[i] = tool.Name
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("scope directory: got %v, want %v", got, want)
+	}
 }

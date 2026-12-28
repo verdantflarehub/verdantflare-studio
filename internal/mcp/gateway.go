@@ -373,8 +373,8 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 		return nil, 400, UnsupportedControl(field)
 	}
 	args = canonicalBudgetArgs(name, args)
-	if !validProductionArguments(name, args) {
-		return nil, 400, errors.New("invalid production media arguments")
+	if !validProjectArguments(name, args) {
+		return nil, 400, errors.New("invalid project media arguments")
 	}
 	if !validWorldMediaArguments(name, args) {
 		return nil, 400, errors.New("invalid World media arguments")
@@ -408,11 +408,7 @@ func (g *Gateway) CallVerified(ctx context.Context, name string, args map[string
 		return g.callMediaArtifact(ctx, p, name, args, projectHeader, nil)
 	}
 	if name == "project.creation_space" {
-		action, _ := args["action"].(string)
-		audio, _ := args["audio"].(map[string]any)
-		readOrEnsure := len(args) == 1 && (action == "lookup" || action == "ensure")
-		register := len(args) == 2 && action == "register_audio" && validCreationAudio(audio)
-		if projectHeader != "" || (!readOrEnsure && !register) {
+		if !validCreationSpaceArguments(name, args, projectHeader) {
 			return nil, http.StatusBadRequest, errors.New("invalid creation space request")
 		}
 	} else if HasMediaScope(name, args) {
@@ -589,8 +585,11 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 		return nil, 400, UnsupportedControl(field)
 	}
 	args = canonicalBudgetArgs(name, args)
-	if !validProductionArguments(name, args) {
-		return nil, 400, errors.New("invalid production media arguments")
+	if !validCreationSpaceArguments(name, args, headers["X-Project-Id"]) {
+		return nil, 400, errors.New("invalid creation space request")
+	}
+	if !validProjectArguments(name, args) {
+		return nil, 400, errors.New("invalid project media arguments")
 	}
 	if !validWorldMediaArguments(name, args) {
 		return nil, 400, errors.New("invalid World media arguments")
@@ -837,6 +836,14 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 			if json.Unmarshal(envelope["jsonrpc"], &version) != nil || version != "2.0" || json.Unmarshal(envelope["id"], &id) != nil || id != headers["X-Request-Id"] {
 				return fail("downstream response identity mismatch", "protocol", "identity_mismatch", resp.StatusCode)
 			}
+		}
+		if name == "project.creation_space" {
+			out, ok := creationSpaceReply(result, headers["X-Request-Id"], resp.StatusCode)
+			raw, err := json.Marshal(out)
+			if !ok || err != nil {
+				return fail("invalid creation space response", "protocol", "invalid_receipt", resp.StatusCode)
+			}
+			return json.RawMessage(raw), resp.StatusCode, nil
 		}
 		if imageReceiptTool(name) {
 			projected, ok := imageReadResult(name, args, headers["X-Project-Id"], result)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/desktopconnection"
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
@@ -468,7 +469,7 @@ func validCreationAudio(audio map[string]any) bool {
 	case "emotion":
 		return len(audio) == 5
 	case "voice":
-		return len(audio) == 8 && strings.TrimSpace(value("label")) != "" && (value("engine") == "indextts2" || value("engine") == "cosyvoice3") && projectTransferSHA(value("model_manifest_sha256"))
+		return len(audio) == 8 && strings.TrimSpace(value("label")) != "" && utf8.RuneCountInString(value("label")) <= 64 && !inlineMedia.MatchString(value("label")) && (value("engine") == "indextts2" || value("engine") == "cosyvoice3") && projectTransferSHA(value("model_manifest_sha256"))
 	}
 	return false
 }

@@ -33,7 +33,8 @@ func TestArtifactWebDownload(t *testing.T) {
 		size, status int
 	}{
 		{"matchingDraft", 4, 200}, {"emptyProject", 4, 400}, {"duplicateProject", 4, 400},
-		{"valid", 40000, 200}, {"empty", 0, 200}, {"revoke", 4, 403}, {"revokePartial", 40000, 200}, {"corrupt", 4, 502}, {"wrongVersion", 4, 502}, {"wrongScope", 4, 400},
+		{"valid", 40000, 200}, {"empty", 0, 200}, {"revoke", 4, 403}, {"revokeBeforeFirst", 40000, 403},
+		{"revokePartial", 40000, 200}, {"corrupt", 4, 502}, {"wrongVersion", 4, 502}, {"wrongScope", 4, 400},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := strings.Repeat("x", tc.size)
@@ -43,9 +44,9 @@ func TestArtifactWebDownload(t *testing.T) {
 				w.Header().Set("X-Request-Id", rid)
 				switch r.URL.Path {
 				case "/internal/v1/world/authorize_draft_media":
-					checks.Add(1)
+					check := checks.Add(1)
 					w.Header().Set("Content-Type", "application/json")
-					if reads.Load() > 0 && strings.HasPrefix(tc.name, "revoke") {
+					if reads.Load() > 0 && (tc.name == "revoke" || tc.name == "revokeBeforeFirst" || tc.name == "revokePartial" && check == 3) {
 						w.WriteHeader(403)
 						json.NewEncoder(w).Encode(map[string]string{"request_id": rid, "code": "PERMISSION_DENIED", "message": "internal"})
 						return
@@ -101,11 +102,18 @@ func TestArtifactWebDownload(t *testing.T) {
 			if resp.StatusCode != tc.status || reads.Load() != wantReads {
 				t.Fatalf("status %d reads %d checks %d bytes %d", resp.StatusCode, reads.Load(), checks.Load(), len(body))
 			}
+			wantChecks := int32(2)
+			if tc.size > 32<<10 && tc.name != "revokeBeforeFirst" {
+				wantChecks++
+			}
+			if (tc.status == 200 || tc.status == 403) && checks.Load() != wantChecks {
+				t.Fatalf("authorization checks %d, want %d", checks.Load(), wantChecks)
+			}
 			if tc.name == "revokePartial" {
 				if !errors.Is(err, io.ErrUnexpectedEOF) || string(body) != data[:32<<10] {
 					t.Fatal("partial download", len(body), err)
 				}
-			} else if err != nil || tc.status == 200 && (string(body) != data || checks.Load() != 2) || tc.status != 200 && (!json.Valid(body) || resp.Header.Get("ETag") != "") {
+			} else if err != nil || tc.status == 200 && string(body) != data || tc.status != 200 && (!json.Valid(body) || resp.Header.Get("ETag") != "") {
 				t.Fatal("invalid delivery", len(body), err, checks.Load())
 			}
 		})

@@ -30,6 +30,38 @@ type desktopCloseCounter struct {
 func (c *desktopCloseCounter) Read(b []byte) (int, error) { return c.reader.Read(b) }
 func (c *desktopCloseCounter) Close() error               { c.closed++; return nil }
 
+func TestDesktopDownloadFirstAndFinalAuthorization(t *testing.T) {
+	for _, tc := range []struct {
+		name                            string
+		size, denyAt, checks, delivered int
+	}{
+		{"one-block", desktopDownloadBlock, 0, 1, desktopDownloadBlock},
+		{"one-over", desktopDownloadBlock + 1, 0, 2, desktopDownloadBlock + 1},
+		{"multiple", desktopDownloadBlock * 4, 0, 2, desktopDownloadBlock * 4},
+		{"revoked-before-first", desktopDownloadBlock*4 + 1, 1, 1, 0},
+		{"revoked-before-final", desktopDownloadBlock*4 + 1, 2, 2, desktopDownloadBlock * 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := bytes.Repeat([]byte("a"), tc.size)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			checks := 0
+			body := &desktopDownloadBody{ctx: ctx, source: io.NopCloser(bytes.NewReader(data)), remaining: int64(len(data)), expected: desktopHash(data), digest: sha256.New(), cancel: cancel, authorize: func() error {
+				checks++
+				if checks == tc.denyAt {
+					return project.ErrForbidden
+				}
+				return nil
+			}}
+			defer body.Close()
+			got, err := io.ReadAll(body)
+			if checks != tc.checks || len(got) != tc.delivered || !bytes.Equal(got, data[:tc.delivered]) || (tc.denyAt == 0 && err != nil) || (tc.denyAt != 0 && !errors.Is(err, project.ErrForbidden)) {
+				t.Fatalf("checks=%d bytes=%d err=%v", checks, len(got), err)
+			}
+		})
+	}
+}
+
 func TestDesktopArtifactTransferBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

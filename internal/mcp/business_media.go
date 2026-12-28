@@ -67,6 +67,9 @@ func transportField(key string) bool {
 
 // Version selection, revocation and the WAV basename are root arguments only.
 func privateMediaField(name, key string, root bool) bool {
+	if projectDocumentField(name, key, root) {
+		return false
+	}
 	if root && (name == "image.result" && key == "original" ||
 		name == "image.import_delete" && key == "import_id" ||
 		name == "music.audio.bind" && key == "filename") {

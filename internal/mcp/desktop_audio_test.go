@@ -190,16 +190,10 @@ func TestDesktopAudioTLSProfilesCredentialsAndRevocation(t *testing.T) {
 				t.Fatal(err)
 			}
 			tools, err := d.Tools(t.Context(), f.resolve)
-			want := 27
-			if scope == desktopconnection.WorkBuddyVideoScope {
-				want = 27 + 39
+			if err != nil {
+				t.Fatal(err)
 			}
-			if scope == desktopconnection.WorkBuddyMediaScope {
-				want = 27 + 39 + 31
-			}
-			if err != nil || len(tools) != want {
-				t.Fatal("exact scope directory", len(tools), err)
-			}
+			checkLegacyProfile(t, tools, scope)
 			for _, tool := range tools {
 				if legacyVideoImport(tool.Name) || legacyMusicImport(tool.Name) {
 					t.Fatal("retired import advertised", tool.Name)
