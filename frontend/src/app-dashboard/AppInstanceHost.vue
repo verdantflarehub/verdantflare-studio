@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { createDashboardWebClient } from './web-client'
 
 const props = defineProps<{ workspaceSessionId: string; installationId: string }>()
-const emit = defineEmits<{ (e: 'loaded', info: { appId: string; instanceName: string }): void }>()
+const frameTitle = ref('应用实例工作区')
 const client = createDashboardWebClient(location.origin)
 const frame = ref<HTMLIFrameElement>(), entry = ref(''), message = ref('正在打开实例工作区…')
 const lifetime = new AbortController()
@@ -47,7 +47,7 @@ onMounted(async () => {
   try {
     const launch = await client.inspectWorkspace(props.workspaceSessionId, props.installationId, lifetime.signal)
     if (lifetime.signal.aborted) return
-    emit('loaded', { appId: launch.appId, instanceName: launch.instanceName || launch.instanceId })
+    frameTitle.value = launch.instanceName || launch.instanceId
     entry.value = launch.entryUrl
     message.value = ''
     loading = setTimeout(() => { message.value = '实例工作区加载超时，请关闭后重试。' }, 30000)
@@ -64,7 +64,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="instance-workspace">
     <p v-if="message" role="status">{{ message }}</p>
-    <iframe v-if="entry" ref="frame" :src="entry" title="应用实例工作区" allow="clipboard-write" sandbox="allow-scripts allow-same-origin allow-downloads" referrerpolicy="no-referrer" />
+    <iframe v-if="entry" ref="frame" :src="entry" :title="frameTitle" allow="clipboard-write" sandbox="allow-scripts allow-same-origin allow-downloads" referrerpolicy="no-referrer" />
   </section>
 </template>
 

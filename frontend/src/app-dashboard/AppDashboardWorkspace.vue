@@ -12,7 +12,7 @@ import { inspectNavigationOrReopen } from './navigation-guard'
 import { createSessionRecovery } from './session-recovery'
 import type { OpenedDashboard } from './web-client'
 import { createOnceReleaseSession, DashboardSessions, HOT_SWITCH_SKELETON_DELAY_MS } from './sessions'
-import { appIdPattern, browserDashboardPath, dashboardAppId, dashboardLocation, dashboardOwnsBreadcrumb, dashboardSdkRoute, dashboardSubrouteBreadcrumb, installationPattern, instanceWorkspaceLocation } from './routes'
+import { appIdPattern, browserDashboardPath, dashboardAppId, dashboardLocation, dashboardSdkRoute, installationPattern, instanceWorkspaceLocation } from './routes'
 import type { SDKAdapters } from './types'
 import { openMediaPreview, closeMediaPreview } from '../platform/media-preview'
 import { createNavigationTransport } from '../navigation/transport'
@@ -95,31 +95,9 @@ const actorScope = computed(() => !identity.connected ? '' : JSON.stringify([ide
   props.authorizationEpoch ?? '',
   [...(identity.identity.roles ?? [])].sort(), [...(identity.identity.scopes ?? [])].sort()]))
 const visible = computed(() => props.active && !workspaceId.value && ['resolved', 'ready'].includes(state.value))
-const ownsBreadcrumb = computed(() => visible.value && (Boolean(selection.value?.launch.ownsBreadcrumb) || dashboardOwnsBreadcrumb(currentAppId.value, currentAppPath.value)))
 const mediaCreator = computed(() => visible.value && currentAppPath.value.split('?')[0] === '/studio'
   && ['image-mcp', 'video-mcp', 'speech-mcp', 'music-mcp'].includes(currentAppId.value ?? ''))
-const workspaceIdentity = shallowRef<{ sessionId: string; installationId: string; appId: string; name: string }>()
-const currentWorkspace = computed(() => workspaceId.value && workspaceIdentity.value?.sessionId === workspaceId.value
-  && workspaceIdentity.value.installationId === props.installationId ? workspaceIdentity.value : undefined)
-const workspaceInstanceName = computed(() => currentWorkspace.value?.name ?? '')
-const breadcrumbAppId = computed(() => currentAppId.value ?? dashboardAppId(props.installationId, currentWorkspace.value))
-const breadcrumbLocation = computed(() => breadcrumbAppId.value ? dashboardLocation(breadcrumbAppId.value) : undefined)
-const title = computed(() => breadcrumbAppId.value ? (props.titles[breadcrumbAppId.value] ?? breadcrumbAppId.value) : '应用控制台')
-const subrouteBreadcrumb = computed(() =>
-  !workspaceId.value && !navigationChild.value && !ownsBreadcrumb.value
-    ? dashboardSubrouteBreadcrumb(breadcrumbAppId.value, currentAppPath.value)
-    : [],
-)
-const showHostBreadcrumb = computed(() =>
-  Boolean(workspaceId.value)
-  || (!ownsBreadcrumb.value && (Boolean(navigationChild.value) || subrouteBreadcrumb.value.length > 0 || (visible.value && !navigationEntry.value))),
-)
-const rootBreadcrumbIsCurrent = computed(() =>
-  !workspaceId.value && !navigationChild.value && subrouteBreadcrumb.value.length === 0,
-)
-function workspaceLoaded(info: { appId: string; instanceName: string }) {
-  workspaceIdentity.value = { sessionId: workspaceId.value, installationId: props.installationId, appId: info.appId, name: info.instanceName }
-}
+const title = computed(() => currentAppId.value ? (props.titles[currentAppId.value] ?? currentAppId.value) : '应用控制台')
 const confirmDiscard = async () => window.confirm('控制台有未保存的修改，确定放弃并关闭吗？')
 const messages: Record<string, string> = {
   UNAUTHENTICATED: '请先登录，再打开应用控制台。',
@@ -309,8 +287,6 @@ function createDashboardBinding(opened: OpenedDashboard) {
       const launch = await recovery.runOperation(sid => client!.openInstance(sid, opened.launch.installationId, input, signal), signal)
       try {
         if (signal.aborted || opened.context.contextRevision !== selection.value?.context.contextRevision) throw new Error('REQUEST_CANCELLED')
-        workspaceIdentity.value = { sessionId: launch.workspaceSessionId, installationId: launch.installationId,
-          appId: launch.appId, name: launch.instanceName || launch.instanceId }
         const failed = await router.push(instanceWorkspaceLocation(launch.installationId, launch.workspaceSessionId))
         if (failed) throw new Error('NAVIGATION_CANCELLED')
       } catch (cause) {
@@ -349,7 +325,6 @@ watch([() => props.active, () => props.installationId, () => route.fullPath, wor
   if (!props.active) { skeletonVisible.value = false; state.value = 'idle'; return }
   if (!scope) { showError(new Error('UNAUTHENTICATED')); return }
   if (workspaceId.value) { skeletonVisible.value = false; state.value = 'idle'; error.value = ''; return }
-  workspaceIdentity.value = undefined
   // Rechecking a route in the same authorized session must not hide its surface:
   // hiding clamps the outer scroll and makes the app save that zero as its return position.
   const sameSession = selection.value?.launch.installationId === props.installationId || selection.value?.context.appId === props.installationId
@@ -448,22 +423,6 @@ onBeforeUnmount(() => { clearSkeletonTimer(); revision++; pending?.abort(); void
   <main v-show="active" @drop.capture="captureDrop" class="main embed-active" :class="{ 'workspace-active': Boolean(workspaceId), 'media-creator': mediaCreator }">
     <div class="workspace">
       <slot name="notice" />
-      <div v-if="showHostBreadcrumb" class="dashboard-context"><nav class="dashboard-breadcrumb" aria-label="面包屑">
-        <a v-if="breadcrumbLocation && !rootBreadcrumbIsCurrent" :href="router.resolve(breadcrumbLocation).href" @click.prevent="router.push(breadcrumbLocation)">{{ title }}</a>
-        <span v-else class="breadcrumb-current" :aria-current="rootBreadcrumbIsCurrent ? 'page' : undefined">{{ title }}</span>
-        <template v-if="!workspaceId && navigationChild"><span aria-hidden="true" class="breadcrumb-sep"> / </span><span class="breadcrumb-current" aria-current="page">{{ navigationChild.title }}</span></template>
-        <template v-else-if="!workspaceId && subrouteBreadcrumb.length > 0">
-          <template v-for="(item, idx) in subrouteBreadcrumb" :key="idx">
-            <span aria-hidden="true" class="breadcrumb-sep"> / </span>
-            <a v-if="item.location" :href="router.resolve(item.location).href" @click.prevent="router.push(item.location)">{{ item.label }}</a>
-            <span v-else class="breadcrumb-current" aria-current="page">{{ item.label }}</span>
-          </template>
-        </template>
-        <template v-if="workspaceId && workspaceInstanceName">
-          <span aria-hidden="true" class="breadcrumb-sep"> / </span>
-          <span class="breadcrumb-current">{{ workspaceInstanceName }}</span>
-        </template>
-      </nav></div>
       <DashboardLoadingSkeleton
         v-if="!workspaceId && skeletonVisible && (state === 'resolving' || state === 'resolved')"
         :title="navigationChild?.title ?? title"
@@ -474,14 +433,12 @@ onBeforeUnmount(() => { clearSkeletonTimer(); revision++; pending?.abort(); void
         :confirm-discard="confirmDiscard"
         @ready="ready" @error="dashboardError" @cancelled="cancelled" @retry="retry++" />
       <AppInstanceHost v-if="workspaceId && actorScope" :key="actorScope + workspaceId" ref="instanceHost"
-        :workspace-session-id="workspaceId" :installation-id="installationId"
-        @loaded="workspaceLoaded" />
+        :workspace-session-id="workspaceId" :installation-id="installationId" />
     </div>
   </main>
 </template>
 
 <style scoped>
-.dashboard-context{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:6px}.dashboard-context .dashboard-breadcrumb{margin:0}
 .main.embed-active.workspace-active {
   padding: 16px 24px 16px 24px;
 }
@@ -493,36 +450,6 @@ onBeforeUnmount(() => { clearSkeletonTimer(); revision++; pending?.abort(); void
     --vf-creator-height: calc(100dvh - var(--creator-top) - var(--creator-bottom));
     padding-block: var(--creator-top) var(--creator-bottom);
   }
-}
-.dashboard-breadcrumb {
-  display: flex;
-  flex-wrap: wrap;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--muted);
-  margin-bottom: 6px;
-}
-.workspace-active .dashboard-breadcrumb {
-  margin-bottom: 10px;
-}
-.dashboard-breadcrumb a {
-  color: var(--muted);
-  text-decoration: none;
-  transition: color 0.15s ease;
-}
-.dashboard-breadcrumb a:hover {
-  color: var(--ink);
-}
-.dashboard-breadcrumb .breadcrumb-sep {
-  color: var(--muted-2);
-  font-size: 12px;
-}
-.dashboard-breadcrumb .breadcrumb-current {
-  color: var(--ink);
-  font-weight: 500;
 }
 .heading {
   margin-bottom: 12px;
