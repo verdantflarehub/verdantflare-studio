@@ -57,6 +57,7 @@ func TestDashboardRunStatus(t *testing.T) {
 				data["project_id"] = rev
 			case "video.status":
 			case "video.result":
+				data["artifact_id"] = "fixed"
 				data["project_id"] = pid
 			default:
 				t.Error("unapproved tool")
@@ -121,7 +122,7 @@ func TestCompletedVideoRequiresVerifiedProject(t *testing.T) {
 				case "video.status":
 					return map[string]any{"task_id": "original", "status": tc.state, "project_id": tc.scope}
 				case "video.result":
-					return map[string]any{"task_id": tc.receiptTask, "status": tc.receiptStatus, "project_id": tc.receiptProject, "download_path": "private"}
+					return map[string]any{"task_id": tc.receiptTask, "status": tc.receiptStatus, "project_id": tc.receiptProject, "artifact_id": "fixed", "download_path": "private"}
 				default:
 					t.Error("unexpected tool")
 					return nil
@@ -323,5 +324,37 @@ func TestInterruptedRunLookupNeverAcceptsLateResults(t *testing.T) {
 				t.Errorf("accepted or retried interrupted %s lookup (denied %t)", tc.service, denied)
 			}
 		}
+	}
+}
+
+func TestVideoCompletionChecksPrimaryOutput(t *testing.T) {
+	for _, tc := range []struct{ name, statusID, statusOutput, id, output, want string }{
+		{"missing", "", "", "", "", "unknown"},
+		{"empty", "", "", " ", "", "unknown"},
+		{"missing despite status", "a", "", "", "", "unknown"},
+		{"conflicting result", "", "", "a", "b", "unknown"},
+		{"conflicting status", "a", "b", "a", "a", "unknown"},
+		{"changed", "b", "", "a", "", "unknown"},
+		{"changed alias", "", "b", "a", "a", "unknown"},
+		{"primary only", "", "", "a", "", "completed"},
+		{"alias only", "", "a", "", "a", "completed"},
+		{"consistent", "a", "a", "a", "a", "completed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &runTestGateway{call: func(name string, args map[string]any, p project.Principal, scope string) any {
+				switch name {
+				case "video.status":
+					return map[string]string{"task_id": "task", "status": "succeeded", "artifact_id": tc.statusID, "output_artifact_id": tc.statusOutput}
+				case "video.result":
+					return map[string]string{"task_id": "task", "project_id": runTestProject, "status": "succeeded", "artifact_id": tc.id, "output_artifact_id": tc.output}
+				}
+				t.Error("unexpected tool")
+				return nil
+			}}
+			checkRunPage(t, g, "video", []string{"task"}, []string{tc.want})
+			if g.calls.Load() != 2 {
+				t.Error("expected only original status and result")
+			}
+		})
 	}
 }
