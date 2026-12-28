@@ -83,7 +83,8 @@ export async function projectCreation(value: Json, context: AppContext, host: Ho
 
 async function execute(value: Json, context: AppContext, host: Host, dispatch: () => void): Promise<Json> {
   const { projectId, revisionId, medium, object, ...input } = record(value)
-  const look = medium === 'image' && typeof object === 'string' && /^look(\/[A-Za-z0-9_-]{1,128}){4}$/.test(object)
+  const sharedLook = medium === 'image' && typeof object === 'string' && /^look(\/[A-Za-z0-9_-]{1,128}){2}$/.test(object)
+  const look = sharedLook || medium === 'image' && typeof object === 'string' && /^look(\/[A-Za-z0-9_-]{1,128}){4}$/.test(object)
   const frame = look || medium === 'image' && typeof object === 'string' && /^frame(\/[A-Za-z0-9_-]{1,64}){3}$/.test(object)
   if (
     context.appId !== 'project' ||
@@ -188,7 +189,8 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
           (!look && !record(row.reference).value) || record(row.reference).human !== true) return denied()
       if (look) {
         const ref=record(row.reference)
-        if (!id.test(String(source.version)) || !/^[a-zA-Z0-9_-]+$/.test(String(record(row.look_state).value || '')) ||
+        if ((sharedLook && String(object).split('/')[2] !== record(row.look_state).value) ||
+            !id.test(String(source.version)) || !/^[a-zA-Z0-9_-]+$/.test(String(record(row.look_state).value || '')) ||
             typeof record(row.look_version).value !== 'string' ||
             [row.prompt, row.reference, row.look_state, row.look_version].some(field =>
               record(field).human !== true || record(field).version !== source.version) ||

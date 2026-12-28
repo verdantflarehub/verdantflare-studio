@@ -398,9 +398,9 @@ test('a long human decision is never dropped or truncated to request a director 
   assert.equal(queries.length, 1)
 })
 
-for (const look of [false,true]) for (const guide of [true,false]) for (const edit of [true, false]) test((look?'drama appearance ':'drama frame ')+(guide?'with a guide ':'')+'binds the saved reference to ' + (edit ? 'image.edit' : 'image.create'), async () => {
+for (const look of [false,true,'default']) for (const guide of [true,false]) for (const edit of [true, false]) test((look==='default'?'drama default portrait ':look?'drama appearance ':'drama frame ')+(guide?'with a guide ':'')+'binds the saved reference to ' + (edit ? 'image.edit' : 'image.create'), async () => {
   const { host, manifest, run, calls, opened } = setup('image')
-  const object = look?'look/E2/S1/SH003/coat':'frame/E2/S1/SH003'
+  const object = look==='default'?'look/coat/day':look?'look/E2/S1/SH003/coat':'frame/E2/S1/SH003'
   manifest.category = 'ai_short_drama'
   manifest.domain_documents.push({ document_type:'project-content', file_id:projectId })
   manifest.files = [
@@ -547,9 +547,8 @@ test('a selected frame requires live inpaint support, pinned mask, original and 
 })
 
 
-test('a first costume can be generated from text, only for a saved human appearance',async()=>{
+for (const object of ['look/E2/S1/SH003/coat','look/coat/night']) test('a first costume needs a saved human appearance '+object,async()=>{
   const {manifest,run,calls}=setup('image')
-  const object='look/E2/S1/SH003/coat'
   manifest.category='ai_short_drama'
   manifest.domain_documents.push({document_type:'project-content',file_id:projectId})
   manifest.files=[{file_id:projectId,path:'doc.json',content_ref:{version_id:revisionId}}]
@@ -559,6 +558,11 @@ test('a first costume can be generated from text, only for a saved human appeara
   }
   const [m]=await run({object,action:'catalog'})
   const submit={object,action:'submit',intentId,prompt:row.prompt.value,path:m.path,model:m.model,revision:m.revision,aspectRatio:'1:1'}
+  if(object==='look/coat/night'){
+    row.look_state.value='child'
+    assert.equal((await run(submit)).status,'not_sent')
+    row.look_state.value='night'
+  }
   for(const key of Object.keys(row)){
     row[key].version=projectId
     assert.equal((await run(submit)).status,'not_sent')
