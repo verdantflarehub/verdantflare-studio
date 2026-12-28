@@ -1,5 +1,5 @@
 import type { AppContext, Json } from '../app-dashboard/types'
-import { record, type Row } from './creation-request.ts'
+import { fields, record, type Row } from './creation-request.ts'
 import { readCreationCatalog } from './creation-catalog.ts'
 import { receipt, projectResult, validTask } from './creation-receipt.ts'
 import { runCreation } from './creation-flow.ts'
@@ -327,11 +327,19 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
         object,
       ])
     const key = scope + ':' + project
-    // The dashboard's original intent is also Music's request_id. Across
-    // devices, only restore the operation bound to this object in Project.
+    // Music may finish before the dashboard receives its first reply. Keep
+    // one scoped request ID across that gap. A busy request has no server row.
+    const last = key + ':last'
     if (input.action === 'status' && host.storage.getItem(key) !== intentId) {
       if (host.storage.getItem(key) !== null) return denied()
-      original()
+      const recent = host.storage.getItem(last)
+      const refused = recent === 'busy:' + intentId
+      const saved = !refused && recent !== intentId ? original() : undefined
+      if (refused || saved?.status === 'busy') {
+        fields(musicInput, ['action'])
+        await host.authorize()
+        return { status: 'busy' }
+      }
     }
     const storage = {
       getItem(k: string) {
@@ -346,6 +354,12 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     }
     result = await runMusicCreation(musicInput, {
       ...host,
+      beforeRelease(request, busy) {
+        if (host.storage.getItem(key) !== request) return
+        const marker = busy ? 'busy:' + request : request
+        host.storage.setItem(last, marker)
+        if (host.storage.getItem(last) !== marker) throw Error('RECOVERY_STORAGE_UNAVAILABLE')
+      },
       async call(tool, args, scope) {
         if (tool !== 'music.generate') return call(tool, args, scope)
         // The song journal was reserved under the same lock. Release only

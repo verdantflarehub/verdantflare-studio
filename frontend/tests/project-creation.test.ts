@@ -572,3 +572,73 @@ for (const object of ['look/E2/S1/SH003/coat','look/coat/night']) test('a first 
   assert.equal((await run(submit)).status,'running')
   assert.deepEqual(calls.filter(n=>['image.create','image.edit'].includes(n)),['image.create'])
 })
+
+for (const state of ['busy', 'completed', 'failed']) {
+  test('project music recovers a lost ' + state + ' reply before the first project save', async () => {
+    const { run, host, manifest, saved, opened } = setup('music')
+    const submit = { action: 'submit', intentId, lyrics: 'song', style: 'test', seconds: 60, candidate: 1 }
+    const read = { action: 'status', intentId }
+    const original = host.call
+    const requests = []
+    let interrupted = false
+    host.authorize = async () => {
+      if (interrupted) throw Error('closed before delivery')
+    }
+    host.call = async (name, args, project) => {
+      if (!['music.generate', 'music.status'].includes(name) || args.creation_spec)
+        return original(name, args, project)
+      assert.equal(project, projectId)
+      requests.push([name, args.request_id])
+      if (name === 'music.generate') {
+        if (args.request_id !== intentId) return original(name, args, project)
+        interrupted = true
+      } else if (args.request_id !== intentId) {
+        return original(name, args, project)
+      } else if (state === 'busy') {
+        throw Error('there is no task to query')
+      }
+      return { project_id: project, operation: 'music.generate', request_id: args.request_id, status: state,
+        ...(state === 'completed' ? { task_id: 'task_123456789abc' } : {}) }
+    }
+    await assert.rejects(run(submit), /closed before delivery/)
+    interrupted = false
+    await assert.rejects(run({ ...read, object: 'draft/other' }))
+    await assert.rejects(run({ ...read, intentId: revisionId }))
+    opened.can_write = false
+    await assert.rejects(run(read))
+    opened.can_write = true
+    const response = await run(read)
+    assert.equal(response.status, state)
+    assert.equal(response.taskId, state === 'completed' ? 'task_123456789abc' : undefined)
+    assert.deepEqual(requests, [['music.generate', intentId], ...(state === 'busy' ? [] : [['music.status', intentId]])])
+    assert.ok([...saved.values()].every(v => !v.includes('song') && !v.includes('test')))
+    manifest.extensions['studio.workbench'].main.generation = { value: JSON.stringify({ ...response, intentId }) }
+    saved.clear()
+    assert.equal((await run(read)).status, state)
+    assert.equal((await run({ ...submit, intentId: revisionId })).status, 'running')
+    await assert.rejects(run(read))
+    assert.equal((await run({ ...read, intentId: revisionId })).status, 'running')
+    assert.deepEqual(requests.filter(([name]) => name === 'music.generate').map(([, request]) => request), [intentId, revisionId])
+  })
+}
+
+test('an unknown song reply and a missing status never release a pending request', async () => {
+  const { run, host, saved } = setup('music')
+  const submit = { action: 'submit', intentId, lyrics: 'song', style: 'test', seconds: 60, candidate: 1 }
+  const original = host.call
+  let writes = 0
+  host.call = async (name, args, project) => {
+    if (name === 'music.generate') {
+      writes++
+      throw Error('timeout')
+    }
+    if (name === 'music.status' && !args.creation_spec)
+      return { project_id: project, request_id: args.request_id, status: 'not_found' }
+    return original(name, args, project)
+  }
+  await assert.rejects(run(submit), /timeout/)
+  await assert.rejects(run({ action: 'status', intentId }), /SONG_UNCONFIRMED/)
+  await assert.rejects(run({ ...submit, intentId: revisionId }), /SONG_PENDING/)
+  assert.deepEqual([...saved.values()], [intentId])
+  assert.equal(writes, 1)
+})
