@@ -155,8 +155,8 @@ func publicBudgetFields(value any, inspectText bool) bool {
 					return false
 				}
 			}
-			switch k {
-			case "prompt", "negative_prompt", "account_id", "channel_account_id", "token", "api_key", "password", "access_token", "refresh_token", "authorization", "platform_points":
+			switch compactMediaKey(k) {
+			case "prompt", "negativeprompt", "accountid", "channelaccountid", "token", "apikey", "password", "accesstoken", "refreshtoken", "authorization", "platformpoints":
 				return false
 			case "content":
 				if inspectText {

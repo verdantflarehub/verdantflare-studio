@@ -6,7 +6,7 @@ import (
 )
 
 func TestPublicBudgetReply(t *testing.T) {
-	for _, key := range []string{"prompt", "negative_prompt", "account_id", "channel_account_id", "token", "api_key", "password", "access_token", "refresh_token", "authorization", "platform_points", "steps_count"} {
+	for _, key := range []string{"prompt", "negative_prompt", "account_id", "channel_account_id", "token", "api_key", "password", "access_token", "refresh_token", "authorization", "platform_points", "channelAccountId", "apiKey", "access-token", "negativePrompt", "platformPoints", "refreshToken", "Account-ID", "steps_count"} {
 		data := map[string]any{"basis": map[string]any{"steps": []any{[]any{map[string]any{key: 1}}}}, "points": nil}
 		raw, _ := json.Marshal(data)
 		for _, result := range []any{data, map[string]any{"structuredContent": data}, map[string]any{"content": []any{map[string]any{"type": "text", "text": string(raw)}}}} {
