@@ -207,7 +207,7 @@ func (s *Server) midjourneyDesktop(c *gin.Context) {
 }
 
 // kasmDesktopProxy keeps identity revalidation and header isolation common to
-// both channels. Management authorization remains authoritative on each probe.
+// all desktop channels. Management authorization remains authoritative on each probe.
 func (s *Server) kasmDesktopProxy(appID, upstream, healthPath, token string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		managementEnv := "STUDIO_" + strings.ToUpper(strings.ReplaceAll(appID, "-", "_")) + "_ORIGIN"
@@ -215,9 +215,22 @@ func (s *Server) kasmDesktopProxy(appID, upstream, healthPath, token string) gin
 		request := func(ctx context.Context, actor dashboard.Actor, requestID, method, path string) (int, http.Header, []byte, error) {
 			return desktopManagementRequest(ctx, actor, requestID, method, path, origin, valid, strings.TrimSpace(os.Getenv(token)))
 		}
+		var viewerSession string
 		check := func(ctx context.Context, actor dashboard.Actor, requestID string) error {
 			status, _, body, err := request(ctx, actor, requestID, http.MethodGet, healthPath)
-			return desktopStatus(status, body, err)
+			if err := desktopStatus(status, body, err); err != nil {
+				return err
+			}
+			if appID == "muse" {
+				var state struct {
+					Session string `json:"session_id"`
+				}
+				if json.Unmarshal(body, &state) != nil || !validViewerID(state.Session) || (viewerSession != "" && state.Session != viewerSession) {
+					return errors.New("desktop session changed")
+				}
+				viewerSession = state.Session
+			}
+			return nil
 		}
 		path := c.Param("path")
 		if strings.Contains(c.Request.URL.EscapedPath(), "%2e") || strings.Contains(c.Request.URL.EscapedPath(), "%2E") || strings.Contains(path, "..") {
@@ -228,7 +241,7 @@ func (s *Server) kasmDesktopProxy(appID, upstream, healthPath, token string) gin
 		if !ok {
 			return
 		}
-		if appID == "midjourney" {
+		if appID == "midjourney" || appID == "muse" {
 			session := initialToken
 			if session == "" {
 				session, _ = s.getSession(c.Request.Context(), cookieID)
@@ -243,6 +256,10 @@ func (s *Server) kasmDesktopProxy(appID, upstream, healthPath, token string) gin
 		c.Header("Cache-Control", "no-store")
 		c.Header("X-Content-Type-Options", "nosniff")
 
+		if appID == "muse" && (path == "/turn" || path == "/settings" || path == "/webrtc/signalling/") {
+			c.Status(http.StatusNotFound)
+			return
+		}
 		switch path {
 		case "/turn":
 			if err := check(c.Request.Context(), actor, reqID); err != nil {
@@ -286,6 +303,29 @@ func (s *Server) kasmDesktopProxy(appID, upstream, healthPath, token string) gin
 				return
 			}
 			isWS := strings.EqualFold(c.GetHeader("Upgrade"), "websocket")
+			if appID == "muse" {
+				socket := "/websockify/" + viewerSession
+				if isWS {
+					if path != socket {
+						c.Status(http.StatusForbidden)
+						return
+					}
+					path = "/websockify"
+				} else if path == "/" || path == "/index.html" || path == "" {
+					canonical := "path=apps/muse/desktop" + socket + "&autoconnect=1&resize=remote"
+					if c.Request.URL.RawQuery == "" {
+						c.Redirect(http.StatusFound, "/apps/muse/desktop/?"+canonical)
+						return
+					}
+					if c.Request.URL.RawQuery != canonical {
+						c.Status(http.StatusForbidden)
+						return
+					}
+				} else if strings.HasPrefix(path, "/websockify") {
+					c.Status(http.StatusNotFound)
+					return
+				}
+			}
 			if !isWS && (path == "/" || path == "") && c.Query("path") == "" && c.GetHeader("Authorization") == "" {
 				c.Redirect(http.StatusFound, "/apps/"+appID+"/desktop/?path=apps/"+appID+"/desktop/websockify&autoconnect=1&resize=remote")
 				return
@@ -357,7 +397,7 @@ func (s *Server) kasmDesktopProxy(appID, upstream, healthPath, token string) gin
 										curToken, _ = s.getSession(ctx, cookieID)
 									}
 									curActor, st := s.station.DashboardActor(ctx, curToken, reqID)
-									if appID == "midjourney" {
+									if appID == "midjourney" || appID == "muse" {
 										curActor, st = s.station.DesktopManager(ctx, curToken, reqID)
 									}
 									if st != http.StatusOK || curActor.UserID != actor.UserID || curActor.OrganizationID != actor.OrganizationID || curActor.StationID != actor.StationID {
@@ -373,7 +413,7 @@ func (s *Server) kasmDesktopProxy(appID, upstream, healthPath, token string) gin
 					return nil
 				},
 				ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-					http.Error(w, "Google Flow desktop unavailable", http.StatusBadGateway)
+					http.Error(w, "Desktop unavailable", http.StatusBadGateway)
 				},
 			}
 			proxy.ServeHTTP(c.Writer, c.Request.WithContext(ctx))
@@ -381,4 +421,10 @@ func (s *Server) kasmDesktopProxy(appID, upstream, healthPath, token string) gin
 		}
 	}
 
+}
+
+// The session ID binds a viewer to one opening. It is never an access token.
+func validViewerID(id string) bool {
+	parsed, err := uuid.Parse(id)
+	return err == nil && parsed != uuid.Nil && parsed.String() == id
 }

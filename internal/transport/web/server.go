@@ -254,6 +254,8 @@ func NewServer(station *application.Station, origin string, assets fs.FS, video 
 	r.GET("/apps/google-flow/desktop/*path", s.googleFlowDesktop)
 	r.GET("/apps/midjourney/desktop", func(c *gin.Context) { c.Redirect(http.StatusTemporaryRedirect, "/apps/midjourney/desktop/") })
 	r.GET("/apps/midjourney/desktop/*path", s.midjourneyDesktop)
+	r.GET("/apps/muse/desktop", func(c *gin.Context) { c.Redirect(http.StatusTemporaryRedirect, "/apps/muse/desktop/") })
+	r.GET("/apps/muse/desktop/*path", s.kasmDesktopProxy("muse", "STUDIO_MUSE_DESKTOP_ORIGIN", "/v1/desktop", "STUDIO_APP_MUSE_TOKEN"))
 	r.GET("/artifacts/:artifact_id/content", s.videoContent)
 	r.GET("/mcp-content/music/artifacts/:artifact_id/content", s.musicContent)
 	r.Any("/v2/artifacts/*path", s.artifactTransfer)
