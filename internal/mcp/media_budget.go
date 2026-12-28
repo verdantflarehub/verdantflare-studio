@@ -27,6 +27,18 @@ func (e UnsupportedControl) Error() string {
 	return "unsupported_parameter: " + string(e) + ". Update the client and query the budget separately."
 }
 
+func workflowControlField(name string, args map[string]any) string {
+	switch name {
+	case "image.create", "image.generate", "image.edit", "image.inpaint",
+		"video.create", "video.generate", "video.preflight":
+		options, _ := args["workflow_params"].(map[string]any)
+		if field := removedControl(options); field != "" {
+			return "workflow_params." + field
+		}
+	}
+	return ""
+}
+
 // BudgetControlField checks the wrapper and its immediate execution parameters.
 // Approval inside a production record is business data.
 func BudgetControlField(name string, args map[string]any) string {
@@ -36,6 +48,12 @@ func BudgetControlField(name string, args map[string]any) string {
 	if name == "blender.call" || strings.HasSuffix(name, ".budget") {
 		inner, _ := args["arguments"].(map[string]any)
 		field := removedControl(inner)
+		if field == "" && (name == "image.budget" || name == "video.budget") {
+			target, _ := args["tool"].(string)
+			if strings.HasPrefix(target, strings.TrimSuffix(name, "budget")) {
+				field = workflowControlField(target, inner)
+			}
+		}
 		if name == "blender.call" && field == "" {
 			field = InstanceControlField(inner)
 		}
@@ -43,7 +61,7 @@ func BudgetControlField(name string, args map[string]any) string {
 			return "arguments." + field
 		}
 	}
-	return ""
+	return workflowControlField(name, args)
 }
 
 // InstanceControlField matches the Blender and ComfyUI execution aliases.

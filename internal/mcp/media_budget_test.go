@@ -198,6 +198,10 @@ func TestGatewayRejectsBudgetControlsBeforeLookup(t *testing.T) {
 			path string
 		}{
 			{"image.create", map[string]any{field: nil}, field},
+			{"image.edit", map[string]any{"workflow_params": map[string]any{field: nil}}, "workflow_params." + field},
+			{"video.preflight", map[string]any{"workflow_params": map[string]any{field: "private_marker"}}, "workflow_params." + field},
+			{"image.budget", map[string]any{"tool": "image.inpaint", "arguments": map[string]any{"workflow_params": map[string]any{field: nil}}}, "arguments.workflow_params." + field},
+			{"video.budget", map[string]any{"tool": "video.create", "arguments": map[string]any{"workflow_params": map[string]any{field: "private_marker"}}}, "arguments.workflow_params." + field},
 			{"project.budget", map[string]any{"tool": "project.list", "arguments": map[string]any{}, field: nil}, field},
 			{"artifact.budget", map[string]any{"tool": "artifact.read", "arguments": map[string]any{field: "private_marker"}}, "arguments." + field},
 		} {
@@ -214,6 +218,42 @@ func TestGatewayRejectsBudgetControlsBeforeLookup(t *testing.T) {
 }
 
 const projectWriteReceipt = `{"tool":"project.open","estimated_at":"2026-12-26T10:00:00Z","status":"free","basis":{"operation":"open","count":1,"require_write":true},"items":[],"points":null,"reason":null}`
+
+func TestWorkflowControlScope(t *testing.T) {
+	options := map[string]any{"curve": map[string]any{"points": []any{1, 2}}}
+	args := map[string]any{"workflow_params": options}
+	for _, name := range strings.Fields("image.create image.generate image.edit image.inpaint video.create video.generate video.preflight") {
+		domain, _, _ := strings.Cut(name, ".")
+		quote := map[string]any{"tool": name, "arguments": args}
+		if BudgetControlField(name, args) != "" || BudgetControlField(domain+".budget", quote) != "" {
+			t.Fatal("nested curve rejected", name)
+		}
+		options["approval"] = nil
+		if BudgetControlField(name, args) != "workflow_params.approval" || BudgetControlField(domain+".budget", quote) != "arguments.workflow_params.approval" {
+			t.Fatal("workflow control accepted", name)
+		}
+		if BudgetControlField("project.production_apply", args) != "" || BudgetControlField("world.budget", quote) != "" {
+			t.Fatal("unrelated workflow rejected", name)
+		}
+		if name == "image.create" || name == "video.create" {
+			tools := []ToolDefinition{{Name: name}, {Name: domain + ".budget"}}
+			for _, input := range []struct {
+				tool string
+				args map[string]any
+				path string
+			}{
+				{name, args, "workflow_params.approval"},
+				{domain + ".budget", quote, "arguments.workflow_params.approval"},
+			} {
+				env := map[string]any{"name": input.tool, "arguments": input.args}
+				if _, _, _, err := UnwrapInvocation(tools, env); err != UnsupportedControl(input.path) {
+					t.Fatal(input.tool, err)
+				}
+			}
+		}
+		delete(options, "approval")
+	}
+}
 
 func TestOperatorBudgetNestedScope(t *testing.T) {
 	for _, target := range strings.Fields("imagesr.upscale imagemoss.generate facefusion.swap videoh3.generate videolipsync.sync h3charswap.swap h3motion.transfer tela.render music3.generate acestep.generate yue2.generate uvr5.separate rvc.convert indextts2.synthesize cosyvoice3.synthesize world3dgs.reconstruct worldcapture.reconstruct worldmirror.reconstruct worlddlss5.enhance") {
