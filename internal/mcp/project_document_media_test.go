@@ -115,7 +115,7 @@ func TestProjectDocumentReply(t *testing.T) {
 		if !ok || strings.Contains(out, "private") || strings.Count(out, "9007199254740993") != 2 || !strings.Contains(out, shotAttempt) || !strings.Contains(out, fmt.Sprintf(`"isError":%t`, failed)) {
 			t.Fatal("manifest or error lost", out)
 		}
-		for _, bad := range []string{`{"items":[{"audio_bytes":[1]}]}`, `{"extras":{"download_url":"private"}}`, `{"path":"https://example.invalid/file"}`, `{"message":"data:audio/wav;base64,AA=="}`, `{"output_stream":true}`, `{"content":[{"type":"image","data":"AA=="}]}`} {
+		for _, bad := range []string{`{"details":{"content_ref":"not-a-reference"}}`, `{"content_ref":{"store_id":"missing"}}`, `{"items":[{"audio_bytes":[1]}]}`, `{"extras":{"download_url":"private"}}`, `{"path":"https://example.invalid/file"}`, `{"message":"data:audio/wav;base64,AA=="}`, `{"output_stream":true}`, `{"content":[{"type":"image","data":"AA=="}]}`} {
 			if _, ok := reply(bad); ok {
 				t.Error("unsafe reply", bad)
 			}

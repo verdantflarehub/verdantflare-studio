@@ -137,3 +137,19 @@ func TestBudgetQuoteContract(t *testing.T) {
 		}
 	}
 }
+
+func TestBudgetErrorMedia(t *testing.T) {
+	for _, field := range []string{"input_stream", "output_stream", "audio_bytes", "download_url", "chunk_index", "content_ref", "return_file"} {
+		payload := map[string]any{"code": "INVALID_ARGUMENT", "details": []any{map[string]any{field: "private"}}}
+		text, _ := json.Marshal(payload)
+		for _, result := range []any{
+			map[string]any{"isError": true, "structuredContent": payload},
+			map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": string(text)}}},
+		} {
+			raw, _ := json.Marshal(map[string]any{"result": result})
+			if BudgetReplyFor(raw, "video.create") {
+				t.Errorf("accepted %s", field)
+			}
+		}
+	}
+}

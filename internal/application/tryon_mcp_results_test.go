@@ -209,3 +209,18 @@ func TestTryonMCPRejectsNoncanonicalTaskIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestTryonListProjectsTransportFields(t *testing.T) {
+	p, g, reader, task := tryonFilterFixture(t)
+	for _, key := range strings.Fields("input_stream output_stream audio_bytes download_url chunk_index content_ref return_file") {
+		extra := map[string]any{key: "must-not-forward"}
+		task["details"] = extra
+		payload := map[string]any{"items": []any{task}, "details": extra}
+		out := FilterTryonMCPResults(context.Background(), p, "tryon.list", map[string]any{"limit": 1}, upstreamTryon(payload), g, reader)
+		page := checkedTryonEnvelope(t, out, false)
+		raw, _ := json.Marshal(out)
+		if len(page["items"].([]any)) != 1 || strings.Contains(string(raw), "must-not-forward") {
+			t.Error(key)
+		}
+	}
+}

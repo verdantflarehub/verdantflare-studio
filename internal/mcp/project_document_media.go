@@ -100,8 +100,7 @@ func validDocumentValue(scope string, v any, depth int) bool {
 					continue
 				}
 				if k == "content_ref" {
-					ref, ok := item.(map[string]any)
-					if !ok || len(ref) != 3 || !project.ValidID(textOf(ref, "store_id")) || !project.ValidID(textOf(ref, "artifact_id")) || !project.ValidID(textOf(ref, "version_id")) {
+					if !validDocumentRef(item) {
 						return false
 					}
 					continue
@@ -114,6 +113,11 @@ func validDocumentValue(scope string, v any, depth int) bool {
 		}
 	}
 	return true
+}
+
+func validDocumentRef(value any) bool {
+	ref, _ := value.(map[string]any)
+	return len(ref) == 3 && project.ValidID(textOf(ref, "store_id")) && project.ValidID(textOf(ref, "artifact_id")) && project.ValidID(textOf(ref, "version_id"))
 }
 
 // Keep the three Project write forms disjoint. Only plain text and JSON
@@ -170,8 +174,12 @@ func validProjectReply(value any, depth int) bool {
 					if !project.ValidID(textOf(node, key)) {
 						return false
 					}
-				case "content_ref", "file", "content", "data":
-					// Existing Project references and namespaced document metadata.
+				case "content_ref":
+					if !validDocumentRef(item) {
+						return false
+					}
+				case "file", "content", "data":
+					// Namespaced document metadata.
 				default:
 					if _, ok := item.(json.Number); !ok || !strings.HasSuffix(k, "_bytes") {
 						return false

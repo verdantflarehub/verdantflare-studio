@@ -141,9 +141,21 @@ func budgetObject(raw []byte) map[string]any {
 
 func publicBudgetFields(value any, inspectText bool) bool {
 	switch node := value.(type) {
+	case string:
+		return !inlineMedia.MatchString(node)
 	case map[string]any:
+		if projectAttachment(node) {
+			return false
+		}
 		for key, child := range node {
-			switch strings.ToLower(key) {
+			k := strings.ToLower(key)
+			// Preserve MCP content blocks and legacy data envelopes, checking their children below.
+			if k != "content" && k != "data" && transportField(k) {
+				if _, count := child.(json.Number); !count || !strings.HasSuffix(k, "_bytes") {
+					return false
+				}
+			}
+			switch k {
 			case "prompt", "negative_prompt", "account_id", "channel_account_id", "token", "api_key", "password", "access_token", "refresh_token", "authorization", "platform_points":
 				return false
 			case "content":
