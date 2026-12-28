@@ -184,7 +184,7 @@ func BudgetTargetVisible(tools []ToolDefinition, name string, args map[string]an
 		return true
 	}
 	target, _ := canonicalBudgetArgs(name, args)["tool"].(string)
-	if strings.HasSuffix(target, ".budget") || !strings.HasPrefix(target, strings.TrimSuffix(name, "budget")) || !siteBusinessTool(target) {
+	if strings.HasSuffix(target, ".budget") || !(strings.HasPrefix(target, strings.TrimSuffix(name, "budget")) || tryonImageTarget(name, target)) || !siteBusinessTool(target) {
 		return false
 	}
 	for _, tool := range tools {

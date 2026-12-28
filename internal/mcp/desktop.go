@@ -385,7 +385,7 @@ func (d *Desktop) arguments(name string, raw []byte) (map[string]any, error) {
 		if name == "project.budget" {
 			target = registeredBusinessName(target)
 		}
-		if target == name || !strings.HasPrefix(target, strings.TrimSuffix(name, "budget")) || !d.admitted(target) {
+		if target == name || !(strings.HasPrefix(target, strings.TrimSuffix(name, "budget")) || tryonImageTarget(name, target)) || !d.admitted(target) {
 			return nil, project.ErrForbidden
 		}
 	}

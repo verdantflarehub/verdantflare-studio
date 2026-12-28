@@ -649,6 +649,23 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	if !validPreflightProject(route.tool, args, headers["X-Project-Id"]) {
 		return nil, 400, project.ErrInvalid
 	}
+	var steps tryonSteps
+	originalTarget, _ := args["tool"].(string)
+	if tryonImageTarget(name, originalTarget) {
+		if expectedVersion != "" && svc.Version != expectedVersion || expectedDefinition != "" && imageDefinitionSHA(route.tool) != expectedDefinition {
+			return nil, 409, project.ErrInvalid
+		}
+		edit, exists := routes["image.edit"]
+		if !exists || edit.ownerKey != route.ownerKey || edit.service.Endpoint != svc.Endpoint {
+			return nil, 404, project.ErrNotFound
+		}
+		resolved, code, err := g.resolveTryonSteps(ctx, routes, args, headers)
+		if err != nil {
+			return nil, code, err
+		}
+		steps = resolved
+		args = steps.edit()
+	}
 	if name == "artifact.budget" || name == "speech.budget" {
 		target, _ := args["tool"].(string)
 		op, exists := routes[target]
@@ -836,6 +853,16 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 			if json.Unmarshal(envelope["jsonrpc"], &version) != nil || version != "2.0" || json.Unmarshal(envelope["id"], &id) != nil || id != headers["X-Request-Id"] {
 				return fail("downstream response identity mismatch", "protocol", "identity_mismatch", resp.StatusCode)
 			}
+		}
+		if steps.Edits != 0 {
+			if resp.StatusCode != http.StatusOK {
+				return nil, 503, project.ErrDependency
+			}
+			total := steps.total(originalTarget, result)
+			if total == nil {
+				return nil, 503, project.ErrDependency
+			}
+			return total, 200, nil
 		}
 		if name == "project.creation_space" {
 			out, ok := creationSpaceReply(result, headers["X-Request-Id"], resp.StatusCode)

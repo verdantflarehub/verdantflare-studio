@@ -1,0 +1,83 @@
+package mcp
+
+import (
+	"encoding/json"
+	"github.com/verdantflarehub/verdantflare-studio/internal/project"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestTryonImageSteps(t *testing.T) {
+	id := desktopArtifactID
+	p := project.Principal{SubjectID: id(), OrganizationID: id(), RequestID: id()}
+	pid := id()
+	steps := tryonSteps{Project: pid, Engine: "gemini", Model: "gemini-nano-banana-3", References: 1, Edits: 3}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("X-User-Id") != p.SubjectID || r.Header.Get("X-Organization-Id") != p.OrganizationID {
+			t.Error("actor")
+		}
+		if r.URL.Path == "/internal/tryon/image-steps" {
+			if r.Header.Get("Authorization") != "Bearer "+strings.Repeat("t", 32) {
+				t.Error("tryon auth")
+			}
+			json.NewEncoder(w).Encode(steps)
+			return
+		}
+		var rpc struct {
+			Params struct {
+				Name      string
+				Arguments map[string]any
+			}
+		}
+		if json.NewDecoder(r.Body).Decode(&rpc) != nil || rpc.Params.Name != "image.budget" || rpc.Params.Arguments["tool"] != "image.edit" || r.Header.Get("X-Project-Id") != pid {
+			t.Error("unexpected dispatch")
+		}
+		spec, _ := rpc.Params.Arguments["arguments"].(map[string]any)
+		if len(spec) != 4 || spec["project_id"] != pid || spec["reference_count"] != float64(1) || spec["engine"] != steps.Engine || spec["model"] != steps.Model {
+			t.Error("unexpected image fields")
+		}
+		quote := map[string]any{"tool": "image.edit", "status": "partial", "estimated_at": "2026-12-28T00:00:00Z", "basis": map[string]any{"engine": steps.Engine, "model": steps.Model, "action": "edit", "channel_operation": "image.edit", "reference_count": 1, "count": 1}, "items": []map[string]any{{"source": "google", "unit": "USD", "amount": "0.0504"}, {"source": "google", "unit": "USD", "amount": nil}}, "points": nil, "reason": "input_and_text_usage_unknown"}
+		b, _ := json.Marshal(quote)
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": operatorBudgetResult(b)})
+	}))
+	defer srv.Close()
+	t.Setenv("STUDIO_TRYON_PHOTO_URL", srv.URL)
+	t.Setenv("STUDIO_TRYON_TOKEN", strings.Repeat("t", 32))
+	t.Setenv("STUDIO_IMAGE_TOKEN", strings.Repeat("i", 32))
+	g := NewGatewayWithClient(nil)
+	g.httpClient = srv.Client()
+	g.services["image"] = ServiceRegistration{Domain: "image", Endpoint: srv.URL + "/mcp", Tools: []ToolDefinition{{Name: "image.budget"}, {Name: "image.edit", InputSchema: map[string]any{"properties": map[string]any{"project_id": map[string]any{"type": "string"}}}}}}
+	tool := photoToolFixture("tryon.create")
+	g.services["tryon"] = ServiceRegistration{Domain: "tryon", Endpoint: srv.URL + "/tryon", Tools: []ToolDefinition{tool}}
+	args := map[string]any{"tool": "tryon.create", "arguments": map[string]any{"count": 3, "project_id": pid, "person": map[string]any{"artifact_id": "vfa1_" + id(), "consent": true}}}
+	if BudgetTargetVisible(nil, "image.budget", args) || !BudgetTargetVisible([]ToolDefinition{tool}, "image.budget", args) {
+		t.Fatal("target visibility")
+	}
+	result, status, err := g.CallVerified(t.Context(), "image.budget", args, p, "")
+	if err != nil || status != 200 {
+		t.Fatal(status, err)
+	}
+	b, _ := json.Marshal(result)
+	if !budgetResultFor(budgetObject(b), "tryon.create") || !strings.Contains(string(b), "0.1512") || strings.Contains(string(b), "vfa1_") {
+		t.Fatal("invalid total")
+	}
+	if _, status, _ = g.CallVerified(t.Context(), "image.budget", args, p, id()); status != 400 {
+		t.Fatal(status)
+	}
+}
+
+func TestTryonRetryExemption(t *testing.T) {
+	s := tryonSteps{Engine: "codex", Model: "gpt-image-2.6-sunburst", References: 2, Edits: 1}
+	q := json.RawMessage(`{"tool":"image.edit","status":"unknown","estimated_at":"2026-12-28T00:00:00Z","basis":{"engine":"codex","model":"gpt-image-2.6-sunburst","action":"edit","channel_operation":"image.edit","reference_count":2,"count":1},"items":[{"source":"chatgpt","unit":null,"amount":null}],"points":null,"reason":"chatgpt_budget_exempt"}`)
+	out := s.total("tryon.retry", q)
+	if !budgetResultFor(budgetObject(out), "tryon.retry") || !strings.Contains(string(out), "chatgpt_budget_exempt") {
+		t.Fatal("exemption lost")
+	}
+	s.References = 1
+	if s.total("tryon.retry", q) != nil {
+		t.Fatal("wrong input count")
+	}
+}
