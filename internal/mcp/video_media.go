@@ -38,6 +38,70 @@ func validVideoProject(tool ToolDefinition, args map[string]any, header string) 
 	return true
 }
 
+// Inspection is a technical read. A missing stream list is not evidence
+// of silence, and the complete-decode flag alone cannot describe a clip.
+func inspectedMedia(media map[string]any) bool {
+	audio, known := media["has_audio"].(bool)
+	tracks, listed := media["audio_streams"].([]any)
+	if !known || !listed || audio != (len(tracks) > 0) || media["decoded"] != true || media["complete_decode_verified"] != true ||
+		!projectTransferSHA(textOf(media, "sha256")) || frameNumber(media["size"]) <= 0 ||
+		frameNumber(media["width"]) <= 0 || frameNumber(media["height"]) <= 0 || frameNumber(media["frames"]) <= 0 {
+		return false
+	}
+	for _, key := range []string{"duration_seconds", "fps"} {
+		number, _ := media[key].(json.Number)
+		if n, err := number.Float64(); err != nil || n <= 0 {
+			return false
+		}
+	}
+	for _, item := range tracks {
+		track, _ := item.(map[string]any)
+		if frameNumber(track["channels"]) <= 0 || frameNumber(track["sample_rate"]) <= 0 || frameNumber(track["decoded_frames"]) <= 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// The same source image can be reused for several different requests.
+// Compare the requested values, not the rounded canvas or rendered duration.
+func matchesFrameSpec(args, data map[string]any) bool {
+	for _, key := range []string{"route", "model", "quality_profile"} {
+		if textOf(args, key) == "" || args[key] != data[key] {
+			return false
+		}
+	}
+	out, _ := data["resolved_output"].(map[string]any)
+	seconds := frameNumber(args["duration_seconds"])
+	return data["image_guidance"] == "first_frame" && seconds > 0 && seconds == frameNumber(out["requested_seconds"]) &&
+		textOf(args, "aspect_ratio") != "" && out["requested_aspect_ratio"] == args["aspect_ratio"] &&
+		frameNumber(out["width"]) > 0 && frameNumber(out["height"]) > 0
+}
+
+// A decision presents all returned choices. Each must lead to the same canvas.
+func validFrameOption(fit string, option, canvas map[string]any) bool {
+	size, _ := option["resized"].([]any)
+	if len(size) != 2 {
+		return false
+	}
+	w, h := frameNumber(size[0]), frameNumber(size[1])
+	if w <= 0 || h <= 0 {
+		return false
+	}
+	dx, dy := frameNumber(canvas["width"])-w, frameNumber(canvas["height"])-h
+	switch fit {
+	case "resize", "reuse":
+		return dx == 0 && dy == 0
+	case "center_crop":
+		dx, dy = -dx, -dy
+	case "pad":
+	default:
+		return false
+	}
+	return dx >= 0 && dy >= 0 && frameNumber(option["left"]) == dx/2 && frameNumber(option["right"]) == dx-dx/2 &&
+		frameNumber(option["top"]) == dy/2 && frameNumber(option["bottom"]) == dy-dy/2
+}
+
 // Validate after transport cleanup. A proposed crop is not a usable frame,
 // and an inspection only describes the exact task and version requested.
 func matchesShotDelivery(name string, args, data map[string]any) bool {
@@ -48,12 +112,11 @@ func matchesShotDelivery(name string, args, data map[string]any) bool {
 	if name == "video.inspect_result" {
 		task := textOf(args, "task_id")
 		media, _ := data["media"].(map[string]any)
-		_, audioKnown := media["has_audio"].(bool)
 		return videoTaskID.MatchString(task) && data["task_id"] == task && data["artifact_id"] == fixed &&
-			data["status"] == "inspected" && data["scope"] == "technical_only" && media["complete_decode_verified"] == true && audioKnown
+			data["status"] == "inspected" && data["scope"] == "technical_only" && inspectedMedia(media)
 	}
 	source, plan := textOf(args, "source_sha256"), textOf(data, "plan_digest")
-	if data["source_artifact_id"] != fixed || !projectTransferSHA(source) || data["source_sha256"] != source || !projectTransferSHA(plan) {
+	if data["source_artifact_id"] != fixed || !projectTransferSHA(source) || data["source_sha256"] != source || !projectTransferSHA(plan) || !matchesFrameSpec(args, data) {
 		return false
 	}
 	output, hash := textOf(data, "artifact_id"), textOf(data, "sha256")
@@ -62,10 +125,19 @@ func matchesShotDelivery(name string, args, data map[string]any) bool {
 	if auto && (textOf(args, "decision_ref") != "" || textOf(args, "plan_digest") != "") {
 		return false
 	}
-	if data["status"] == "decision_required" {
-		return auto && data["artifact_id"] == nil && data["sha256"] == nil
+	options, _ := data["options"].(map[string]any)
+	canvas, _ := data["resolved_output"].(map[string]any)
+	for name, raw := range options {
+		option, _ := raw.(map[string]any)
+		if !validFrameOption(name, option, canvas) {
+			return false
+		}
 	}
-	if data["status"] != "ready" || !validMediaID(output) || !projectTransferSHA(hash) {
+	if data["status"] == "decision_required" {
+		return auto && data["artifact_id"] == nil && data["sha256"] == nil && len(options) > 0 && options["reuse"] == nil && options["resize"] == nil
+	}
+	if data["status"] != "ready" || !validMediaID(output) || !projectTransferSHA(hash) || frameNumber(data["size"]) <= 0 ||
+		options[textOf(data, "fit")] == nil || output != fixed && textOf(data, "derivation_id") == "" {
 		return false
 	}
 	if auto {

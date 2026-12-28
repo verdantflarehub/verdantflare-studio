@@ -165,6 +165,21 @@ func TestVideoGenerationProjectScope(t *testing.T) {
 	}
 }
 
+func frameSpec(args, data map[string]any) {
+	for k, v := range map[string]string{"route": "h3-singularity", "model": "minimax-h3-ref2va", "quality_profile": "du-0"} {
+		args[k], data[k] = v, v
+	}
+	args["aspect_ratio"], args["duration_seconds"] = "9:16", json.Number("8")
+	data["image_guidance"] = "first_frame"
+	data["resolved_output"] = map[string]any{"requested_aspect_ratio": "9:16", "requested_seconds": 8, "width": 768, "height": 1344}
+	data["options"] = map[string]any{"pad": map[string]any{"resized": []int{756, 1344}, "left": 6, "right": 6, "top": 0, "bottom": 0}}
+}
+
+func inspectionFacts() map[string]any {
+	return map[string]any{"sha256": strings.Repeat("1", 64), "size": 912, "frames": 24, "duration_seconds": 1.0,
+		"width": 128, "height": 72, "fps": 23.976, "decoded": true, "complete_decode_verified": true, "has_audio": false, "audio_streams": []any{}}
+}
+
 func TestShotDeliveryScope(t *testing.T) {
 	pid, fixed, task := desktopArtifactID(), "vfa1_"+desktopArtifactID(), "vec-20261228075351-0107"
 	hash := strings.Repeat("a", 64)
@@ -175,13 +190,16 @@ func TestShotDeliveryScope(t *testing.T) {
 			data := map[string]any{"project_id": pid}
 			wrong := map[string]any{"project_id": desktopArtifactID(), "artifact_id": "vfa1_" + desktopArtifactID()}
 			if name == "video.prepare_first_frame" {
+				frameSpec(args, data)
 				args["source_sha256"] = hash
 				data["source_artifact_id"], data["source_sha256"], data["status"], data["plan_digest"] = fixed, hash, "decision_required", hash
+				wrong["model"], wrong["quality_profile"], wrong["route"] = "old", "old", "old"
+				wrong["options"], wrong["resolved_output"] = map[string]any{}, map[string]any{}
 				wrong["source_artifact_id"], wrong["source_sha256"] = "vfa1_"+desktopArtifactID(), strings.Repeat("b", 64)
 			} else {
 				args["task_id"] = task
 				data["artifact_id"], data["task_id"], data["status"], data["scope"] = fixed, task, "inspected", "technical_only"
-				data["media"] = map[string]any{"complete_decode_verified": true, "has_audio": false}
+				data["media"] = inspectionFacts()
 				wrong["task_id"], wrong["scope"], wrong["media"] = "other", "approved", map[string]any{"complete_decode_verified": false}
 			}
 			peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -229,9 +247,11 @@ func TestShotFrameDecision(t *testing.T) {
 	hash, plan := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	args := map[string]any{"project_id": pid, "artifact_id": source, "source_sha256": hash}
 	data := map[string]any{"project_id": pid, "source_artifact_id": source, "source_sha256": hash,
-		"plan_digest": plan, "status": "ready", "artifact_id": source, "sha256": hash, "fit": "reuse"}
+		"plan_digest": plan, "status": "ready", "artifact_id": source, "sha256": hash, "fit": "reuse", "size": 1024, "mime": "image/png"}
+	frameSpec(args, data)
 	check := func(want bool) {
 		t.Helper()
+		data["options"] = map[string]any{data["fit"].(string): map[string]any{"resized": []int{768, 1344}, "left": 0, "right": 0, "top": 0, "bottom": 0}}
 		raw, _ := json.Marshal(map[string]any{"structuredContent": data})
 		if _, ok := businessMediaReply(raw, "video.prepare_first_frame", args); ok != want {
 			t.Fatalf("fit=%v accepted=%t", data["fit"], ok)
@@ -241,7 +261,12 @@ func TestShotFrameDecision(t *testing.T) {
 	data["artifact_id"] = derived
 	check(false)
 	data["fit"] = "resize"
+	check(false)
+	data["derivation_id"] = "fit.test"
 	check(true)
+	data["size"] = 0
+	check(false)
+	data["size"] = 1024
 	for _, fit := range []string{"pad", "center_crop"} {
 		data["fit"], data["decision_ref"] = fit, "r1"
 		check(false)
@@ -252,4 +277,59 @@ func TestShotFrameDecision(t *testing.T) {
 		args["plan_digest"], args["decision_ref"] = plan, "r2"
 		check(false)
 	}
+}
+
+func TestShotDeliveryFacts(t *testing.T) {
+	pid, fixed, task := desktopArtifactID(), "vfa1_"+desktopArtifactID(), "vec-20261228075351-0107"
+	hash := strings.Repeat("b", 64)
+	args := map[string]any{"project_id": pid, "artifact_id": fixed, "source_sha256": hash}
+	data := map[string]any{"project_id": pid, "source_artifact_id": fixed, "source_sha256": hash, "plan_digest": hash, "status": "decision_required"}
+	frameSpec(args, data)
+	check := func(name, problem string, want bool) {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{"structuredContent": data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := businessMediaReply(raw, name, args); ok != want {
+			t.Errorf("%s: accepted=%t", problem, ok)
+		}
+	}
+	const prepare, inspect = "video.prepare_first_frame", "video.inspect_result"
+	check(prepare, "current plan", true)
+	args["duration_seconds"] = json.Number("9")
+	check(prepare, "previous duration", false)
+	args["duration_seconds"] = float64(8)
+	args["aspect_ratio"] = "16:9"
+	check(prepare, "previous aspect ratio", false)
+	args["aspect_ratio"] = "9:16"
+	check(prepare, "numeric seconds", true)
+	options := data["options"].(map[string]any)
+	crop := map[string]any{"resized": []int{781, 1344}, "left": 6, "right": 7, "top": 0, "bottom": 0}
+	options["center_crop"] = crop
+	check(prepare, "two valid choices with odd crop", true)
+	crop["right"] = 9
+	check(prepare, "second choice contradicts canvas", false)
+	delete(options, "pad")
+	check(prepare, "incorrect crop width", false)
+	data["options"] = map[string]any{"pad": map[string]any{"resized": []int{756, 1344}}}
+	check(prepare, "missing pixel margins", false)
+	data["options"] = map[string]any{"reuse": map[string]any{}}
+	check(prepare, "no composition decision available", false)
+	args = map[string]any{"project_id": pid, "artifact_id": fixed, "task_id": task}
+	facts := inspectionFacts()
+	data = map[string]any{"project_id": pid, "artifact_id": fixed, "task_id": task, "scope": "technical_only", "status": "inspected", "media": facts}
+	check(inspect, "complete silent clip", true)
+	for key, bad := range map[string]any{"decoded": false, "duration_seconds": 0, "width": nil, "height": -1, "fps": "24", "frames": 1.5, "sha256": "bad", "size": 0, "audio_streams": nil, "has_audio": true} {
+		old := facts[key]
+		facts[key] = bad
+		check(inspect, key, false)
+		facts[key] = old
+	}
+	facts["audio_streams"] = []any{map[string]any{"sample_rate": 48000, "channels": 1, "decoded_frames": 48}}
+	check(inspect, "track reported absent", false)
+	facts["has_audio"] = true
+	check(inspect, "decoded audio", true)
+	facts["audio_streams"] = []any{nil}
+	check(inspect, "missing audio facts", false)
 }
