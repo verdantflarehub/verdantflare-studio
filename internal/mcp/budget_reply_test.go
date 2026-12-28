@@ -93,6 +93,7 @@ func TestDirectOperatorBudgetReply(t *testing.T) {
 func TestBudgetQuoteContract(t *testing.T) {
 	const target = "speech.create"
 	priced := map[string]any{"source": "voice", "unit": "credits", "amount": "0.00"}
+	remainder := map[string]any{"source": "voice", "unit": "credits", "amount": nil}
 	missing := map[string]any{"source": "other", "unit": nil, "amount": nil}
 	for _, tc := range []struct {
 		name   string
@@ -102,7 +103,11 @@ func TestBudgetQuoteContract(t *testing.T) {
 		{"zero", map[string]any{"status": "estimated", "items": []any{priced}}, true},
 		{"duplicate total", map[string]any{"status": "estimated", "items": []any{priced, priced}}, false},
 		{"conflicting totals", map[string]any{"status": "estimated", "items": []any{priced, map[string]any{"source": "voice", "unit": "credits", "amount": "2"}}}, false},
-		{"same total known and unknown", map[string]any{"status": "partial", "items": []any{priced, map[string]any{"source": "voice", "unit": "credits", "amount": nil}}, "reason": "no rate"}, false},
+		{"zero subtotal with unknown remainder", map[string]any{"status": "partial", "items": []any{priced, remainder}, "reason": "no rate"}, true},
+		{"remainder before subtotal", map[string]any{"status": "partial", "items": []any{remainder, priced}, "reason": "no rate"}, true},
+		{"duplicate remainder", map[string]any{"status": "partial", "items": []any{priced, remainder, remainder}, "reason": "no rate"}, false},
+		{"duplicate subtotal", map[string]any{"status": "partial", "items": []any{priced, priced, remainder}, "reason": "no rate"}, false},
+		{"remainder counted as estimated", map[string]any{"status": "estimated", "items": []any{priced, remainder}}, false},
 		{"separate providers", map[string]any{"status": "estimated", "items": []any{priced, map[string]any{"source": "other", "unit": "credits", "amount": "2"}}}, true},
 		{"separate units", map[string]any{"status": "estimated", "items": []any{priced, map[string]any{"source": "voice", "unit": "USD", "amount": "2"}}}, true},
 		{"mixed", map[string]any{"status": "partial", "items": []any{priced, missing}, "reason": "no rate"}, true},

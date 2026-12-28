@@ -224,7 +224,10 @@ func validBudgetQuote(q map[string]any, target string) bool {
 		return false
 	}
 	known := 0
-	type chargeKey struct{ source, unit string }
+	type chargeKey struct {
+		source, unit string
+		unpriced     bool
+	}
 	seen := make(map[chargeKey]bool)
 	for _, item := range items {
 		row, _ := item.(map[string]any)
@@ -234,10 +237,10 @@ func validBudgetQuote(q map[string]any, target string) bool {
 		if len(row) != 3 || !hasSource || !hasUnit || !hasAmount || !budgetTextOrNull(source) || !budgetTextOrNull(unit) || !budgetDecimalOrNull(amount) {
 			return false
 		}
-		// Each identified source and unit carries a request total. Only the
-		// producer can distinguish split costs from a duplicated total.
+		// A partial quote may pair one subtotal with one unpriced remainder
+		// in the same unit. Neither row may occur twice.
 		if source != nil && unit != nil {
-			key := chargeKey{source.(string), unit.(string)}
+			key := chargeKey{source.(string), unit.(string), amount == nil}
 			if seen[key] {
 				return false
 			}
