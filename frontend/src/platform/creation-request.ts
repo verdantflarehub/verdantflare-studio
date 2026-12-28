@@ -81,9 +81,9 @@ export function creationInput(medium: Medium, input: Row, catalog: CreationCandi
     args.mode = option.mode
   }
   if(projectReference){
-    if(input.reference!==undefined||input.references!==undefined||editing||
-      (image ? !(option.maxImages || option.acceptsUpload) : option.mode==='text_to_video'||option.referenceCount!==1)) throw Error('INVALID_REFERENCE')
-    return {args,channel:option.channel}
+    if(input.reference!==undefined||input.references!==undefined||
+      (editing ? !option.edit?.max : image ? !(option.maxImages || option.acceptsUpload) : option.mode==='text_to_video'||option.referenceCount!==1)) throw Error('INVALID_REFERENCE')
+    return {args,channel:option.channel,...(editing ? {editing:true} : {})}
   }
   if (!image && option.mode === 'text_to_video') {
     if (input.reference !== undefined) throw new Error('INVALID_REFERENCE')

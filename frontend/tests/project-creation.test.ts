@@ -397,3 +397,61 @@ test('a long human decision is never dropped or truncated to request a director 
   await assert.rejects(run({ action: 'plan' }), /SCOPE_TOO_LARGE/)
   assert.equal(queries.length, 1)
 })
+
+for (const edit of [true, false]) test('drama frame binds the saved reference to ' + (edit ? 'image.edit' : 'image.create'), async () => {
+  const { host, manifest, run, calls, opened } = setup('image')
+  const object = 'frame/E2/S1/SH003'
+  manifest.category = 'ai_short_drama'
+  manifest.domain_documents.push({ document_type:'project-content', file_id:projectId })
+  manifest.files = [
+    { file_id:projectId, path:'content.json', content_ref:{version_id:revisionId} },
+    { file_id:revisionId, path:'current.png', content_ref:{version_id:intentId} },
+  ]
+  const row = manifest.extensions['studio.workbench'][object] = {
+    source: { value:revisionId, human:true }, prompt:{value:'改风灯', human:true},
+    reference:{ value:revisionId, file_version:intentId, human:true },
+  }
+  const list = host.list, call = host.call
+  const string = {type:'string'}
+  host.list = async () => [...(await list()).map(t => {
+    if (t.name==='image.create') t.inputSchema.properties.reference_artifact_ids = {type:'array'}
+    return t
+  }), {name:'image.edit',inputSchema:{properties:{engine:string,model:string,source_artifact_id:string,
+    prompt:string,project_id:string,idempotency_key:string}}}]
+  const sent = []
+  host.call = async (...args) => {
+    const result = await call(...args)
+    if (args[0]==='image.capabilities') Object.assign(result.engines[0], {
+      modes:edit?['generate','edit']:['generate'],max_reference_images:1,accepts_reference_artifacts:true,
+    })
+    if (['image.edit','image.create'].includes(args[0])) sent.push(args)
+    return result
+  }
+  await assert.rejects(run({action:'catalog'}))
+  const [opt] = await run({object, action:'catalog'})
+  const submit = {object, action:'submit',intentId, prompt:'改风灯', model:opt.model,path:opt.path,
+    revision:opt.revision,aspectRatio:'1:1',...(edit?{edit:true}:{})}
+  for (const patch of [{reference:{}},{prompt:'changed'},{object:'shot/E2/S1/SH003'},{revisionId:intentId}])
+    assert.equal((await run({...submit,...patch})).status,'not_sent')
+  row.source.value = intentId
+  assert.equal((await run(submit)).status,'not_sent')
+  row.source.value = revisionId
+  row.reference.human = false
+  assert.equal((await run(submit)).status,'not_sent')
+  row.reference.human = true
+  opened.production_phase = 'shooting'
+  assert.equal((await run(submit)).status,'not_sent')
+  delete opened.production_phase
+  if (!edit) assert.equal((await run({...submit,edit:true})).status,'not_sent')
+  assert.equal((await run(submit)).status,'running')
+  assert.equal(sent.length,1)
+  assert.equal(sent[0][0],edit?'image.edit':'image.create')
+  const body=sent[0][1]
+  assert.equal(body.source_artifact_id,edit?'vfa1_'+intentId:undefined)
+  assert.deepEqual(body.reference_artifact_ids,edit?undefined:['vfa1_'+intentId])
+  assert.equal((await run({object,action:'status',intentId})).status,'running')
+  assert.equal(sent.length,1)
+  assert.ok(!calls.includes('video.create'))
+  opened.can_write=false
+  await assert.rejects(run({object,action:'catalog'}))
+})

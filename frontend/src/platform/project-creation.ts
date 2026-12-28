@@ -83,6 +83,7 @@ export async function projectCreation(value: Json, context: AppContext, host: Ho
 
 async function execute(value: Json, context: AppContext, host: Host, dispatch: () => void): Promise<Json> {
   const { projectId, revisionId, medium, object, ...input } = record(value)
+  const frame = medium === 'image' && typeof object === 'string' && /^frame(\/[A-Za-z0-9_-]{1,64}){3}$/.test(object)
   if (
     context.appId !== 'project' ||
     typeof projectId !== 'string' ||
@@ -95,7 +96,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     !['plan', 'catalog', 'submit', 'status', 'result', 'recover'].includes(String(input.action)) ||
     'reference' in input ||
     'references' in input ||
-    'edit' in input
+    ('edit' in input && (!frame || input.action !== 'submit' || input.edit !== true))
   )
     return denied()
   const project = projectId
@@ -110,7 +111,9 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
       current.can_write !== true ||
       ((write || input.action === 'plan') && current.revision_id !== revisionId) ||
       !Array.isArray(m.domain_documents) ||
-      (medium === 'video'
+      (frame
+        ? (write && !!current.production_phase) || m.category !== 'ai_short_drama' || !m.domain_documents.some((d) => record(d).document_type === 'project-content')
+        : medium === 'video'
         ? !['video', 'creative_video', 'ai_short_drama'].includes(String(m.category))
         : m.category !== medium)
     )
@@ -172,7 +175,17 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
   if (write) {
     const board = record(record(manifest.extensions)['studio.workbench'])
     const row = record(board[String(object)])
-    const prompt = currentPrompt(String(manifest.category), row)
+    if (frame) {
+      // The page supplies neither a source ID nor a second prompt. Only an
+      // interactive frame edit saved against this exact document may start.
+      const docs = (manifest.domain_documents as unknown[]).map(record).filter(d => d.document_type === 'project-content')
+      const doc = Array.isArray(manifest.files) && manifest.files.map(record).find(f => f.file_id === docs[0]?.file_id)
+      const source = record(row.source)
+      if (docs.length !== 1 || !doc || source.human !== true || !id.test(String(source.value)) ||
+          source.value !== record(doc.content_ref).version_id || record(row.prompt).human !== true ||
+          !record(row.reference).value || record(row.reference).human !== true) return denied()
+    }
+    const prompt = currentPrompt(frame ? 'image' : String(manifest.category), row)
     if ((medium === 'music' ? input.style : input.prompt) !== prompt) return denied()
     if (medium === 'music' && input.lyrics !== record(row.lyrics).value) return denied()
     if (row.reference) {
@@ -204,7 +217,8 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
       (args.project_id !== undefined && args.project_id !== project)
     )
       return denied()
-    if (tool.endsWith('.create')) {
+    if (tool.endsWith('.create') || tool === 'image.edit') {
+      if (tool === 'image.edit' && (!frame || args.source_artifact_id !== 'vfa1_' + referenceVersion)) return denied()
       await check()
       dispatch()
     } else await host.authorize()

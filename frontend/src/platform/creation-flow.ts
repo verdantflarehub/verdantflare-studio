@@ -358,7 +358,8 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       const check = await call('video.preflight', args, project)
       output = request.channel ? verifiedChannel(check, args) : verifiedOutput(check, args, reference!.artifactID)
     } else if (reference) {
-      args.reference_artifact_ids = [reference.artifactID]
+      if (request.editing) args.source_artifact_id = reference.artifactID
+      else args.reference_artifact_ids = [reference.artifactID]
     }
     const images = request.images && await prepareImages(deps, project, request.images)
     if (images) {
