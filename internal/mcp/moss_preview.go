@@ -29,6 +29,16 @@ func (g *Gateway) mossVersion(ctx context.Context, p project.Principal, pid, tas
 
 func (g *Gateway) imageOutputVersion(ctx context.Context, p project.Principal, pid, task, fixed, sha string, index int, mossOnly bool) (project.ContentVersion, error) {
 	var zero project.ContentVersion
+	v, err := g.resolveMediaID(ctx, p, pid, fixed)
+	if err != nil {
+		return zero, err
+	}
+	if v.CreatedBy != p.SubjectID {
+		if mossOnly || v.SHA256 != sha || !g.visibleWork(ctx, p, "image", task, v, index, "") {
+			return zero, project.ErrForbidden
+		}
+		return v, nil
+	}
 	result, status, err := g.CallVerified(ctx, "image.result", map[string]any{"task_id": task}, p, pid)
 	if err != nil || status != 200 {
 		return zero, project.ErrForbidden
@@ -75,27 +85,27 @@ func (g *Gateway) imageOutputVersion(ctx context.Context, p project.Principal, p
 		(selected.MIME != "image/png" && selected.MIME != "image/jpeg" && selected.MIME != "image/webp") {
 		return zero, project.ErrForbidden
 	}
-	v, err := g.resolveMediaID(ctx, p, pid, fixed)
-	if err != nil {
-		return zero, err
-	}
-	source := project.Source{Kind: "task_output", ProjectID: pid, ServiceID: "image", RunID: task}
-	if !mossOnly && d.Engine != "moss-image" {
-		if d.Order != "" {
-			source.RunID = d.Order
-		}
-		source.TaskID = v.Source.TaskID
-		// Image verifies the worker binding against the committed slot before exposing its fixed ID.
-		if v.Source.ServiceID == "comfyui" && v.Source.RunID != "" && (source.TaskID == "" || source.TaskID == v.Source.RunID) {
-			source.ServiceID, source.RunID = "comfyui", v.Source.RunID
-		} else if id, parseErr := uuid.Parse(source.TaskID); parseErr != nil || id == uuid.Nil || id.String() != source.TaskID {
-			return zero, project.ErrForbidden
-		}
-	}
-	if v.CreatedBy != p.SubjectID || v.Source != source || v.SHA256 != sha || v.Size != selected.Size || v.MIME != selected.MIME {
+	if !matchesImageSource(v.Source, pid, task, d.Order, d.Engine) || v.SHA256 != sha || v.Size != selected.Size || v.MIME != selected.MIME {
 		return zero, project.ErrForbidden
 	}
 	return v, nil
+}
+
+func matchesImageSource(actual project.Source, pid, task, order, engine string) bool {
+	source := project.Source{Kind: "task_output", ProjectID: pid, ServiceID: "image", RunID: task}
+	if engine != "moss-image" {
+		if order != "" {
+			source.RunID = order
+		}
+		source.TaskID = actual.TaskID
+		// Image verifies the worker binding against the committed slot before exposing its fixed ID.
+		if actual.ServiceID == "comfyui" && actual.RunID != "" && (source.TaskID == "" || source.TaskID == actual.RunID) {
+			source.ServiceID, source.RunID = "comfyui", actual.RunID
+		} else if id, parseErr := uuid.Parse(source.TaskID); parseErr != nil || id == uuid.Nil || id.String() != source.TaskID {
+			return false
+		}
+	}
+	return actual == source
 }
 
 func (g *Gateway) ImageOriginalPreview(ctx context.Context, p project.Principal, pid, task, fixed, sha string, index int) ([]byte, string, error) {
@@ -193,7 +203,8 @@ func (g *Gateway) previewReference(ctx context.Context, p project.Principal, sha
 		return nil, "", project.ErrDependency
 	}
 	current, err := resolve()
-	if err != nil || current.ContentRef != v.ContentRef || current.Size != v.Size || current.MIME != v.MIME {
+	if err != nil || current.ContentRef != v.ContentRef || current.Size != v.Size || current.MIME != v.MIME ||
+		current.CreatedBy != v.CreatedBy || current.Source != v.Source || current.SHA256 != v.SHA256 {
 		return nil, "", project.ErrForbidden
 	}
 	return data, v.MIME, nil

@@ -82,6 +82,11 @@ func checkReferencePreview(t *testing.T, kind string) {
 						slot["artifact_id"] = "vfa1_" + desktopArtifactID()
 					}
 					json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": map[string]any{"isError": state == "revoked" && checks > 1, "structuredContent": d}})
+				case "/api/tasks/" + task:
+					if state != "wrongUser" || kind != "original" {
+						t.Error("unexpected shared task lookup")
+					}
+					w.WriteHeader(http.StatusForbidden)
 				case "/v2/artifacts/media/resolve":
 					ver := v
 					if kind == "original" {

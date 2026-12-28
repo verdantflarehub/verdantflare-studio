@@ -6,7 +6,7 @@ import { fixedID, mossOutput, projectResult, receipt, resultSummary, validTask }
 
 type Context = { stationId: string; organizationId: string; userId: string; installationId: string; appId: string }
 interface Dependencies {
-  project?: { id:string; object:string; referenceVersion?:string }
+  project?: { id:string; object:string; referenceVersion?:string; guideVersion?:string }
   writeReference?: ReferenceWriter
   context: Context
   storage: Pick<Storage, 'getItem' | 'setItem'>
@@ -320,7 +320,7 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       return receipt(medium, detail, project, taskId)
     }
     if (action !== 'submit') throw new Error('NO_CREATION_RECEIPT')
-    const request = creationInput(medium, input, await deps.catalog(medium), deps.project?.referenceVersion)
+    const request = creationInput(medium, input, await deps.catalog(medium), deps.project?.referenceVersion, deps.project?.guideVersion)
     let picked
     let verifyPicked: (() => void) | undefined
     if (request.picked) {
@@ -358,7 +358,14 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       const check = await call('video.preflight', args, project)
       output = request.channel ? verifiedChannel(check, args) : verifiedOutput(check, args, reference!.artifactID)
     } else if (reference) {
-      args.reference_artifact_ids = [reference.artifactID]
+      const ids = [reference.artifactID]
+      if (deps.project?.guideVersion) {
+        const guide = 'vfa1_' + deps.project.guideVersion
+        if (!fixedID.test(guide)) throw Error('REFERENCE_MISMATCH')
+        ids.push(guide)
+      }
+      if (request.editing) args.source_artifact_id = ids.shift()
+      if (ids.length) args.reference_artifact_ids = ids
     }
     const images = request.images && await prepareImages(deps, project, request.images)
     if (images) {
