@@ -83,8 +83,6 @@ export async function projectCreation(value: Json, context: AppContext, host: Ho
 
 async function execute(value: Json, context: AppContext, host: Host, dispatch: () => void): Promise<Json> {
   const { projectId, revisionId, medium, object, ...input } = record(value)
-  const look = medium === 'image' && typeof object === 'string' && /^look(\/[A-Za-z0-9_-]{1,128}){4}$/.test(object)
-  const frame = look || medium === 'image' && typeof object === 'string' && /^frame(\/[A-Za-z0-9_-]{1,64}){3}$/.test(object)
   if (
     context.appId !== 'project' ||
     typeof projectId !== 'string' ||
@@ -97,8 +95,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     !['plan', 'catalog', 'submit', 'status', 'result', 'recover'].includes(String(input.action)) ||
     'reference' in input ||
     'references' in input ||
-    ('inpaint' in input && (!frame || input.action !== 'submit' || input.inpaint !== true || 'edit' in input)) ||
-    ('edit' in input && (!frame || input.action !== 'submit' || input.edit !== true))
+    'edit' in input
   )
     return denied()
   const project = projectId
@@ -113,9 +110,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
       current.can_write !== true ||
       ((write || input.action === 'plan') && current.revision_id !== revisionId) ||
       !Array.isArray(m.domain_documents) ||
-      (frame
-        ? (write && !!current.production_phase) || m.category !== 'ai_short_drama' || !m.domain_documents.some((d) => record(d).document_type === 'project-content')
-        : medium === 'video'
+      (medium === 'video'
         ? !['video', 'creative_video', 'ai_short_drama'].includes(String(m.category))
         : m.category !== medium)
     )
@@ -173,56 +168,13 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     })
     return { director: result.director, tasks }
   }
-  let referenceVersion: string | undefined, guideVersion: string | undefined, maskVersion: string | undefined
+  let referenceVersion: string | undefined
   if (write) {
     const board = record(record(manifest.extensions)['studio.workbench'])
     const row = record(board[String(object)])
-    if (frame) {
-      // The page supplies neither a source ID nor a second prompt. Only an
-      // interactive frame edit saved against this exact document may start.
-      const docs = (manifest.domain_documents as unknown[]).map(record).filter(d => d.document_type === 'project-content')
-      const doc = Array.isArray(manifest.files) && manifest.files.map(record).find(f => f.file_id === docs[0]?.file_id)
-      const source = record(row.source)
-      if (docs.length !== 1 || !doc || source.human !== true || !id.test(String(source.value)) ||
-          source.value !== record(doc.content_ref).version_id || record(row.prompt).human !== true ||
-          (!look && !record(row.reference).value) || record(row.reference).human !== true) return denied()
-      if (look) {
-        const ref=record(row.reference)
-        if (!id.test(String(source.version)) || !/^[a-zA-Z0-9_-]+$/.test(String(record(row.look_state).value || '')) ||
-            typeof record(row.look_version).value !== 'string' ||
-            [row.prompt, row.reference, row.look_state, row.look_version].some(field =>
-              record(field).human !== true || record(field).version !== source.version) ||
-            (ref.value === '' && (ref.file_version || input.edit || input.inpaint || (row.guide && record(row.guide).value))) ||
-            typeof ref.value !== 'string') return denied()
-      }
-    }
-    const prompt = frame ? record(row.prompt).value : currentPrompt(String(manifest.category), row)
+    const prompt = currentPrompt(String(manifest.category), row)
     if ((medium === 'music' ? input.style : input.prompt) !== prompt) return denied()
     if (medium === 'music' && input.lyrics !== record(row.lyrics).value) return denied()
-    if (frame && row.guide) {
-      const guide = record(row.guide)
-      if (guide.value !== '') {
-        const file = Array.isArray(manifest.files) && manifest.files.map(record).find(f => f.file_id === guide.value)
-        if (!file || guide.human !== true || !id.test(String(guide.version)) ||
-            guide.version !== record(row.reference).version || guide.version !== record(row.prompt).version ||
-            guide.version !== record(row.source).version || typeof file.path !== 'string' ||
-            file.path.startsWith('workbench/candidate/') || file.path.startsWith('workbench/mask/') || !/[.](png|jpe?g|webp)$/i.test(file.path) ||
-            typeof guide.file_version !== 'string' || !id.test(guide.file_version) ||
-            record(file.content_ref).version_id !== guide.file_version) return denied()
-        guideVersion = guide.file_version
-      }
-    }
-    if (frame && (row.mask || (row.region && record(row.region).value) || input.inpaint)) {
-      const mask = record(row.mask), region = record(row.region)
-      const file = Array.isArray(manifest.files) && manifest.files.map(record).find(f => f.file_id === mask.value)
-      if (!guideVersion || input.inpaint !== true || !file || !id.test(String(mask.value)) ||
-          file.path !== 'workbench/mask/'+mask.value+'.png' || file.role !== 'mask' ||
-          mask.human !== true || mask.version !== record(row.source).version ||
-          region.version !== mask.version || region.human !== true || !region.value ||
-          typeof mask.file_version !== 'string' || !id.test(mask.file_version) ||
-          record(file.content_ref).version_id !== mask.file_version) return denied()
-      maskVersion=mask.file_version
-    }
     if (row.reference) {
       const reference = record(row.reference)
       if (reference.value) {
@@ -230,7 +182,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
         const file = manifest.files.map(record).find((f) => f.file_id === reference.value)
         const version = record(file?.content_ref).version_id
         if (
-          typeof file?.path !== 'string' || file.path.startsWith('workbench/mask/') ||
+          typeof file?.path !== 'string' ||
           !/[.](png|jpe?g|webp)$/i.test(file.path) ||
           typeof version !== 'string' ||
           !id.test(version) ||
@@ -252,13 +204,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
       (args.project_id !== undefined && args.project_id !== project)
     )
       return denied()
-    if (tool.endsWith('.create') || tool === 'image.edit' || tool === 'image.inpaint') {
-      if (maskVersion || tool === 'image.inpaint') {
-        if (tool !== 'image.inpaint' || !frame || !maskVersion || args.mask_artifact_id !== 'vfa1_'+maskVersion ||
-            args.source_artifact_id !== 'vfa1_'+referenceVersion || !Array.isArray(args.reference_artifact_ids) ||
-            args.reference_artifact_ids.length !== 1 || args.reference_artifact_ids[0] !== 'vfa1_'+guideVersion) return denied()
-      }
-      if (tool === 'image.edit' && (!frame || args.source_artifact_id !== 'vfa1_' + referenceVersion)) return denied()
+    if (tool.endsWith('.create')) {
       await check()
       dispatch()
     } else await host.authorize()
@@ -371,7 +317,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
         context,
         space,
         call,
-        project: { id: project, object, referenceVersion, guideVersion, maskVersion },
+        project: { id: project, object, referenceVersion },
         pick: async () => denied(),
         catalog: (kind) => readCreationCatalog(kind, list, call, true, true),
       })

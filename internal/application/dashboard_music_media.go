@@ -46,7 +46,7 @@ func (d *Dashboards) readMusicMedia(ctx context.Context, token, session string, 
 	if err != nil || status != 200 {
 		return contentFailure(status, out.RequestID)
 	}
-	if !v.ContentRef.Valid() || v.SchemaVersion != 2 || v.OrganizationID != p.OrganizationID || !project.ValidID(v.CreatedBy) ||
+	if !v.ContentRef.Valid() || v.SchemaVersion != 2 || v.OrganizationID != p.OrganizationID || v.CreatedBy != p.SubjectID ||
 		v.Source != (project.Source{Kind: "task_output", ServiceID: "music", RunID: in.MusicTask, ProjectID: in.Access.ProjectID}) ||
 		"vfa1_"+v.VersionID != in.MediaID || (v.MIME != "audio/wav" && v.MIME != "audio/mpeg") ||
 		!contentHash.MatchString(v.SHA256) || v.Size <= 0 || v.Size > DashboardContentLimit {

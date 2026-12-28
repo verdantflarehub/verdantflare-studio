@@ -26,7 +26,6 @@ export interface CreationCandidate {
   maxImages?: number
   edit?: { max: number; inheritAspect: boolean; scene: boolean }
   resolutionHint?: string
-  inpaint?: true
   nativeCandidates?: number
   // An empty list only permits further checks, never authorizes a generation.
   personalBlockers: string[]
@@ -119,12 +118,6 @@ export async function readCreationCatalog(
   const fields = (image ? [operation] : [operation, 'video.preflight'])
     .filter(name => tools.has(name)).map(name => row(tools.get(name)?.properties))
   const editFields = row(tools.get('image.edit')?.properties)
-  const maskFields = row(tools.get('image.inpaint')?.properties)
-  const maskKeys = ['project_id','idempotency_key','engine','model','source_artifact_id','mask_artifact_id','prompt']
-  const maskReady = projectScoped && row(maskFields.reference_artifact_ids).type === 'array' &&
-    maskKeys.every(k => acceptsString(maskFields[k])) &&
-    ['integer','number'].includes(text(row(maskFields.wait_seconds).type)) &&
-    strings(tools.get('image.inpaint')?.required).every(k => [...maskKeys,'wait_seconds','reference_artifact_ids'].includes(k))
   const result: CreationCandidate[] = []
   for (const item of items.map(row)) {
     const path = text(image ? item.engine : item.route)
@@ -199,13 +192,6 @@ export async function readCreationCatalog(
           .filter((v): v is number => Number.isSafeInteger(v) && Number(v)>0)
         const imageOptions: Partial<CreationCandidate> = {}
         if (image && includeDirectory) {
-          // The native route explicitly advertises the combination of
-          // mask and independent reference. Never infer it from edit alone.
-          if (maskReady && nativeMJ && model === 'midjourney-v8.2' &&
-              ['engine','model'].every(k => row(maskFields[k]).enum === undefined ||
-                strings(row(maskFields[k]).enum).includes(k === 'engine' ? path : model)) &&
-              entry.reference_selection === 'enabled' && operations.includes('image.inpaint') &&
-              entry.execution_state === 'enabled' && readiness === 'ready') imageOptions.inpaint = true
           const scene = row(item.scene_edit)
           const moss = path === 'moss-image'
           const sceneEdit = moss && scene.configured === true && scene.entrypoint === 'image.edit' &&
