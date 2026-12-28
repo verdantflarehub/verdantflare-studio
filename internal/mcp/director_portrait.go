@@ -8,9 +8,9 @@ import (
 const portraitWorkflow = "先 project.production_read 查当前修订。出图前 project.skill_guide 以 stage=plan 分题传原话和 locked，每题不超过 240 字。先核定脸与起幅的独立依据。同一时刻的重试只是候选。每拍先问观众要看见什么，再按 director_next 取相关方法。专家比较两种走法，导演说明损失、采纳或弃用及退回条件。只把采用的可见变化落到唯一 Shot.yaml 的拍号和字段。逐项核对实际预检、首帧版本和成片。仅锁首帧时其余图只供核对。自然单镜不签发人物镜，普通生成不自动登记阶段。缺正式入口须报缺口，不降级投送。" + decisionTiming
 
 var (
-	handMove    = regexp.MustCompile("抬手|伸手|举手|手指|手掌|指尖|单手|手.{0,6}(拢|擦|碰|别|抬|举|靠近|经过|到|划过)")
+	handMove    = regexp.MustCompile("抬手|伸手|举手|手指|手掌|指尖|指腹|单手|手[^，。；,;]{0,6}(拢|擦|碰|别|抬|举|靠近|经过|到|划过|避开|绕开)")
 	faceTarget  = regexp.MustCompile("眉|眼|脸|面颊|颧骨|耳后|五官|嘴唇")
-	overlapRisk = regexp.MustCompile("不(能|要|许)?(遮|挡)|避免.{0,4}(遮|挡)|遮住|挡住|挡脸|看不清|同时看清|别挡")
+	overlapRisk = regexp.MustCompile("不(能|要|许)?(遮|挡)|避免.{0,4}(遮|挡)|遮住|挡住|挡脸|看不清|同时看清|别挡|(手|指尖|指腹)[^，。；,;]{0,5}(避开|绕开|[在沿])[双两左右]?(眼|眉|脸|五官|面颊|鼻|唇)[鼻唇睛眉口的]{0,4}(外侧|之外|边缘)|[避绕]开[双两左右]?(眼|眉|脸|五官|面颊|鼻|唇)")
 	gazeChange  = regexp.MustCompile("抬眼|转眼|视线|目光|眼神|凝视|对视|回望")
 )
 

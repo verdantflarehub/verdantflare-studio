@@ -323,6 +323,35 @@ test('video: removing or replacing the selected frame stops before recording a g
   }
 })
 
+test('a viewer can select a verified history file for a new video without writing to the source project', async () => {
+  const source = fixture('image'), target = fixture('video')
+  source.context.userId = target.context.userId = 'viewer'
+  const original = new Blob(['source bytes'], { type: 'image/png' })
+  const sha256 = await digest(await original.arrayBuffer())
+  const fixed = 'vfa1_01980000-0000-7000-8000-000000000099'
+  Object.assign(source.deps, { imageOriginal: async (pid: string, task: string, artifact: string) => {
+    assert.deepEqual([pid, task, artifact], ['', imageId, fixed])
+    return original
+  } })
+  const fromDetail = await source.op({action:'imageTaskOriginal', taskId:imageId, artifactId:fixed, index:0, sha256})
+  assert.ok(fromDetail instanceof Blob)
+  assert.equal(source.calls.length, 0)
+  // Simulate the user's explicit file choice. The direct MOSS transfer has a separate scope.
+  target.deps.pick = async () => new File([fromDetail], 'selected.png', {type:'image/png'})
+  target.overrides.write = meta => {
+    assert.deepEqual(meta.source, {kind:'user_import', project_id:project})
+    assert.equal(meta.sha256, sha256)
+    return {status:'hit',artifact_id:videoArtifact,sha256,size:meta.size,mime:meta.mime}
+  }
+  await target.op(video)
+  const creates = target.calls.filter(([name]) => name === 'video.create')
+  assert.equal(creates.length, 1)
+  assert.equal(creates[0][2], project)
+  assert.equal(creates[0][1].references.images[0].artifact_id, videoArtifact)
+  assert.equal(JSON.stringify(target.calls).includes(fixed), false)
+  assert.equal(await digest(await original.arrayBuffer()), sha256)
+})
+
 test('video: staged file is consumed without another picker, expired handles cannot dispatch', async () => {
   const { deps, calls } = fixture('video')
   const pickedImages = new Map([[intentId, await deps.pick()]])

@@ -6,7 +6,7 @@ import { fixedID, mossOutput, projectResult, receipt, resultSummary, validTask }
 
 type Context = { stationId: string; organizationId: string; userId: string; installationId: string; appId: string }
 interface Dependencies {
-  project?: { id:string; object:string; referenceVersion?:string }
+  project?: { id:string; object:string; referenceVersion?:string; guideVersion?:string; maskVersion?:string }
   writeReference?: ReferenceWriter
   context: Context
   storage: Pick<Storage, 'getItem' | 'setItem'>
@@ -319,8 +319,13 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
         : resultSummary(medium, detail, project, taskId)
       return receipt(medium, detail, project, taskId)
     }
+    // A confirmed refusal has no task to query. Only use the last local
+    // refusal when the normal journal has no pending or accepted request.
+    const refused = scope + ':' + deps.project?.id + ':not-sent'
+    const notSent = { intentId, status: 'not_sent' }
+    if (deps.project && action === 'status' && deps.storage.getItem(refused) === intentId) return notSent
     if (action !== 'submit') throw new Error('NO_CREATION_RECEIPT')
-    const request = creationInput(medium, input, await deps.catalog(medium), deps.project?.referenceVersion)
+    const request = creationInput(medium, input, await deps.catalog(medium), deps.project?.referenceVersion, deps.project?.guideVersion, deps.project?.maskVersion)
     let picked
     let verifyPicked: (() => void) | undefined
     if (request.picked) {
@@ -355,10 +360,28 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       if (!reference && args.mode !== 'text_to_video') throw new Error('REFERENCE_REQUIRED')
       const purpose = args.mode === 'image_to_video' ? 'first_frame' : '画面参考'
       args.references = reference ? { images: [{ artifact_id: reference.artifactID, purpose }] } : {}
-      const check = await call('video.preflight', args, project)
-      output = request.channel ? verifiedChannel(check, args) : verifiedOutput(check, args, reference!.artifactID)
+      try {
+        const check = await call('video.preflight', args, project)
+        output = request.channel ? verifiedChannel(check, args) : verifiedOutput(check, args, reference!.artifactID)
+      } catch (error) {
+        // video.create has not been called at this point.
+        if (deps.project) deps.storage.setItem(refused, intentId)
+        throw error
+      }
     } else if (reference) {
-      args.reference_artifact_ids = [reference.artifactID]
+      if (deps.project?.maskVersion) {
+        const mask = 'vfa1_' + deps.project.maskVersion
+        if (!fixedID.test(mask)) throw Error('REFERENCE_MISMATCH')
+        args.mask_artifact_id = mask
+      }
+      const ids = [reference.artifactID]
+      if (deps.project?.guideVersion) {
+        const guide = 'vfa1_' + deps.project.guideVersion
+        if (!fixedID.test(guide)) throw Error('REFERENCE_MISMATCH')
+        ids.push(guide)
+      }
+      if (request.editing) args.source_artifact_id = ids.shift()
+      if (ids.length) args.reference_artifact_ids = ids
     }
     const images = request.images && await prepareImages(deps, project, request.images)
     if (images) {
@@ -375,7 +398,7 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     // Persist before dispatch. There is deliberately no retry on timeout or a malformed receipt.
     ledger.save({ intentId, key })
     try {
-      const row = record(await call(request.editing ? 'image.edit' : medium + '.create', { ...args, idempotency_key: key }, project))
+      const row = record(await call(deps.project?.maskVersion ? 'image.inpaint' : request.editing ? 'image.edit' : medium + '.create', { ...args, idempotency_key: key }, project))
       if (medium === 'image' && stoppedChannel(row)) throw new ChannelNotAdmitted()
       if ((row.request_id !== undefined && row.request_id !== key) ||
           (row.idempotency_key !== undefined && row.idempotency_key !== key)) throw new Error('CREATION_RECEIPT_CHANGED')
@@ -385,6 +408,10 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     } catch (error) {
       if (medium === 'image' && error instanceof ChannelNotAdmitted) {
         ledger.rejected(intentId, key)
+        if (deps.project) {
+          deps.storage.setItem(refused, intentId)
+          return notSent
+        }
         throw Error('CHANNEL_UNAVAILABLE')
       }
       throw new Error('CREATION_RECEIPT_UNKNOWN')

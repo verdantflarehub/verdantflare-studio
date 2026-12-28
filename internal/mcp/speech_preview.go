@@ -35,6 +35,16 @@ func (g *Gateway) SpeechPreview(ctx context.Context, p project.Principal, pid, t
 	}
 	return g.previewReference(ctx, p, sha, func() (project.ContentVersion, error) {
 		var zero project.ContentVersion
+		v, err := g.resolveMediaID(ctx, p, pid, fixed)
+		if err != nil {
+			return zero, err
+		}
+		if v.CreatedBy != p.SubjectID {
+			if task == "" || v.SHA256 != sha || !g.visibleWork(ctx, p, "speech", task, v, 0, name) {
+				return zero, project.ErrForbidden
+			}
+			return v, nil
+		}
 		result, status, err := g.CallVerified(ctx, tool, args, p, pid)
 		if err != nil || status != 200 {
 			return zero, project.ErrForbidden
@@ -95,8 +105,7 @@ func (g *Gateway) SpeechPreview(ctx context.Context, p project.Principal, pid, t
 		if matches != 1 || clip.ID != fixed || clip.SHA != sha {
 			return zero, project.ErrForbidden
 		}
-		v, err := g.resolveMediaID(ctx, p, pid, fixed)
-		if err != nil || v.CreatedBy != p.SubjectID || v.Source != source || v.MIME != "audio/wav" || v.Size < 44 || v.Size > limit || v.SHA256 != sha || (clip.Size != 0 && clip.Size != v.Size) {
+		if v.Source != source || v.MIME != "audio/wav" || v.Size < 44 || v.Size > limit || v.SHA256 != sha || (clip.Size != 0 && clip.Size != v.Size) {
 			return zero, project.ErrForbidden
 		}
 		return v, nil

@@ -35,13 +35,21 @@ function imageReference(input: unknown): ImageReference {
   throw Error('INVALID_REFERENCE')
 }
 
-export function creationInput(medium: Medium, input: Row, catalog: CreationCandidate[], projectReference?:string) {
+export function creationInput(medium: Medium, input: Row, catalog: CreationCandidate[], projectReference?:string, guideVersion?:string, maskVersion?:string) {
   const image = medium === 'image'
   const candidates = catalog.filter(c => c.path === input.path && c.model === input.model)
   const options = candidates.filter(c => c.revision === input.revision)
   if (candidates.length && !options.length) throw new Error('CREATION_OPTIONS_CHANGED')
   const option = options[0]
   if (options.length !== 1 || option.personalBlockers.length) throw new Error('CREATION_UNAVAILABLE')
+  if (maskVersion || input.inpaint !== undefined) {
+    fields(input, ['action','intentId','revision','prompt','model','path','inpaint'])
+    if (!image || !option.inpaint || input.inpaint !== true || !maskVersion || !guideVersion || !projectReference ||
+        new Set([projectReference,guideVersion,maskVersion]).size !== 3 ||
+        typeof input.prompt !== 'string' || !input.prompt.trim() ||
+        Array.from(input.prompt).length > Math.min(5000,option.promptLimit || 2000)) throw Error('INPAINT_UNAVAILABLE')
+    return {args:{engine:option.path,model:option.model,prompt:input.prompt,wait_seconds:0},channel:option.channel,editing:true}
+  }
   const editing = image && input.edit === true
   if (image && input.edit !== undefined && (!editing || !option.edit)) throw Error('EDIT_UNAVAILABLE')
   const inherit = editing && option.edit?.inheritAspect
@@ -80,10 +88,12 @@ export function creationInput(medium: Medium, input: Row, catalog: CreationCandi
     }
     args.mode = option.mode
   }
+  if (guideVersion && (!image || !projectReference || projectReference === guideVersion ||
+      (editing ? option.edit?.max ?? 0 : option.maxImages ?? 0) < 2)) throw Error('INVALID_REFERENCE_COUNT')
   if(projectReference){
-    if(input.reference!==undefined||input.references!==undefined||editing||
-      (image ? !(option.maxImages || option.acceptsUpload) : option.mode==='text_to_video'||option.referenceCount!==1)) throw Error('INVALID_REFERENCE')
-    return {args,channel:option.channel}
+    if(input.reference!==undefined||input.references!==undefined||
+      (editing ? !option.edit?.max : image ? !(option.maxImages || option.acceptsUpload) : option.mode==='text_to_video'||option.referenceCount!==1)) throw Error('INVALID_REFERENCE')
+    return {args,channel:option.channel,...(editing ? {editing:true} : {})}
   }
   if (!image && option.mode === 'text_to_video') {
     if (input.reference !== undefined) throw new Error('INVALID_REFERENCE')
