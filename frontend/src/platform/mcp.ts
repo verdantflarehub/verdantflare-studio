@@ -278,7 +278,7 @@ async function readResult<T>(response: Response, toolName?: string): Promise<T> 
   if (tool && typeof tool === 'object' && 'structuredContent' in tool) {
     const wrapped = tool as MCPToolResult<T>
     if (wrapped.isError) {
-      if ((toolName === 'image.create' || toolName === 'image.edit') && stoppedChannel(wrapped.structuredContent)) {
+      if ((toolName === 'image.create' || toolName === 'image.edit' || toolName === 'image.inpaint') && stoppedChannel(wrapped.structuredContent)) {
         throw new ChannelNotAdmitted('CHANNEL_UNAVAILABLE')
       }
       const details = wrapped.structuredContent as { message?: string } | undefined

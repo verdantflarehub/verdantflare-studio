@@ -96,6 +96,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     !['plan', 'catalog', 'submit', 'status', 'result', 'recover'].includes(String(input.action)) ||
     'reference' in input ||
     'references' in input ||
+    ('inpaint' in input && (!frame || input.action !== 'submit' || input.inpaint !== true || 'edit' in input)) ||
     ('edit' in input && (!frame || input.action !== 'submit' || input.edit !== true))
   )
     return denied()
@@ -171,7 +172,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     })
     return { director: result.director, tasks }
   }
-  let referenceVersion: string | undefined, guideVersion: string | undefined
+  let referenceVersion: string | undefined, guideVersion: string | undefined, maskVersion: string | undefined
   if (write) {
     const board = record(record(manifest.extensions)['studio.workbench'])
     const row = record(board[String(object)])
@@ -185,7 +186,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
           source.value !== record(doc.content_ref).version_id || record(row.prompt).human !== true ||
           !record(row.reference).value || record(row.reference).human !== true) return denied()
     }
-    const prompt = currentPrompt(frame ? 'image' : String(manifest.category), row)
+    const prompt = frame ? record(row.prompt).value : currentPrompt(String(manifest.category), row)
     if ((medium === 'music' ? input.style : input.prompt) !== prompt) return denied()
     if (medium === 'music' && input.lyrics !== record(row.lyrics).value) return denied()
     if (frame && row.guide) {
@@ -195,11 +196,22 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
         if (!file || guide.human !== true || !id.test(String(guide.version)) ||
             guide.version !== record(row.reference).version || guide.version !== record(row.prompt).version ||
             guide.version !== record(row.source).version || typeof file.path !== 'string' ||
-            file.path.startsWith('workbench/candidate/') || !/[.](png|jpe?g|webp)$/i.test(file.path) ||
+            file.path.startsWith('workbench/candidate/') || file.path.startsWith('workbench/mask/') || !/[.](png|jpe?g|webp)$/i.test(file.path) ||
             typeof guide.file_version !== 'string' || !id.test(guide.file_version) ||
             record(file.content_ref).version_id !== guide.file_version) return denied()
         guideVersion = guide.file_version
       }
+    }
+    if (frame && (row.mask || (row.region && record(row.region).value) || input.inpaint)) {
+      const mask = record(row.mask), region = record(row.region)
+      const file = Array.isArray(manifest.files) && manifest.files.map(record).find(f => f.file_id === mask.value)
+      if (!guideVersion || input.inpaint !== true || !file || !id.test(String(mask.value)) ||
+          file.path !== 'workbench/mask/'+mask.value+'.png' || file.role !== 'mask' ||
+          mask.human !== true || mask.version !== record(row.source).version ||
+          region.version !== mask.version || region.human !== true || !region.value ||
+          typeof mask.file_version !== 'string' || !id.test(mask.file_version) ||
+          record(file.content_ref).version_id !== mask.file_version) return denied()
+      maskVersion=mask.file_version
     }
     if (row.reference) {
       const reference = record(row.reference)
@@ -208,7 +220,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
         const file = manifest.files.map(record).find((f) => f.file_id === reference.value)
         const version = record(file?.content_ref).version_id
         if (
-          typeof file?.path !== 'string' ||
+          typeof file?.path !== 'string' || file.path.startsWith('workbench/mask/') ||
           !/[.](png|jpe?g|webp)$/i.test(file.path) ||
           typeof version !== 'string' ||
           !id.test(version) ||
@@ -230,7 +242,12 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
       (args.project_id !== undefined && args.project_id !== project)
     )
       return denied()
-    if (tool.endsWith('.create') || tool === 'image.edit') {
+    if (tool.endsWith('.create') || tool === 'image.edit' || tool === 'image.inpaint') {
+      if (maskVersion || tool === 'image.inpaint') {
+        if (tool !== 'image.inpaint' || !frame || !maskVersion || args.mask_artifact_id !== 'vfa1_'+maskVersion ||
+            args.source_artifact_id !== 'vfa1_'+referenceVersion || !Array.isArray(args.reference_artifact_ids) ||
+            args.reference_artifact_ids.length !== 1 || args.reference_artifact_ids[0] !== 'vfa1_'+guideVersion) return denied()
+      }
       if (tool === 'image.edit' && (!frame || args.source_artifact_id !== 'vfa1_' + referenceVersion)) return denied()
       await check()
       dispatch()
@@ -344,7 +361,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
         context,
         space,
         call,
-        project: { id: project, object, referenceVersion, guideVersion },
+        project: { id: project, object, referenceVersion, guideVersion, maskVersion },
         pick: async () => denied(),
         catalog: (kind) => readCreationCatalog(kind, list, call, true, true),
       })

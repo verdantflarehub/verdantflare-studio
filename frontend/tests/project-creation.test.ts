@@ -473,3 +473,70 @@ for (const guide of [true,false]) for (const edit of [true, false]) test('drama 
   opened.can_write=false
   await assert.rejects(run({object,action:'catalog'}))
 })
+
+test('a selected frame requires live inpaint support, pinned mask, original and independent guide',async()=>{
+  const {host,run,manifest,calls}=setup('image')
+  const object='frame/E2/S1/SH003',model='midjourney-v8.2'
+  const guide='01912345-1234-7123-8100-000000000005',mask='01912345-1234-7123-8100-000000000006'
+  const pin=(value:string)=>({value,human:true,version:revisionId,file_version:value})
+  manifest.category='ai_short_drama'
+  manifest.domain_documents.push({document_type:'project-content',file_id:projectId})
+  manifest.files=[
+    {file_id:projectId,path:'doc.json',content_ref:{version_id:revisionId}},
+    {file_id:intentId,path:'frame.png',content_ref:{version_id:intentId}},
+    {file_id:guide,path:'guide.png',content_ref:{version_id:guide}},
+    {file_id:mask,path:'workbench/mask/'+mask+'.png',role:'mask',content_ref:{version_id:mask}},
+  ]
+  const fields=manifest.extensions['studio.workbench'][object]={
+    prompt:pin('只改选区'),source:pin(revisionId),reference:pin(intentId),guide:pin(guide),mask:pin(mask),
+    region:pin(JSON.stringify({width:40,height:30,x:11,y:3,w:7,h:15})),
+  }
+  let selection='enabled',schema=true,engine='midjourney'
+  const list=host.list,call=host.call,str={type:'string'},submitted=[]
+  host.list=async()=>[
+    ...(await list()).map(t=>{if(t.name==='image.create')t.inputSchema.properties.speed=str;return t}),
+    {name:'image.inpaint',inputSchema:{properties:{project_id:str,idempotency_key:str,prompt:str,
+      wait_seconds:{type:'number'},engine:{...str,enum:[engine]},model:str,source_artifact_id:str,reference_artifact_ids:{type:'array'},...(schema?{mask_artifact_id:str}:{})}}}
+  ]
+  host.call=async(...args)=>{
+    if(args[0]==='image.capabilities')return {engines:[{
+      engine:'midjourney',enabled:true,configured:true,project_write_authorization_required:true,adapter_version:'test',
+      model_catalog:[{model_id:model,modes:['generate'],operations:['image.generate','image.inpaint'],
+        reference_selection:selection,execution_state:'enabled',readiness:'ready',native_candidates:4,
+        speeds:['relax'],aspect_ratios:['16:9']}],
+    }]}
+    if(args[0]==='image.inpaint')submitted.push(args[1])
+    return call(...args)
+  }
+  const catalog=async()=>(await run({object,action:'catalog'}))[0]
+  const option=await catalog()
+  assert.ok(option.inpaint)
+  const submit={object,action:'submit',intentId,prompt:'只改选区',inpaint:true,path:'midjourney',model,revision:option.revision}
+  for(const change of [{inpaint:undefined},{edit:true},{mask_artifact_id:'vfa1_'+mask},{aspectRatio:'16:9'}])
+    assert.equal((await run({...submit,...change})).status,'not_sent')
+  for(const key of ['region','mask','guide','reference']){
+    const before=fields[key]
+    fields[key]={...before,version:intentId}
+    assert.equal((await run(submit)).status,'not_sent')
+    fields[key]=before
+  }
+  selection='validation_only'
+  assert.ok(!(await catalog()).inpaint)
+  assert.equal((await run(submit)).status,'not_sent')
+  selection='enabled'
+  schema=false
+  assert.equal((await run(submit)).status,'not_sent')
+  schema=true
+  engine='other'
+  assert.equal((await run(submit)).status,'not_sent')
+  engine='midjourney'
+  assert.equal((await run(submit)).status,'running')
+  assert.equal(submitted.length,1)
+  assert.deepEqual(submitted[0],{project_id:projectId,engine:'midjourney',model,prompt:'只改选区',wait_seconds:0,
+    idempotency_key:submitted[0].idempotency_key,source_artifact_id:'vfa1_'+intentId,
+    mask_artifact_id:'vfa1_'+mask,reference_artifact_ids:['vfa1_'+guide]})
+  selection='disabled'
+  assert.equal((await run({object,action:'status',intentId})).status,'running')
+  assert.equal(submitted.length,1)
+  assert.ok(!calls.includes('image.edit')&&!calls.includes('image.create'))
+})
