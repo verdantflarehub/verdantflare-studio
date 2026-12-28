@@ -30,6 +30,7 @@ type tryonSteps struct {
 }
 
 func (g *Gateway) resolveTryonSteps(ctx context.Context, routes map[string]resolvedToolRoute, args map[string]any, headers map[string]string) (tryonSteps, int, error) {
+	started := time.Now()
 	var s tryonSteps
 	target, _ := args["tool"].(string)
 	inner, _ := args["arguments"].(map[string]any)
@@ -91,6 +92,18 @@ func (g *Gateway) resolveTryonSteps(ctx context.Context, routes map[string]resol
 	case 401, 403:
 		return s, 403, project.ErrForbidden
 	case 400:
+		// Log only known fault classes. Never log upstream text, arguments or media IDs.
+		var fault struct {
+			Code string `json:"code"`
+		}
+		reason := "invalid_argument"
+		if !resp.Uncompressed && len(resp.Header.Values("Content-Encoding")) == 0 && resp.Header.Get("Content-Type") == "application/json" && strictjson.Decode(resp.Body, 1024, &fault) == nil {
+			switch fault.Code {
+			case "MODEL_UNAVAILABLE", "ENGINE_UNAVAILABLE", "FACE_LOCK_UNAVAILABLE", "PRIVATE_PHOTO_UNAVAILABLE", "PHOTO_NOT_READY", "UPLOAD_DELETED", "UPLOAD_SCOPE_MISMATCH", "IMMUTABLE_INPUT_CHANGED", "RETRY_NOT_ALLOWED", "REFERENCE_FILE_MISSING", "REFERENCE_NOT_IMAGE", "CONTENT_VERSION_MISMATCH", "INVALID_ARGUMENT":
+				reason = strings.ToLower(fault.Code)
+			}
+		}
+		g.recordCallFailure(ctx, p.RequestID, target, "tryon_image_steps", reason, 400, started)
 		return s, 400, project.ErrInvalid
 	}
 	var raw map[string]json.RawMessage

@@ -748,6 +748,9 @@ func (g *Gateway) callPinnedCredential(ctx context.Context, name string, args ma
 	if strings.HasPrefix(name, "artifact.") {
 		req.Header.Set("X-Studio-Client", "1")
 	}
+	if photoCraftImageTarget(name, originalTarget) {
+		req.Header.Set("X-PhotoCraft-Version", routes[originalTarget].service.Version)
+	}
 	// MCP calls must never expose or forward X-VF-Include-NSFW.
 	req.Header.Del("X-VF-Include-NSFW")
 	if needsProjectAuthority(name) && headers["X-VF-Group-Admin"] == "1" {

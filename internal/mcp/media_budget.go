@@ -61,6 +61,18 @@ func mediaBudgetTool(name string) bool {
 	return name == "image.budget" || name == "video.budget" || name == "music.budget" || name == "tryon.budget" || name == "photocraft.budget" || name == "project.budget"
 }
 
+// PhotoCraft operations are registered separately. Never admit a whole domain.
+func photoCraftImageTarget(name, target string) bool {
+	if name != "image.budget" {
+		return false
+	}
+	switch target {
+	case "photocraft.document.inspect", "photocraft.operation.get", "photocraft.portrait_retouch", "photocraft.color_grade", "photocraft.apply_sfx_makeup", "photocraft.add_atmosphere", "photocraft.composite_patch", "photocraft.export_review":
+		return true
+	}
+	return false
+}
+
 // Resolve the quoted operation only for scope validation. The outbound RPC
 // still carries the budget name and the original nested arguments.
 func mediaBudgetProject(routes map[string]resolvedToolRoute, quote resolvedToolRoute, name string, args map[string]any, header string) (string, int, error) {
@@ -78,7 +90,14 @@ func mediaBudgetProject(routes map[string]resolvedToolRoute, quote resolvedToolR
 		return "", 400, project.ErrInvalid
 	}
 	op, exists := routes[target]
-	if !exists || !strings.HasPrefix(target, strings.TrimSuffix(name, "budget")) || strings.HasSuffix(target, ".budget") || op.ownerKey != quote.ownerKey || op.service.Endpoint != quote.service.Endpoint {
+	if photoCraftImageTarget(name, target) {
+		if !exists || quote.service.Domain != "image" || quote.service.Version == "" || op.service.Domain != "photocraft" || op.service.Version == "" || !endpointValid(op.service.Endpoint) || !fixedBusinessDefinition(op.tool) {
+			return "", 404, project.ErrNotFound
+		}
+		if !validPhotoArguments(target, values) {
+			return "", 400, project.ErrInvalid
+		}
+	} else if !exists || !strings.HasPrefix(target, strings.TrimSuffix(name, "budget")) || strings.HasSuffix(target, ".budget") || op.ownerKey != quote.ownerKey || op.service.Endpoint != quote.service.Endpoint {
 		return "", 404, errors.New("budget target not registered")
 	}
 	for _, key := range []string{"projectId", "organization_id", "organizationId", "user_id", "userId", "subject_id", "subjectId", "owner_id", "ownerId", "scope"} {
@@ -184,7 +203,7 @@ func BudgetTargetVisible(tools []ToolDefinition, name string, args map[string]an
 		return true
 	}
 	target, _ := canonicalBudgetArgs(name, args)["tool"].(string)
-	if strings.HasSuffix(target, ".budget") || !(strings.HasPrefix(target, strings.TrimSuffix(name, "budget")) || tryonImageTarget(name, target)) || !siteBusinessTool(target) {
+	if strings.HasSuffix(target, ".budget") || !(strings.HasPrefix(target, strings.TrimSuffix(name, "budget")) || tryonImageTarget(name, target) || photoCraftImageTarget(name, target)) || !siteBusinessTool(target) {
 		return false
 	}
 	for _, tool := range tools {

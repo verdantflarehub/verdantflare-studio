@@ -66,6 +66,9 @@ func pinnedBudgetTarget(definitions map[string]ToolDefinition, name string, args
 	if name == "project.budget" {
 		target = registeredBusinessName(target)
 	}
-	_, ok := definitions[target]
+	definition, ok := definitions[target]
+	if photoCraftImageTarget(name, target) {
+		return ok && definition.Name == target && fixedBusinessDefinition(definition)
+	}
 	return ok && !strings.HasSuffix(target, ".budget") && (strings.HasPrefix(target, strings.TrimSuffix(name, "budget")) || tryonImageTarget(name, target))
 }
