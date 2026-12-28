@@ -164,7 +164,10 @@ func projectBusinessData(name string, obj, args map[string]any, failed bool) boo
 	if !cleanBusinessFields(obj, musicTool(name), video, 0, scope) {
 		return false
 	}
-	if shotDeliveryTool(name) && !failed {
+	if shotDeliveryTool(name) {
+		if failed {
+			return shotDeliveryFailure(obj)
+		}
 		return matchesShotDelivery(name, args, obj)
 	}
 	if name == "video.capabilities" && !failed {

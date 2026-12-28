@@ -39,6 +39,39 @@ func validVideoProject(tool ToolDefinition, args map[string]any, header string) 
 	return true
 }
 
+// A failed call can carry Video's public error, never a usable result.
+func shotDeliveryFailure(data map[string]any) bool {
+	detail, _ := data["error"].(map[string]any)
+	if len(data) != 1 || textOf(detail, "code") == "" {
+		return false
+	}
+	for key, value := range detail {
+		switch key {
+		case "code", "message", "source":
+			if _, ok := value.(string); !ok {
+				return false
+			}
+		case "retryable", "accepted":
+			if _, ok := value.(bool); !ok {
+				return false
+			}
+		case "http_status":
+			if frameNumber(value) < 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func positiveMeasurement(value any) bool {
+	number, _ := value.(json.Number)
+	n, err := number.Float64()
+	return err == nil && n > 0 && !math.IsInf(n, 0)
+}
+
 // Inspection is a technical read. A missing stream list is not evidence
 // of silence, and the complete-decode flag alone cannot describe a clip.
 func inspectedMedia(media map[string]any) bool {
@@ -49,14 +82,28 @@ func inspectedMedia(media map[string]any) bool {
 		frameNumber(media["width"]) <= 0 || frameNumber(media["height"]) <= 0 || frameNumber(media["frames"]) <= 0 {
 		return false
 	}
-	for _, key := range []string{"duration_seconds", "fps"} {
-		number, _ := media[key].(json.Number)
-		if n, err := number.Float64(); err != nil || n <= 0 {
-			return false
-		}
+	if !positiveMeasurement(media["duration_seconds"]) || !positiveMeasurement(media["fps"]) {
+		return false
 	}
+	if duration, ok := media["video_duration_seconds"]; ok && !positiveMeasurement(duration) {
+		return false
+	}
+	seen := make(map[int]bool, len(tracks))
 	for _, item := range tracks {
 		track, _ := item.(map[string]any)
+		if raw, ok := track["index"]; ok {
+			index := frameNumber(raw)
+			if index < 0 || seen[index] {
+				return false
+			}
+			seen[index] = true
+		}
+		if _, ok := track["codec"]; ok && textOf(track, "codec") == "" {
+			return false
+		}
+		if duration, ok := track["duration_seconds"]; ok && !positiveMeasurement(duration) {
+			return false
+		}
 		if frameNumber(track["channels"]) <= 0 || frameNumber(track["sample_rate"]) <= 0 || frameNumber(track["decoded_frames"]) <= 0 {
 			return false
 		}
@@ -160,7 +207,12 @@ func matchesShotDelivery(name string, args, data map[string]any) bool {
 		}
 	}
 	if data["status"] == "decision_required" {
-		return auto && data["artifact_id"] == nil && data["sha256"] == nil && len(options) > 0 && options["reuse"] == nil && options["resize"] == nil
+		for _, key := range []string{"artifact_id", "sha256", "size", "derivation_id", "decision_ref", "fit"} {
+			if data[key] != nil {
+				return false
+			}
+		}
+		return auto && len(options) > 0 && options["reuse"] == nil && options["resize"] == nil
 	}
 	if data["status"] != "ready" || !validMediaID(output) || !projectTransferSHA(hash) || frameNumber(data["size"]) <= 0 ||
 		options[textOf(data, "fit")] == nil || output != fixed && textOf(data, "derivation_id") == "" {

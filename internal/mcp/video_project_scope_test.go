@@ -307,6 +307,11 @@ func TestShotDeliveryFacts(t *testing.T) {
 	}
 	const prepare, inspect = "video.prepare_first_frame", "video.inspect_result"
 	check(prepare, "current plan", true)
+	for field, stale := range map[string]any{"decision_ref": "prev", "fit": "pad", "derivation_id": "old", "size": 1024} {
+		data[field] = stale
+		check(prepare, "pending plan with "+field, false)
+		delete(data, field)
+	}
 	args["duration_seconds"] = json.Number("9")
 	check(prepare, "previous duration", false)
 	args["duration_seconds"] = float64(8)
@@ -357,6 +362,54 @@ func TestShotDeliveryFacts(t *testing.T) {
 	check(inspect, "track reported absent", false)
 	facts["has_audio"] = true
 	check(inspect, "decoded audio", true)
+	first := map[string]any{"index": 0, "codec": "aac", "sample_rate": 48000, "channels": 1, "decoded_frames": 48}
+	second := map[string]any{"index": 2, "codec": "aac", "sample_rate": 48000, "channels": 2, "decoded_frames": 49, "duration_seconds": 1.01}
+	facts["video_duration_seconds"] = 0.99
+	facts["audio_streams"] = []any{first, second}
+	check(inspect, "multiple tracks with optional stream durations", true)
+	for field, bad := range map[string]any{"index": 0, "duration_seconds": -1, "codec": " "} {
+		old := second[field]
+		second[field] = bad
+		check(inspect, "bad second track "+field, false)
+		second[field] = old
+	}
+	facts["video_duration_seconds"] = "unknown"
+	check(inspect, "invalid video stream duration", false)
+	delete(facts, "video_duration_seconds")
 	facts["audio_streams"] = []any{nil}
 	check(inspect, "missing audio facts", false)
+}
+
+func TestShotDeliveryFailuresNeverReturnSuccessEvidence(t *testing.T) {
+	for _, tool := range []string{"video.prepare_first_frame", "video.inspect_result"} {
+		t.Run(tool, func(t *testing.T) {
+			detail := map[string]any{"code": "inspection_unavailable", "message": "try later", "source": "video", "retryable": true, "http_status": 503, "accepted": false}
+			data := map[string]any{"error": detail}
+			reply := func(want bool) {
+				t.Helper()
+				raw, _ := json.Marshal(map[string]any{"isError": true, "structuredContent": data})
+				got, ok := businessMediaReply(raw, tool, nil)
+				if ok != want {
+					t.Errorf("accepted=%t for %v", ok, data)
+				}
+				if ok && want && (got["isError"] != true || !sameContent(got["structuredContent"], data)) {
+					t.Error("lost business error")
+				}
+			}
+			reply(true)
+			for k, v := range map[string]any{"status": "ready", "artifact_id": "vfa1_" + desktopArtifactID(), "task_id": "other", "media": inspectionFacts(), "approved": true} {
+				data[k] = v
+				reply(false)
+				delete(data, k)
+			}
+			detail["media"] = inspectionFacts()
+			reply(false)
+			delete(detail, "media")
+			detail["message"] = map[string]any{"status": "inspected"}
+			reply(false)
+			delete(detail, "message")
+			detail["code"] = " "
+			reply(false)
+		})
+	}
 }
