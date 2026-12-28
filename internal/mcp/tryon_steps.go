@@ -192,7 +192,7 @@ func (s tryonSteps) total(target string, result json.RawMessage) json.RawMessage
 		row["amount"] = x.Mul(x, big.NewRat(int64(s.Edits), 1)).FloatString(len(fraction))
 	}
 	// Without a verified internal GPU route, a face step must remain unpriced.
-	if s.Faces > 0 {
+	if s.Faces > 0 && basis["face_lock_internal"] != true {
 		rows = append(rows, map[string]any{"source": "facefusion", "unit": nil, "amount": nil})
 		if q["status"] == "estimated" {
 			q["status"] = "partial"
