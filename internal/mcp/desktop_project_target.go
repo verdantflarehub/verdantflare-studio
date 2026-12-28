@@ -22,6 +22,7 @@ import (
 type snapshotAccessSource struct {
 	Kind    string `json:"kind"`
 	Role    string `json:"role"`
+	Name    string `json:"name,omitempty"`
 	GroupID string `json:"group_id,omitempty"`
 }
 type desktopProjectSnapshot struct {

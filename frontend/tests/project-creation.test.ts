@@ -397,3 +397,174 @@ test('a long human decision is never dropped or truncated to request a director 
   await assert.rejects(run({ action: 'plan' }), /SCOPE_TOO_LARGE/)
   assert.equal(queries.length, 1)
 })
+
+for (const look of [false,true]) for (const guide of [true,false]) for (const edit of [true, false]) test((look?'drama appearance ':'drama frame ')+(guide?'with a guide ':'')+'binds the saved reference to ' + (edit ? 'image.edit' : 'image.create'), async () => {
+  const { host, manifest, run, calls, opened } = setup('image')
+  const object = look?'look/E2/S1/SH003/coat':'frame/E2/S1/SH003'
+  manifest.category = 'ai_short_drama'
+  manifest.domain_documents.push({ document_type:'project-content', file_id:projectId })
+  manifest.files = [
+    { file_id:projectId, path:'content.json', content_ref:{version_id:revisionId} },
+    { file_id:revisionId, path:'current.png', content_ref:{version_id:intentId} },
+  ]
+  const row = manifest.extensions['studio.workbench'][object] = {
+    source: { value:revisionId, human:true }, prompt:{value:'改风灯', human:true},
+    reference:{ value:revisionId, file_version:intentId, human:true },
+  }
+  if(look){
+    row.look_state={value:'day',human:true}
+    row.look_version={value:'v1',human:true}
+    for(const field of Object.values(row))field.version=revisionId
+  }
+  const version = '01900000-0000-7000-8000-000000000049'
+  if (guide) {
+    for(const field of Object.values(row))field.version=revisionId
+    row.guide={value:version,file_version:version,version:revisionId,human:true}
+    manifest.files.push({file_id:version,path:'guide.webp',content_ref:{version_id:version}})
+  }
+  let maximum=1
+  const list = host.list, call = host.call
+  const string = {type:'string'}
+  host.list = async () => [...(await list()).map(t => {
+    if (t.name==='image.create') t.inputSchema.properties.reference_artifact_ids = {type:'array'}
+    return t
+  }), {name:'image.edit',inputSchema:{properties:{engine:string,model:string,source_artifact_id:string,reference_artifact_ids:{type:'array'},
+    prompt:string,project_id:string,idempotency_key:string}}}]
+  const sent = []
+  host.call = async (...args) => {
+    const result = await call(...args)
+    if (args[0]==='image.capabilities') Object.assign(result.engines[0], {
+      modes:edit?['generate','edit']:['generate'],max_reference_images:maximum,accepts_reference_artifacts:true,
+    })
+    if (['image.edit','image.create'].includes(args[0])) sent.push(args)
+    return result
+  }
+  await assert.rejects(run({action:'catalog'}))
+  const [opt] = await run({object, action:'catalog'})
+  const submit = {object, action:'submit',intentId, prompt:'改风灯', model:opt.model,path:opt.path,
+    revision:opt.revision,aspectRatio:'1:1',...(edit?{edit:true}:{})}
+  for (const patch of [{reference:{}},{prompt:'changed'},{object:'shot/E2/S1/SH003'},{revisionId:intentId}])
+    assert.equal((await run({...submit,...patch})).status,'not_sent')
+  row.source.value = intentId
+  assert.equal((await run(submit)).status,'not_sent')
+  row.source.value = revisionId
+  row.reference.human = false
+  assert.equal((await run(submit)).status,'not_sent')
+  row.reference.human = true
+  opened.production_phase = 'shooting'
+  assert.equal((await run(submit)).status,'not_sent')
+  delete opened.production_phase
+  if (guide) {
+    assert.equal((await run(submit)).status,'not_sent')
+    maximum=2
+    submit.revision=(await run({object,action:"catalog"}))[0].revision
+    for(const patch of [{file_version:intentId},{human:false},{version:intentId}]) {
+      const saved=row.guide
+      row.guide={...saved,...patch}
+      assert.equal((await run(submit)).status,'not_sent')
+      row.guide=saved
+    }
+  }
+  if (!edit) assert.equal((await run({...submit,edit:true})).status,'not_sent')
+  assert.equal((await run(submit)).status,'running')
+  assert.equal(sent.length,1)
+  assert.equal(sent[0][0],edit?'image.edit':'image.create')
+  const body=sent[0][1]
+  assert.equal(body.source_artifact_id,edit?'vfa1_'+intentId:undefined)
+  assert.deepEqual(body.reference_artifact_ids,guide?[...(edit?[]:['vfa1_'+intentId]),'vfa1_'+version]:edit?undefined:['vfa1_'+intentId])
+  assert.equal((await run({object,action:'status',intentId})).status,'running')
+  assert.equal(sent.length,1)
+  assert.ok(!calls.includes('video.create'))
+  opened.can_write=false
+  await assert.rejects(run({object,action:'catalog'}))
+})
+
+test('a selected frame requires live inpaint support, pinned mask, original and independent guide',async()=>{
+  const {host,run,manifest,calls}=setup('image')
+  const object='frame/E2/S1/SH003',model='midjourney-v8.2'
+  const guide='01912345-1234-7123-8100-000000000005',mask='01912345-1234-7123-8100-000000000006'
+  const pin=(value:string)=>({value,human:true,version:revisionId,file_version:value})
+  manifest.category='ai_short_drama'
+  manifest.domain_documents.push({document_type:'project-content',file_id:projectId})
+  manifest.files=[
+    {file_id:projectId,path:'doc.json',content_ref:{version_id:revisionId}},
+    {file_id:intentId,path:'frame.png',content_ref:{version_id:intentId}},
+    {file_id:guide,path:'guide.png',content_ref:{version_id:guide}},
+    {file_id:mask,path:'workbench/mask/'+mask+'.png',role:'mask',content_ref:{version_id:mask}},
+  ]
+  const fields=manifest.extensions['studio.workbench'][object]={
+    prompt:pin('只改选区'),source:pin(revisionId),reference:pin(intentId),guide:pin(guide),mask:pin(mask),
+    region:pin(JSON.stringify({width:40,height:30,x:11,y:3,w:7,h:15})),
+  }
+  let selection='enabled',schema=true,engine='midjourney'
+  const list=host.list,call=host.call,str={type:'string'},submitted=[]
+  host.list=async()=>[
+    ...(await list()).map(t=>{if(t.name==='image.create')t.inputSchema.properties.speed=str;return t}),
+    {name:'image.inpaint',inputSchema:{properties:{project_id:str,idempotency_key:str,prompt:str,
+      wait_seconds:{type:'number'},engine:{...str,enum:[engine]},model:str,source_artifact_id:str,reference_artifact_ids:{type:'array'},...(schema?{mask_artifact_id:str}:{})}}}
+  ]
+  host.call=async(...args)=>{
+    if(args[0]==='image.capabilities')return {engines:[{
+      engine:'midjourney',enabled:true,configured:true,project_write_authorization_required:true,adapter_version:'test',
+      model_catalog:[{model_id:model,modes:['generate'],operations:['image.generate','image.inpaint'],
+        reference_selection:selection,execution_state:'enabled',readiness:'ready',native_candidates:4,
+        speeds:['relax'],aspect_ratios:['16:9']}],
+    }]}
+    if(args[0]==='image.inpaint')submitted.push(args[1])
+    return call(...args)
+  }
+  const catalog=async()=>(await run({object,action:'catalog'}))[0]
+  const option=await catalog()
+  assert.ok(option.inpaint)
+  const submit={object,action:'submit',intentId,prompt:'只改选区',inpaint:true,path:'midjourney',model,revision:option.revision}
+  for(const change of [{inpaint:undefined},{edit:true},{mask_artifact_id:'vfa1_'+mask},{aspectRatio:'16:9'}])
+    assert.equal((await run({...submit,...change})).status,'not_sent')
+  for(const key of ['region','mask','guide','reference']){
+    const before=fields[key]
+    fields[key]={...before,version:intentId}
+    assert.equal((await run(submit)).status,'not_sent')
+    fields[key]=before
+  }
+  selection='validation_only'
+  assert.ok(!(await catalog()).inpaint)
+  assert.equal((await run(submit)).status,'not_sent')
+  selection='enabled'
+  schema=false
+  assert.equal((await run(submit)).status,'not_sent')
+  schema=true
+  engine='other'
+  assert.equal((await run(submit)).status,'not_sent')
+  engine='midjourney'
+  assert.equal((await run(submit)).status,'running')
+  assert.equal(submitted.length,1)
+  assert.deepEqual(submitted[0],{project_id:projectId,engine:'midjourney',model,prompt:'只改选区',wait_seconds:0,
+    idempotency_key:submitted[0].idempotency_key,source_artifact_id:'vfa1_'+intentId,
+    mask_artifact_id:'vfa1_'+mask,reference_artifact_ids:['vfa1_'+guide]})
+  selection='disabled'
+  assert.equal((await run({object,action:'status',intentId})).status,'running')
+  assert.equal(submitted.length,1)
+  assert.ok(!calls.includes('image.edit')&&!calls.includes('image.create'))
+})
+
+
+test('a first costume can be generated from text, only for a saved human appearance',async()=>{
+  const {manifest,run,calls}=setup('image')
+  const object='look/E2/S1/SH003/coat'
+  manifest.category='ai_short_drama'
+  manifest.domain_documents.push({document_type:'project-content',file_id:projectId})
+  manifest.files=[{file_id:projectId,path:'doc.json',content_ref:{version_id:revisionId}}]
+  const pin=(value:string)=>({value,human:true,version:revisionId})
+  const row=manifest.extensions['studio.workbench'][object]={
+    prompt:pin('船工的深蓝外套'),source:pin(revisionId),reference:pin(''),look_state:pin('night'),look_version:pin('')
+  }
+  const [m]=await run({object,action:'catalog'})
+  const submit={object,action:'submit',intentId,prompt:row.prompt.value,path:m.path,model:m.model,revision:m.revision,aspectRatio:'1:1'}
+  for(const key of Object.keys(row)){
+    row[key].version=projectId
+    assert.equal((await run(submit)).status,'not_sent')
+    row[key].version=revisionId
+  }
+  assert.equal((await run({...submit,edit:true})).status,'not_sent')
+  assert.equal((await run(submit)).status,'running')
+  assert.deepEqual(calls.filter(n=>['image.create','image.edit'].includes(n)),['image.create'])
+})
