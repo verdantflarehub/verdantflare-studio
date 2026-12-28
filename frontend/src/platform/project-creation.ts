@@ -297,16 +297,33 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     if (!id.test(String(input.intentId)) || saved.intentId !== input.intentId) return denied()
     return saved
   }
+  // A task-only status can omit project_id. Without a local submission
+  // key, confirm membership in the authorized project's own history.
+  async function listedTask(kind: 'image' | 'video', taskId: string) {
+    let offset = 0, total = Infinity
+    const limit = 50
+    while (offset < total) {
+      const page = record(await call(kind + '.list', { project_id: project, offset, limit }, project))
+      if (page.isError || page.error || !Array.isArray(page.tasks) || !page.tasks.length ||
+          page.tasks.length > limit || typeof page.total !== 'number' || !Number.isSafeInteger(page.total) ||
+          page.total < offset + page.tasks.length || page.tasks.some(item => record(item).project_id !== project))
+        return false
+      if (page.tasks.some(item => record(item).task_id === taskId)) return true
+      offset += page.tasks.length
+      total = Math.min(total, page.total)
+    }
+    return false
+  }
   async function readSaved(kind: 'image' | 'video') {
     const { taskId } = original()
     if (!validTask(kind, taskId) || !['status', 'recover', 'result'].includes(String(input.action)))
       return denied()
     const action = input.action === 'result' ? 'result' : 'status'
     const data = record(await call(kind + '.' + action, { task_id: taskId }, project))
-    if (data.project_id !== project) return denied()
-    return action === 'result'
-      ? projectResult(kind, data, project, taskId)
-      : receipt(kind, data, project, taskId)
+    if (action === 'result') return projectResult(kind, data, project, taskId)
+    const status = receipt(kind, data, project, taskId)
+    if (data.project_id === undefined && !await listedTask(kind, taskId)) return denied()
+    return status
   }
   let result: unknown
   if (medium === 'music') {
@@ -393,6 +410,11 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
       })
     } catch (error) {
       if (write || !(error instanceof Error) || error.message !== 'NO_CREATION_RECEIPT') throw error
+      result = await readSaved(medium)
+    }
+    if (input.action === 'status' && record(result).status === 'not_sent' &&
+        generation(manifest)?.intentId === input.intentId) {
+      // The saved task wins over a local refusal from an earlier attempt.
       result = await readSaved(medium)
     }
     if (input.action === 'result') {

@@ -319,6 +319,11 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
         : resultSummary(medium, detail, project, taskId)
       return receipt(medium, detail, project, taskId)
     }
+    // A confirmed refusal has no task to query. Only use the last local
+    // refusal when the normal journal has no pending or accepted request.
+    const refused = scope + ':' + deps.project?.id + ':not-sent'
+    const notSent = { intentId, status: 'not_sent' }
+    if (deps.project && action === 'status' && deps.storage.getItem(refused) === intentId) return notSent
     if (action !== 'submit') throw new Error('NO_CREATION_RECEIPT')
     const request = creationInput(medium, input, await deps.catalog(medium), deps.project?.referenceVersion, deps.project?.guideVersion, deps.project?.maskVersion)
     let picked
@@ -355,8 +360,14 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       if (!reference && args.mode !== 'text_to_video') throw new Error('REFERENCE_REQUIRED')
       const purpose = args.mode === 'image_to_video' ? 'first_frame' : '画面参考'
       args.references = reference ? { images: [{ artifact_id: reference.artifactID, purpose }] } : {}
-      const check = await call('video.preflight', args, project)
-      output = request.channel ? verifiedChannel(check, args) : verifiedOutput(check, args, reference!.artifactID)
+      try {
+        const check = await call('video.preflight', args, project)
+        output = request.channel ? verifiedChannel(check, args) : verifiedOutput(check, args, reference!.artifactID)
+      } catch (error) {
+        // video.create has not been called at this point.
+        if (deps.project) deps.storage.setItem(refused, intentId)
+        throw error
+      }
     } else if (reference) {
       if (deps.project?.maskVersion) {
         const mask = 'vfa1_' + deps.project.maskVersion
@@ -397,6 +408,10 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     } catch (error) {
       if (medium === 'image' && error instanceof ChannelNotAdmitted) {
         ledger.rejected(intentId, key)
+        if (deps.project) {
+          deps.storage.setItem(refused, intentId)
+          return notSent
+        }
         throw Error('CHANNEL_UNAVAILABLE')
       }
       throw new Error('CREATION_RECEIPT_UNKNOWN')

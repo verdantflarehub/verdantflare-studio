@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { ChannelNotAdmitted } from '../src/platform/creation-flow.ts'
 import { projectCreation } from '../src/platform/project-creation.ts'
 
 const projectId = '01912345-1234-7123-8100-000000000001',
@@ -239,7 +240,9 @@ test('preflight failure permits correction, a lost write receipt never does', as
     return res
   }
   assert.deepEqual(await run(submit), { intentId, status: 'not_sent' })
-  assert.equal(saved.size, 0)
+  assert.deepEqual([...saved.values()], [intentId])
+  assert.deepEqual(await run({ action: 'status', intentId }), { intentId, status: 'not_sent' })
+  assert.ok(!calls.includes('video.status'))
   reject = false
   await assert.rejects(run(submit), /CREATION_RECEIPT_UNKNOWN/)
   await assert.rejects(run(submit), /INTENT_ALREADY_SUBMITTED/)
@@ -642,3 +645,82 @@ test('an unknown song reply and a missing status never release a pending request
   assert.deepEqual([...saved.values()], [intentId])
   assert.equal(writes, 1)
 })
+
+for (const response of ['structured', 'transport', 'timeout', 'with task']) {
+  test('project image channel rejection and recovery: ' + response, async () => {
+    const { host, run, manifest, calls, saved } = setup('image')
+    const [m] = await run({ action: 'catalog' })
+    const submit = { action: 'submit', intentId, prompt: 'test', model: m.model, path: m.path,
+      revision: m.revision, aspectRatio: '1:1' }
+    const original = host.call
+    let attempts = 0
+    host.call = async (name, args, project) => {
+      if (name !== 'image.create' || ++attempts > 1) return original(name, args, project)
+      if (response === 'transport') throw new ChannelNotAdmitted('CHANNEL_UNAVAILABLE')
+      if (response === 'timeout') throw Error('CHANNEL_UNAVAILABLE')
+      return { isError: true, status: 'failed', error_code: 'APP_STOPPED', code: 'channel_unavailable',
+        ...(response === 'with task' ? { task_id: 'imgtask-0123456789abcdef' } : {}) }
+    }
+    const query = { action: 'status', intentId }
+    if (response === 'timeout' || response === 'with task') {
+      await assert.rejects(run(submit), /CREATION_RECEIPT_UNKNOWN/)
+      await assert.rejects(run(submit), /INTENT_ALREADY_SUBMITTED/)
+      assert.equal((await run(query)).status, 'running')
+    } else {
+      const expected = { intentId, status: 'not_sent' }
+      assert.deepEqual(await run(submit), expected)
+      assert.deepEqual(await run(query), expected)
+      assert.ok(!calls.includes('image.status'))
+      await assert.rejects(run({ ...query, object: 'draft/other' }))
+      await assert.rejects(run({ ...query, intentId: revisionId }))
+      // A task explicitly recorded on another device takes precedence.
+      manifest.extensions['studio.workbench'].main.generation = {
+        value: JSON.stringify({ intentId, taskId: 'imgtask-0123456789abcdef' }),
+      }
+      assert.equal((await run(query)).status, 'running')
+      saved.clear()
+      assert.equal((await run(query)).status, 'running')
+    }
+    assert.equal(attempts, 1)
+  })
+}
+
+for (const medium of ['image', 'video']) {
+  test('cross-device ' + medium + ' status without project needs the exact task in project history', async () => {
+    const { run, host, manifest } = setup(medium)
+    const taskId = medium === 'image' ? 'imgtask-0123456789abcdef' : 'video_task_' + 'b'.repeat(32)
+    manifest.extensions['studio.workbench'].main.generation = { value: JSON.stringify({ intentId, taskId }) }
+    const original = host.call
+    const state = { task_id: taskId, status: medium === 'image' ? 'completed' : 'succeeded' }
+    let rows = Array.from({ length: 50 }, (_, i) => ({ project_id: projectId, task_id: 'other' + i }))
+    rows.push({ project_id: projectId, task_id: taskId })
+    const pages = []
+    host.call = async (name, args, scope) => {
+      if (name === 'project.open') return original(name, args, scope)
+      assert.equal(scope, projectId)
+      if (name === medium + '.status') {
+        assert.deepEqual(args, { task_id: taskId })
+        return state
+      }
+      assert.equal(name, medium + '.list')
+      assert.equal(args.project_id, projectId)
+      pages.push(args.offset)
+      return { tasks: rows.slice(args.offset, args.offset + args.limit), total: rows.length }
+    }
+    const status = () => run({ action: 'status', intentId })
+    assert.deepEqual(await status(), { taskId, status: state.status, cancelPending: false })
+    assert.deepEqual(pages, [0, 50])
+    rows = [{ project_id: revisionId, task_id: taskId }]
+    await assert.rejects(status())
+    rows = [{ project_id: projectId, task_id: 'different' }]
+    await assert.rejects(status())
+    rows = [{ project_id: projectId, task_id: taskId }]
+    pages.length = 0
+    state.task_id = 'other'
+    await assert.rejects(status())
+    state.task_id = taskId
+    state.project_id = revisionId
+    await assert.rejects(status())
+    assert.deepEqual(pages, [])
+  })
+}
