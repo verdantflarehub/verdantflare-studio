@@ -171,6 +171,7 @@ func frameSpec(args, data map[string]any) {
 	}
 	args["aspect_ratio"], args["duration_seconds"] = "9:16", json.Number("8")
 	data["image_guidance"] = "first_frame"
+	data["source_size"] = []int{1080, 1920}
 	data["resolved_output"] = map[string]any{"requested_aspect_ratio": "9:16", "requested_seconds": 8, "width": 768, "height": 1344}
 	data["options"] = map[string]any{"pad": map[string]any{"resized": []int{756, 1344}, "left": 6, "right": 6, "top": 0, "bottom": 0}}
 }
@@ -249,24 +250,33 @@ func TestShotFrameDecision(t *testing.T) {
 	data := map[string]any{"project_id": pid, "source_artifact_id": source, "source_sha256": hash,
 		"plan_digest": plan, "status": "ready", "artifact_id": source, "sha256": hash, "fit": "reuse", "size": 1024, "mime": "image/png"}
 	frameSpec(args, data)
+	data["source_size"] = []int{768, 1344}
+	full := map[string]any{"resized": []int{768, 1344}}
+	data["options"] = map[string]any{"reuse": full}
 	check := func(want bool) {
 		t.Helper()
-		data["options"] = map[string]any{data["fit"].(string): map[string]any{"resized": []int{768, 1344}, "left": 0, "right": 0, "top": 0, "bottom": 0}}
 		raw, _ := json.Marshal(map[string]any{"structuredContent": data})
 		if _, ok := businessMediaReply(raw, "video.prepare_first_frame", args); ok != want {
 			t.Fatalf("fit=%v accepted=%t", data["fit"], ok)
 		}
 	}
 	check(true)
+	data["source_size"] = []int{384, 672}
+	check(false)
 	data["artifact_id"] = derived
 	check(false)
 	data["fit"] = "resize"
+	data["options"] = map[string]any{"resize": full}
 	check(false)
 	data["derivation_id"] = "fit.test"
 	check(true)
 	data["size"] = 0
 	check(false)
+	data["source_size"] = []int{1080, 1920}
 	data["size"] = 1024
+	check(false)
+	frameSpec(args, data)
+	data["options"].(map[string]any)["center_crop"] = map[string]any{"resized": []int{768, 1365}, "left": 0, "right": 0, "top": 10, "bottom": 11}
 	for _, fit := range []string{"pad", "center_crop"} {
 		data["fit"], data["decision_ref"] = fit, "r1"
 		check(false)
@@ -305,13 +315,30 @@ func TestShotDeliveryFacts(t *testing.T) {
 	args["aspect_ratio"] = "9:16"
 	check(prepare, "numeric seconds", true)
 	options := data["options"].(map[string]any)
+	delete(data, "source_size")
+	check(prepare, "missing source size", false)
+	data["source_size"] = []int{1920, 1080}
+	check(prepare, "wrong orientation despite correct canvas", false)
+	data["source_size"] = []int{0, 1920}
+	check(prepare, "zero width", false)
+	data["source_size"] = []int{5400, 9600}
+	check(prepare, "source exceeds Video pixel limit", false)
+	data["source_size"] = []int{501, 1152}
+	pad := options["pad"]
+	options["pad"] = map[string]any{"resized": []int{584, 1344}, "left": 92, "right": 92, "top": 0, "bottom": 0}
+	check(prepare, "584.5 pixels rounds to even", true)
+	options["pad"] = pad
+	data["source_size"] = []int{1080, 1920}
 	crop := map[string]any{"resized": []int{781, 1344}, "left": 6, "right": 7, "top": 0, "bottom": 0}
 	options["center_crop"] = crop
+	check(prepare, "crop and pad describe different source shapes", false)
+	crop = map[string]any{"resized": []int{768, 1365}, "left": 0, "right": 0, "top": 10, "bottom": 11}
+	options["center_crop"] = crop
 	check(prepare, "two valid choices with odd crop", true)
-	crop["right"] = 9
+	crop["bottom"] = 13
 	check(prepare, "second choice contradicts canvas", false)
 	delete(options, "pad")
-	check(prepare, "incorrect crop width", false)
+	check(prepare, "incorrect crop height", false)
 	data["options"] = map[string]any{"pad": map[string]any{"resized": []int{756, 1344}}}
 	check(prepare, "missing pixel margins", false)
 	data["options"] = map[string]any{"reuse": map[string]any{}}

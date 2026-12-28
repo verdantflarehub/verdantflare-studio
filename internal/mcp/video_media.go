@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -78,24 +79,40 @@ func matchesFrameSpec(args, data map[string]any) bool {
 		frameNumber(out["width"]) > 0 && frameNumber(out["height"]) > 0
 }
 
-// A decision presents all returned choices. Each must lead to the same canvas.
-func validFrameOption(fit string, option, canvas map[string]any) bool {
+// Use Video's image pixel limit before multiplying dimensions.
+func validFrameSize(w, h int) bool {
+	return w > 0 && h > 0 && w <= (16<<20)/h
+}
+
+// Check each choice against the same oriented source. Margins alone can
+// describe a perfectly centered but stretched image.
+func validFrameOption(fit string, option map[string]any, sw, sh, tw, th int) bool {
 	size, _ := option["resized"].([]any)
 	if len(size) != 2 {
 		return false
 	}
 	w, h := frameNumber(size[0]), frameNumber(size[1])
-	if w <= 0 || h <= 0 {
+	if !validFrameSize(w, h) {
 		return false
 	}
-	dx, dy := frameNumber(canvas["width"])-w, frameNumber(canvas["height"])-h
-	switch fit {
-	case "resize", "reuse":
-		return dx == 0 && dy == 0
-	case "center_crop":
+	if int64(sw)*int64(th) == int64(sh)*int64(tw) {
+		mode := "resize"
+		if sw == tw && sh == th {
+			mode = "reuse"
+		}
+		return fit == mode && w == tw && h == th
+	}
+	x, y := float64(tw)/float64(sw), float64(th)/float64(sh)
+	scale := min(x, y)
+	dx, dy := tw-w, th-h
+	if fit == "center_crop" {
+		scale = max(x, y)
 		dx, dy = -dx, -dy
-	case "pad":
-	default:
+	} else if fit != "pad" {
+		return false
+	}
+	// Video rounds both scaled dimensions to nearest, ties to even.
+	if float64(w) != math.RoundToEven(float64(sw)*scale) || float64(h) != math.RoundToEven(float64(sh)*scale) {
 		return false
 	}
 	return dx >= 0 && dy >= 0 && frameNumber(option["left"]) == dx/2 && frameNumber(option["right"]) == dx-dx/2 &&
@@ -127,9 +144,18 @@ func matchesShotDelivery(name string, args, data map[string]any) bool {
 	}
 	options, _ := data["options"].(map[string]any)
 	canvas, _ := data["resolved_output"].(map[string]any)
+	size, _ := data["source_size"].([]any)
+	if len(size) != 2 {
+		return false
+	}
+	sw, sh := frameNumber(size[0]), frameNumber(size[1])
+	tw, th := frameNumber(canvas["width"]), frameNumber(canvas["height"])
+	if !validFrameSize(sw, sh) || !validFrameSize(tw, th) {
+		return false
+	}
 	for name, raw := range options {
 		option, _ := raw.(map[string]any)
-		if !validFrameOption(name, option, canvas) {
+		if !validFrameOption(name, option, sw, sh, tw, th) {
 			return false
 		}
 	}
