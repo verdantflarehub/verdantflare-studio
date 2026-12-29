@@ -24,7 +24,7 @@ export function creationBudget(value: unknown, tool: string, expected: Row, sour
     if (!label(source) || !sources.includes(source) || (unit !== null && !label(unit))) throw Error('INVALID_CREATION_QUOTE')
     if (amount === null) {
       unknown++
-      lines.push(source + ' · 费用未知')
+      lines.push(source + ' · 费用未知' + (unit ? '（' + unit + '）' : ''))
     } else {
       if (!decimal(amount) || !label(unit)) throw Error('INVALID_CREATION_QUOTE')
       lines.push(source + ' · ' + amount + ' ' + unit)

@@ -579,3 +579,55 @@ test('video history selection verifies the preview and reuses the same fixed ID 
   assert.equal(created.length,1)
   assert.deepEqual(created[0][1].reference_artifact_ids,[fixed])
 })
+
+test('image quote uses lookup only, validates native specifications and leaves no intent', async () => {
+  const { op, overrides, calls, data } = fixture()
+  const query = { ...image, action: 'quote' }
+  assert.deepEqual(await op(query), { status: 'needsSpace' })
+  assert.deepEqual(calls.map(([, args]) => args.action), ['lookup'])
+  await op({ ...image, action: 'prepareReferences' })
+  const basis = { count: 1, engine: image.path, action: 'generate', model: image.model, resolution: '1k',
+    reference_count: 0, aspect_ratio: '16:9' }
+  overrides['image.budget'] = ({tool,arguments:args}) => {
+    assert.equal(tool, 'image.create')
+    assert.equal(args.project_id, project)
+    assert.equal(args.idempotency_key, undefined)
+    return { tool, basis, items: [], estimated_at: '2026-12-29T00:00:00Z', status: 'free', points: null, reason: null }
+  }
+  assert.deepEqual(await op(query), { status:'quoted', project, lines:['本次免费'], uncertain:false })
+  basis.model = 'other'
+  await assert.rejects(op(query), /INVALID_CREATION_QUOTE/)
+  await assert.rejects(op({ ...image, expectedProject: intentId }), /CREATION_SPACE_CHANGED/)
+  assert.equal(data.size, 0)
+  assert.equal(calls.some(([name]) => name === 'image.create'), false)
+})
+
+test('video only prepares a selected frame on explicit request, and quotes without preflight', async () => {
+  const { op, deps, overrides, data, calls } = fixture('video')
+  const files = new Map([[intentId, local]])
+  Object.assign(deps, { pickedImages: files })
+  overrides['project.creation_space'] = () => ({ state: 'ready', project_id: project })
+  const input = { ...video, action: 'quote', reference: { source: 'picked', handle: intentId } }
+  assert.deepEqual(await op(input), { status: 'needsReferences' })
+  assert.equal(data.size, 0)
+  await op({ ...input, action: 'prepareReferences' })
+  overrides.write = () => assert.fail('re-upload')
+  overrides['video.budget'] = ({tool,arguments:args}) => {
+    assert.equal(tool, 'video.create')
+    assert.equal(args.references.images[0].artifact_id,videoArtifact)
+    assert.equal(args.idempotency_key, undefined)
+    return { tool, basis:{ count:1, model:video.model, route:video.path, mode:'reference_to_video',
+      duration_seconds:5, reference_count:1, aspect_ratio:'16:9', quality_profile:video.qualityProfile },
+      items:[], estimated_at:'2026-12-29T00:00:00Z', status:'free', points:null, reason:null }
+  }
+  assert.deepEqual(await op(input), { status:'quoted', project, lines:['本次免费'], uncertain:false })
+  assert.equal(calls.some(([n])=>n==='video.preflight'||n==='video.create'),false)
+  files.set(intentId,new File([local], 'different.png'))
+  await assert.rejects(op({...input, action:'submit',expectedProject:project}), /REFERENCE_PREPARATION_REQUIRED/)
+  assert.equal(calls.some(([n])=>n==='video.create'), false)
+  files.set(intentId,local)
+  await op({...input, action:'submit',expectedProject:project})
+  const sent=calls.find(([n])=>n==='video.create')![1]
+  assert.equal(sent.expectedProject,undefined)
+  assert.equal(sent.references.images[0].artifact_id,videoArtifact)
+})

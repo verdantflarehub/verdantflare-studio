@@ -1,3 +1,4 @@
+import { creationBudget } from './creation-budget.ts'
 import type { CreationCandidate } from './creation-catalog'
 import type { creationSpaceClient } from './creation-space'
 import { type ReferenceWriter, digest, readReference, uploadReference, referencePreview } from './creation-reference.ts'
@@ -92,9 +93,55 @@ async function videoImages(call: Dependencies['call'], project: string, id: unkn
   })
 }
 
+// Never make a quote the cause of an upload. Reuse only the same File in the
+// same authenticated project. Dropping the selection releases its cached pin.
+type ReferencePin = Awaited<ReturnType<typeof uploadReference>>
+const preparedFiles = new WeakMap<Map<string, File>, WeakMap<File, { scope: string; pin: ReferencePin }>>()
+const preparedMoss = new WeakMap<Map<string, File>, { key: string; pin: ReferencePin }>()
+class PreparationRequired extends Error {
+  constructor() { super('REFERENCE_PREPARATION_REQUIRED') }
+}
+
+async function filePin(deps: Dependencies, scope: string, project: string, file: File,
+    readOnly: boolean, verify: () => void) {
+  verify()
+  const store = deps.pickedImages
+  if (!store) throw Error('REFERENCE_EXPIRED')
+  const pins = preparedFiles.get(store) ?? new WeakMap<File, { scope: string; pin: ReferencePin }>()
+  const cached = pins.get(file)
+  if (readOnly && cached?.scope === scope) return cached.pin
+  if (readOnly) throw new PreparationRequired()
+  const pin = await uploadReference(deps, project, await readReference(file), verify)
+  verify()
+  pins.set(file, { scope, pin })
+  preparedFiles.set(store, pins)
+  return pin
+}
+
+async function mediaQuote(medium: Medium, tool: string, args: Row, deps: Dependencies, project: string) {
+  const image = medium === 'image'
+  const route = String(image ? args.engine : args.route)
+  if (image && route === 'codex') {
+    return { lines: ['ChatGPT 出图免询价'], uncertain: false }
+  }
+  const expected: Row = image
+    ? { engine: route, action: tool === 'image.create' ? 'generate' : tool.slice(6),
+        reference_count: Array.isArray(args.reference_artifact_ids) ? args.reference_artifact_ids.length : 0 }
+    : { route, duration_seconds: args.duration_seconds, mode: args.mode,
+        reference_count: Array.isArray(record(args.references).images) ? 1 : 0 }
+  for (const k of ['model', 'aspect_ratio', 'resolution', 'quality_profile', 'speed']) {
+    if (args[k] !== undefined) expected[k] = args[k]
+  }
+  const source = route === 'gemini' ? 'google' : route === 'moss-image' ? 'image-moss' : route
+  expected.count = 1
+  const response = await deps.call(medium + '.budget', { tool, arguments: args }, project)
+  return creationBudget(response, tool, expected,
+    route.startsWith('h3-') ? [source, 'video-engine-cluster'] : [source])
+}
+
 // Authorize history before writing any local file. Preserve selection order even
 // when an edit base and its references come from different sources.
-async function prepareImages(deps: Dependencies, project: string, sources: ImageReference[]) {
+async function prepareImages(deps: Dependencies, project: string, sources: ImageReference[], scope: string, readOnly: boolean) {
   const ids: string[] = []
   const selected = new Map<string, File>()
   const local: { index: number; file: File }[] = []
@@ -140,9 +187,9 @@ async function prepareImages(deps: Dependencies, project: string, sources: Image
   }
   for (const check of history) await check()
   for (const {index, file} of local) {
-    const input = await readReference(file)
-    unique(input.sha256)
-    ids[index] = (await uploadReference(deps, project, input, verifySelection)).artifactID
+    const pin = await filePin(deps, scope, project, file, readOnly, verifySelection)
+    unique(pin.sha256)
+    ids[index] = pin.artifactID
   }
   if (local.length) {
     for (const check of history) await check()
@@ -291,11 +338,14 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       tasks: page.tasks.map(row => receipt(medium, row, page.projectID))
     }
   }
-  if (!['submit', 'recover', 'status', 'result', 'cancel'].includes(String(action)) ||
+  const quote = action === 'quote'
+  const prepare = action === 'prepareReferences'
+  const draftAction = quote || prepare || action === 'submit'
+  if (!['quote', 'prepareReferences', 'submit', 'recover', 'status', 'result', 'cancel'].includes(String(action)) ||
       typeof action !== 'string') throw new Error('INVALID_CREATION_ACTION')
   const intentId = input.intentId
   if (typeof intentId !== 'string' || !uuid.test(intentId)) throw new Error('INVALID_CREATION_INTENT')
-  if (action !== 'submit') fields(input, ['action', 'intentId'])
+  if (!draftAction) fields(input, ['action', 'intentId'])
   // Open the trusted picker synchronously while the click is still active.
   const file = action === 'submit' && input.reference && record(input.reference).source === 'upload'
     ? await readReference(await deps.pick()) : undefined
@@ -304,7 +354,7 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     const known = initial.state === 'ready'
       ? journal(deps, medium, scope, initial.projectID).read().find(r => r.intentId === intentId) : undefined
     if (known && initial.state === 'ready') {
-      if (action === 'submit') throw new Error('INTENT_ALREADY_SUBMITTED')
+      if (draftAction) throw new Error('INTENT_ALREADY_SUBMITTED')
       const project = initial.projectID
       const row = record(await call(medium + '.status', { project_id: project, idempotency_key: known.key }, project))
       if (row.project_id !== project || row.idempotency_key !== known.key ||
@@ -324,9 +374,17 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     const refused = scope + ':' + deps.project?.id + ':not-sent'
     const notSent = { intentId, status: 'not_sent' }
     if (deps.project && action === 'status' && deps.storage.getItem(refused) === intentId) return notSent
-    if (action !== 'submit') throw new Error('NO_CREATION_RECEIPT')
-    const request = creationInput(medium, input, await deps.catalog(medium), deps.project?.referenceVersion, deps.project?.guideVersion, deps.project?.maskVersion)
-    let picked
+    if (!draftAction) throw new Error('NO_CREATION_RECEIPT')
+    const { expectedProject, ...draft } = input
+    if (expectedProject !== undefined && (initial.state !== 'ready' || initial.projectID !== expectedProject))
+      throw Error('CREATION_SPACE_CHANGED')
+    const request = creationInput(medium, draft, await deps.catalog(medium), deps.project?.referenceVersion, deps.project?.guideVersion, deps.project?.maskVersion)
+    if (quote && initial.state !== 'ready') return { status: 'needsSpace' }
+    if (action !== 'submit' && request.upload) throw Error('PICK_REFERENCE_FIRST')
+    if ((prepare || quote || expectedProject !== undefined) && initial.state === 'ready' &&
+        journal(deps, medium, scope, initial.projectID).read().some(row => !row.taskId))
+      throw Error('CHECK_PREVIOUS_SUBMISSION')
+    let picked: File | undefined
     let verifyPicked: (() => void) | undefined
     if (request.picked) {
       const handle = request.picked
@@ -335,10 +393,13 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       verifyPicked = () => {
         if (deps.pickedImages?.get(handle) !== staged) throw Error('REFERENCE_EXPIRED')
       }
-      picked = await readReference(staged)
+      picked = staged
       verifyPicked()
     }
-    const project = await space.beginWrite()
+    const project = quote && initial.state === 'ready'
+      ? initial.projectID : await space.beginWrite()
+    const pinScope = JSON.stringify([scope, project])
+    const pinnedOnly = quote || (action === 'submit' && expectedProject !== undefined)
     if (initial.state === 'ready' && project !== initial.projectID) throw new Error('CREATION_SPACE_CHANGED')
     const ledger = journal(deps, medium, scope, project)
     if (ledger.read().some(r => r.intentId === intentId)) throw new Error('INTENT_ALREADY_SUBMITTED')
@@ -346,12 +407,20 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     if (deps.project?.referenceVersion) {
       if(project!==deps.project.id || !fixedID.test('vfa1_'+deps.project.referenceVersion)) throw Error('REFERENCE_MISMATCH')
       reference={artifactID:'vfa1_'+deps.project.referenceVersion,sha256:undefined}
-    } else if (picked || (request.upload && file)) {
-      reference = await uploadReference(deps, project, picked ?? file!, verifyPicked)
+    } else if (picked) {
+      reference = await filePin(deps, pinScope, project, picked, pinnedOnly, verifyPicked!)
+    } else if (request.upload && file) {
+      reference = await uploadReference(deps, project, file)
     } else if (request.moss) {
-      reference = await space.importMossReference({
-        ...request.moss, projectID: project
-      })
+      const store = deps.pickedImages
+      const key = JSON.stringify([pinScope, request.moss.taskID, request.moss.sha256])
+      const cached = store && preparedMoss.get(store)
+      if (pinnedOnly && cached?.key === key) reference = cached.pin
+      else {
+        if (pinnedOnly) throw new PreparationRequired()
+        reference = await space.importMossReference({ ...request.moss, projectID: project })
+        if (store) preparedMoss.set(store, { key, pin: reference })
+      }
     }
     const args: Row = { ...request.args, project_id: project }
     let output
@@ -360,14 +429,6 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       if (!reference && args.mode !== 'text_to_video') throw new Error('REFERENCE_REQUIRED')
       const purpose = args.mode === 'image_to_video' ? 'first_frame' : '画面参考'
       args.references = reference ? { images: [{ artifact_id: reference.artifactID, purpose }] } : {}
-      try {
-        const check = await call('video.preflight', args, project)
-        output = request.channel ? verifiedChannel(check, args) : verifiedOutput(check, args, reference!.artifactID)
-      } catch (error) {
-        // video.create has not been called at this point.
-        if (deps.project) deps.storage.setItem(refused, intentId)
-        throw error
-      }
     } else if (reference) {
       if (deps.project?.maskVersion) {
         const mask = 'vfa1_' + deps.project.maskVersion
@@ -383,11 +444,33 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       if (request.editing) args.source_artifact_id = ids.shift()
       if (ids.length) args.reference_artifact_ids = ids
     }
-    const images = request.images && await prepareImages(deps, project, request.images)
+    const images = request.images && await prepareImages(deps, project, request.images, pinScope, pinnedOnly)
     if (images) {
       const ids = images.ids
       if (request.editing) args.source_artifact_id = ids.shift()
       if (ids.length) args.reference_artifact_ids = ids
+    }
+    const tool = deps.project?.maskVersion ? 'image.inpaint' : request.editing ? 'image.edit' : medium + '.create'
+    if (quote || prepare) {
+      images?.verifySelection()
+      verifyPicked?.()
+      if (prepare) return { status: 'prepared', project }
+      const result = await mediaQuote(medium, tool, args, deps, project)
+      images?.verifySelection()
+      verifyPicked?.()
+      const current = await space.lookup()
+      if (current.state !== 'ready' || current.projectID !== project) throw Error('CREATION_SPACE_CHANGED')
+      return { status: 'quoted', project, ...result }
+    }
+    if (medium === 'video') {
+      try {
+        const check = await call('video.preflight', args, project)
+        output = request.channel ? verifiedChannel(check, args) : verifiedOutput(check, args, reference!.artifactID)
+      } catch (error) {
+        // video.create has not been called at this point.
+        if (deps.project) deps.storage.setItem(refused, intentId)
+        throw error
+      }
     }
     const payload = new TextEncoder().encode(JSON.stringify([args, reference?.sha256])).buffer
     const key = deps.uuid() + ':' + await digest(payload)
@@ -398,7 +481,7 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
     // Persist before dispatch. There is deliberately no retry on timeout or a malformed receipt.
     ledger.save({ intentId, key })
     try {
-      const row = record(await call(deps.project?.maskVersion ? 'image.inpaint' : request.editing ? 'image.edit' : medium + '.create', { ...args, idempotency_key: key }, project))
+      const row = record(await call(tool, { ...args, idempotency_key: key }, project))
       if (medium === 'image' && stoppedChannel(row)) throw new ChannelNotAdmitted()
       if ((row.request_id !== undefined && row.request_id !== key) ||
           (row.idempotency_key !== undefined && row.idempotency_key !== key)) throw new Error('CREATION_RECEIPT_CHANGED')
@@ -416,5 +499,8 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       }
       throw new Error('CREATION_RECEIPT_UNKNOWN')
     }
+  }).catch(error => {
+    if (error instanceof PreparationRequired && quote) return { status: 'needsReferences' }
+    throw error
   })
 }
