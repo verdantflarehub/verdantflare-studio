@@ -1,3 +1,4 @@
+import { unsupportedMediaQuote } from '../src/platform/creation-budget.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { runCreation } from '../src/platform/creation-flow.ts'
@@ -630,4 +631,13 @@ test('video only prepares a selected frame on explicit request, and quotes witho
   const sent=calls.find(([n])=>n==='video.create')![1]
   assert.equal(sent.expectedProject,undefined)
   assert.equal(sent.references.images[0].artifact_id,videoArtifact)
+})
+
+test('only media quotes identify unsupported options by the structured code', () => {
+  const body = { error: { code: 'capability_not_supported' } }
+  assert.ok(unsupportedMediaQuote('image.budget', body))
+  assert.ok(unsupportedMediaQuote('video.budget', body))
+  assert.equal(unsupportedMediaQuote('video.create', body), false)
+  for (const detail of [null, [], {message:'capability_not_supported'}, {code:'forbidden'}, {code:'estimate_unavailable'}])
+    assert.equal(unsupportedMediaQuote('video.budget', {error:detail}), false)
 })

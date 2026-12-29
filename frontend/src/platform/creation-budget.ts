@@ -4,6 +4,14 @@ const decimal = (value: unknown): value is string => typeof value === 'string' &
 const label = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= 96 && value.trim().length > 0 && !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(value)
 
+// Only interpret the stable domain code. Never forward upstream error text to a panel.
+export function unsupportedMediaQuote(tool: string | undefined, body: unknown) {
+  if (tool !== 'image.budget' && tool !== 'video.budget') return false
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return false
+  const error = (body as Row).error
+  return !!error && typeof error === 'object' && !Array.isArray(error) && (error as Row).code === 'capability_not_supported'
+}
+
 // Keep native amounts as strings. Never multiply an order total or merge different issuers.
 export function creationBudget(value: unknown, tool: string, expected: Row, sources: string[]) {
   const reply = record(value)

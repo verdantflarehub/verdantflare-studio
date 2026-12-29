@@ -2,6 +2,7 @@ import type { ReferenceWriter } from './creation-reference'
 import { handleMockRequest } from '../mocks'
 import { isMockEnabled } from '../mocks/config'
 import { readCreationCatalog } from './creation-catalog'
+import { unsupportedMediaQuote } from './creation-budget'
 import { creationSpaceClient } from './creation-space'
 import { runCreation, stoppedChannel, ChannelNotAdmitted } from './creation-flow'
 import { digest, referenceThumbnail } from './creation-reference'
@@ -278,6 +279,9 @@ async function readResult<T>(response: Response, toolName?: string): Promise<T> 
   if (tool && typeof tool === 'object' && 'structuredContent' in tool) {
     const wrapped = tool as MCPToolResult<T>
     if (wrapped.isError) {
+      if (unsupportedMediaQuote(toolName, wrapped.structuredContent)) {
+        throw new MCPRequestError('QUOTE_OPTION_UNAVAILABLE', 400)
+      }
       if ((toolName === 'image.create' || toolName === 'image.edit' || toolName === 'image.inpaint') && stoppedChannel(wrapped.structuredContent)) {
         throw new ChannelNotAdmitted('CHANNEL_UNAVAILABLE')
       }
