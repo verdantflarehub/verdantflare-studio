@@ -99,7 +99,7 @@ func (g *Gateway) resolveTryonSteps(ctx context.Context, routes map[string]resol
 		reason := "invalid_argument"
 		if !resp.Uncompressed && len(resp.Header.Values("Content-Encoding")) == 0 && resp.Header.Get("Content-Type") == "application/json" && strictjson.Decode(resp.Body, 1024, &fault) == nil {
 			switch fault.Code {
-			case "MODEL_UNAVAILABLE", "ENGINE_UNAVAILABLE", "FACE_LOCK_UNAVAILABLE", "PRIVATE_PHOTO_UNAVAILABLE", "PHOTO_NOT_READY", "UPLOAD_DELETED", "UPLOAD_SCOPE_MISMATCH", "IMMUTABLE_INPUT_CHANGED", "RETRY_NOT_ALLOWED", "REFERENCE_FILE_MISSING", "REFERENCE_NOT_IMAGE", "CONTENT_VERSION_MISMATCH", "INVALID_ARGUMENT":
+			case "MODEL_UNAVAILABLE", "ENGINE_UNAVAILABLE", "FACE_LOCK_UNAVAILABLE", "PRIVATE_PHOTO_UNAVAILABLE", "PHOTO_NOT_READY", "UPLOAD_DELETED", "UPLOAD_SCOPE_MISMATCH", "IMMUTABLE_INPUT_CHANGED", "RETRY_NOT_ALLOWED", "REFERENCE_FILE_MISSING", "REFERENCE_NOT_IMAGE", "CONTENT_VERSION_MISMATCH", "AMBIGUOUS_REFERENCE", "INVALID_CONTENT_VERSION", "INVALID_ARGUMENT":
 				reason = strings.ToLower(fault.Code)
 			}
 		}
@@ -138,7 +138,22 @@ func (g *Gateway) resolveTryonSteps(ctx context.Context, routes map[string]resol
 		if inner["engine"] != nil {
 			engine, _ = inner["engine"].(string)
 		}
-		if s.Edits != count || map[string]string{"google": "gemini", "openai": "codex"}[engine] != s.Engine || (inner["face_lock"] == true) != (s.Faces > 0) {
+		// The person is the edit source. Only clothing and a non-null pose
+		// are additional references, independent of the number of outputs.
+		costume, _ := inner["costume"].(map[string]any)
+		items, hasItems := costume["items"].([]any)
+		_, hasOutfit := costume["outfit"].(map[string]any)
+		if len(costume) != 1 || hasItems == hasOutfit || hasItems && (len(items) < 1 || len(items) > 3) {
+			return s, 400, project.ErrInvalid
+		}
+		references := 1
+		if hasItems {
+			references = len(items)
+		}
+		if inner["pose"] != nil {
+			references++
+		}
+		if s.References != references || s.Edits != count || map[string]string{"google": "gemini", "openai": "codex"}[engine] != s.Engine || (inner["face_lock"] == true) != (s.Faces > 0) {
 			return s, 503, project.ErrDependency
 		}
 	}

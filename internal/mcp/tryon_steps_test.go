@@ -36,10 +36,10 @@ func TestTryonImageSteps(t *testing.T) {
 			t.Error("unexpected dispatch")
 		}
 		spec, _ := rpc.Params.Arguments["arguments"].(map[string]any)
-		if len(spec) != 4 || spec["project_id"] != pid || spec["reference_count"] != float64(1) || spec["engine"] != steps.Engine || spec["model"] != steps.Model {
+		if len(spec) != 4 || spec["project_id"] != pid || spec["reference_count"] != float64(steps.References) || spec["engine"] != steps.Engine || spec["model"] != steps.Model {
 			t.Error("unexpected image fields")
 		}
-		quote := map[string]any{"tool": "image.edit", "status": "partial", "estimated_at": "2026-12-28T00:00:00Z", "basis": map[string]any{"engine": steps.Engine, "model": steps.Model, "action": "edit", "channel_operation": "image.edit", "reference_count": 1, "count": 1}, "items": []map[string]any{{"source": "google", "unit": "USD", "amount": "0.0504"}, {"source": "google", "unit": "USD", "amount": nil}}, "points": nil, "reason": "input_and_text_usage_unknown"}
+		quote := map[string]any{"tool": "image.edit", "status": "partial", "estimated_at": "2026-12-28T00:00:00Z", "basis": map[string]any{"engine": steps.Engine, "model": steps.Model, "action": "edit", "channel_operation": "image.edit", "reference_count": steps.References, "count": 1}, "items": []map[string]any{{"source": "google", "unit": "USD", "amount": "0.0504"}, {"source": "google", "unit": "USD", "amount": nil}}, "points": nil, "reason": "input_and_text_usage_unknown"}
 		b, _ := json.Marshal(quote)
 		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": p.RequestID, "result": operatorBudgetResult(b)})
 	}))
@@ -52,7 +52,10 @@ func TestTryonImageSteps(t *testing.T) {
 	g.services["image"] = ServiceRegistration{Domain: "image", Endpoint: srv.URL + "/mcp", Tools: []ToolDefinition{{Name: "image.budget"}, {Name: "image.edit", InputSchema: map[string]any{"properties": map[string]any{"project_id": map[string]any{"type": "string"}}}}}}
 	tool := photoToolFixture("tryon.create")
 	g.services["tryon"] = ServiceRegistration{Domain: "tryon", Endpoint: srv.URL + "/tryon", Tools: []ToolDefinition{tool}}
-	args := map[string]any{"tool": "tryon.create", "arguments": map[string]any{"count": 3, "project_id": pid, "person": map[string]any{"artifact_id": "vfa1_" + id(), "consent": true}}}
+	ref := func() map[string]any { return map[string]any{"asset_id": id(), "asset_version_id": id()} }
+	inner := map[string]any{"count": 3, "project_id": pid, "person": map[string]any{"artifact_id": "vfa1_" + id(), "consent": true},
+		"costume": map[string]any{"outfit": ref()}, "pose": nil}
+	args := map[string]any{"tool": "tryon.create", "arguments": inner}
 	if BudgetTargetVisible(nil, "image.budget", args) || !BudgetTargetVisible([]ToolDefinition{tool}, "image.budget", args) {
 		t.Fatal("target visibility")
 	}
@@ -63,6 +66,19 @@ func TestTryonImageSteps(t *testing.T) {
 	b, _ := json.Marshal(result)
 	if !budgetResultFor(budgetObject(b), "tryon.create") || !strings.Contains(string(b), "0.1512") || strings.Contains(string(b), "vfa1_") {
 		t.Fatal("invalid total")
+	}
+	inner["costume"] = map[string]any{"items": []any{ref(), ref()}}
+	pose := ref()
+	pose["view"] = "front"
+	for index, value := range []any{nil, pose} {
+		inner["pose"] = value
+		if _, status, _ = g.CallVerified(t.Context(), "image.budget", args, p, ""); status != 503 {
+			t.Fatalf("accepted mismatched reference count: %d", status)
+		}
+		steps.References = 2 + index
+		if _, status, err = g.CallVerified(t.Context(), "image.budget", args, p, ""); err != nil || status != 200 {
+			t.Fatalf("rejected valid reference count: %d %v", status, err)
+		}
 	}
 	if _, status, _ = g.CallVerified(t.Context(), "image.budget", args, p, id()); status != 400 {
 		t.Fatal(status)
