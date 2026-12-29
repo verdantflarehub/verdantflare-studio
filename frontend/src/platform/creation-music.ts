@@ -1,3 +1,4 @@
+import { creationBudget } from './creation-budget.ts'
 import type { creationSpaceClient } from './creation-space'
 import { fields, record, type Row } from './creation-request.ts'
 
@@ -83,12 +84,20 @@ export async function runMusicCreation(value: unknown, host: Host) {
         typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256)) throw Error('SONG_MISMATCH')
     return { ...original, projectId: id, artifact: file.artifact_id, size: file.size, sha256: file.sha256 }
   }
-  if (action !== 'submit' && action !== 'status') throw Error('INVALID_CREATION_ACTION')
+  if (action === 'prepareSpace') {
+    fields(input, ['action'])
+    return host.lock(host.scope, async () => {
+      await host.space.beginWrite()
+      return { status: 'ready' }
+    })
+  }
+  const quote = action === 'quote'
+  if (!quote && action !== 'submit' && action !== 'status') throw Error('INVALID_CREATION_ACTION')
   const write = action === 'submit'
-  fields(input, write ? ['action','lyrics','style','seconds','candidate','seed'] : ['action'])
+  fields(input, write || quote ? ['action','lyrics','style','seconds','candidate','seed', ...(write ? ['projectId'] : [])] : ['action'])
   return host.lock(host.scope, async () => {
     let args: Row = {}
-    if (write) {
+    if (write || quote) {
       const spec = await catalog(host)
       const within = (n: unknown, b: { min: number; max: number }) =>
         typeof n === 'number' && Number.isSafeInteger(n) && n >= b.min && n <= b.max
@@ -99,7 +108,24 @@ export async function runMusicCreation(value: unknown, host: Host) {
       args = { lyrics: input.lyrics, instructions: input.style, candidate_number: input.candidate,
         max_duration_seconds: input.seconds, ...(input.seed === undefined ? {} : { seed: input.seed }) }
     }
-    const space = write ? { state: 'ready', projectID: await host.space.beginWrite() } : await host.space.lookup()
+    if (quote) {
+      const space = await host.space.lookup()
+      if (space.state === 'absent') return { status: 'needsSpace' }
+      if (space.state !== 'ready') throw Error('SONG_UNAVAILABLE')
+      const projectId = space.projectID
+      if (host.storage.getItem(host.scope + ':' + projectId)) throw Error('SONG_PENDING')
+      const response = await host.call('music.budget', {
+        tool: 'music.generate', arguments: { ...args, project_id: projectId }
+      }, projectId)
+      return { status: 'quoted', projectId, ...creationBudget(response, 'music.generate',
+        { count: 1, version_count: 1, max_duration_seconds: input.seconds }, ['music3']) }
+    }
+    // Older dashboards submit without a project. A reviewed draft must still belong to its original space.
+    const space = write && !('projectId' in input)
+      ? { state: 'ready', projectID: await host.space.beginWrite() } : await host.space.lookup()
+    if (write && 'projectId' in input && (!('projectID' in space) || input.projectId !== space.projectID)) {
+      throw Error('SONG_MISMATCH')
+    }
     if (!('projectID' in space)) return { status: 'idle' }
     const id = space.projectID
     const key = host.scope + ':' + id
