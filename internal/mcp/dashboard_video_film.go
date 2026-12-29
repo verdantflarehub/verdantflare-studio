@@ -41,6 +41,9 @@ func (g *Gateway) VideoMedia(ctx context.Context, p project.Principal, pid, task
 	if !p.Valid() || !project.ValidID(pid) || !validMediaID(fixed) || !DashboardVideoTask(task) || (role != "" && operator) {
 		return zero, 400, project.ErrInvalid
 	}
+	if RefVSRRole(role) {
+		return g.refVSRMedia(ctx, p, pid, task, role, fixed)
+	}
 	suffix := "/receipt"
 	switch role {
 	case "original", "corrected":

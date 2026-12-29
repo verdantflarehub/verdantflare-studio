@@ -98,6 +98,10 @@ func (d *Dashboards) mediaUpload(ctx context.Context, token, session string, in 
 		if in.Source.Kind != "user_import" || !project.ValidID(in.Source.ProjectID) || in.Size <= 0 || !allowed {
 			return contentFailure(403, out.RequestID)
 		}
+	} else if launch.AppID == "video-refvsr" {
+		if in.Source.Kind != "user_import" || uploadApp(in.Source) != "project" || !telaMIME(in.MIME) || in.MIME == "audio/wav" || in.Size > 128<<20 {
+			return contentFailure(403, out.RequestID)
+		}
 	} else if launch.AppID == "tela" {
 		if uploadApp(in.Source) != "project" || !telaMIME(in.MIME) || in.Size > 128<<20 {
 			return contentFailure(403, out.RequestID)

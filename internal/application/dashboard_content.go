@@ -215,7 +215,7 @@ func (d *Dashboards) ReadContent(ctx context.Context, token, sessionID string, i
 	if result.Status != 200 {
 		return result
 	}
-	if launch.AppID == "tela" || launch.AppID == "photocraft" || launch.AppID == "music-mcp" || launch.AppID == "video-mcp" {
+	if launch.AppID == "video-refvsr" || launch.AppID == "tela" || launch.AppID == "photocraft" || launch.AppID == "music-mcp" || launch.AppID == "video-mcp" {
 		return contentFailure(403, result.RequestID)
 	}
 	if gateway == nil {
@@ -342,7 +342,7 @@ func (d *Dashboards) DownloadContent(ctx context.Context, token, sessionID, hand
 	var status int
 	if launch.AppID == "video-mcp" || item.VideoTask != "" || item.VideoRole != "" {
 		reader, ok := gateway.(videoMediaReader)
-		if !ok || launch.AppID != "video-mcp" || item.VideoTask == "" {
+		if !ok || !videoRoleAllowed(launch.AppID,item.VideoRole) || item.VideoTask == "" {
 			return nil, contentFailure(403, result.RequestID)
 		}
 		resp, status, err = reader.DownloadVideoMedia(ctx, p, a.ProjectID, item.VideoTask, item.VideoRole, v)

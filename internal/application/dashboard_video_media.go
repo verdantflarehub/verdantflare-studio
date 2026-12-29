@@ -16,9 +16,16 @@ type videoMediaReader interface {
 	DownloadVideoMedia(context.Context, project.Principal, string, string, string, project.ContentVersion) (*http.Response, int, error)
 }
 
+func videoRoleAllowed(app, role string) bool {
+	if mcp.RefVSRRole(role) {
+		return app == "video-refvsr"
+	}
+	return app == "video-mcp" && (role == "" || role == "original" || role == "corrected")
+}
+
 func (in DashboardContentInput) validVideoMedia() bool {
 	id, ok := strings.CutPrefix(in.MediaID, "vfa1_")
-	if in.VideoRole != "" && (!strings.HasPrefix(in.VideoTask, "video_task_") || (in.VideoRole != "original" && in.VideoRole != "corrected")) {
+	if in.VideoRole != "" && (!strings.HasPrefix(in.VideoTask, "video_task_") || (in.VideoRole != "original" && in.VideoRole != "corrected" && !mcp.RefVSRRole(in.VideoRole))) {
 		return false
 	}
 	return ok && project.ValidID(id) && mcp.DashboardVideoTask(in.VideoTask) &&
@@ -35,7 +42,7 @@ func (d *Dashboards) readVideoMedia(ctx context.Context, token, session string, 
 	if out.Status != 200 {
 		return out
 	}
-	if launch.AppID != "video-mcp" {
+	if !videoRoleAllowed(launch.AppID, in.VideoRole) {
 		return contentFailure(403, out.RequestID)
 	}
 	reader, ok := g.(videoMediaReader)
@@ -49,7 +56,7 @@ func (d *Dashboards) readVideoMedia(ctx context.Context, token, session string, 
 	}
 	video := v.Source == (project.Source{Kind: "task_output", ServiceID: "video", RunID: v.Source.RunID, TaskID: v.Source.TaskID, ProjectID: in.Access.ProjectID}) && v.Source.RunID != "" && v.MIME == "video/mp4"
 	if !v.ContentRef.Valid() || v.SchemaVersion != 2 || v.OrganizationID != p.OrganizationID ||
-		(!video && !mcp.ValidComfyFilm(in.Access.ProjectID, in.VideoTask, in.VideoRole, v)) ||
+		(!mcp.RefVSRMIME(in.VideoRole, v.MIME) && !video && !mcp.ValidComfyFilm(in.Access.ProjectID, in.VideoTask, in.VideoRole, v)) ||
 		"vfa1_"+v.VersionID != in.MediaID ||
 		!contentHash.MatchString(v.SHA256) || v.Size <= 0 || v.Size > DashboardContentLimit {
 		return contentFailure(503, out.RequestID)
