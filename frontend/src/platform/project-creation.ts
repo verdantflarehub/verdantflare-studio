@@ -95,15 +95,15 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     typeof object !== 'string' ||
     !/^[A-Za-z0-9_-]{1,128}(\/[A-Za-z0-9_-]{1,128}){0,4}$/.test(object) ||
     (medium !== 'image' && medium !== 'video' && medium !== 'music') ||
-    !['plan', 'catalog', 'submit', 'status', 'result', 'recover'].includes(String(input.action)) ||
+    !['plan', 'catalog', 'quote', 'submit', 'status', 'result', 'recover'].includes(String(input.action)) ||
     'reference' in input ||
     'references' in input ||
-    ('inpaint' in input && (!frame || input.action !== 'submit' || input.inpaint !== true || 'edit' in input)) ||
-    ('edit' in input && (!frame || input.action !== 'submit' || input.edit !== true))
+    ('inpaint' in input && (!frame || !['quote','submit'].includes(String(input.action)) || input.inpaint !== true || 'edit' in input)) ||
+    ('edit' in input && (!frame || !['quote','submit'].includes(String(input.action)) || input.edit !== true))
   )
     return denied()
   const project = projectId
-  const write = input.action === 'submit'
+  const draft = input.action === 'submit' || input.action === 'quote'
   async function check() {
     await host.authorize()
     const current = record(await host.call('project.open', { project_id: project }, project))
@@ -112,10 +112,10 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
       current.project_id !== project ||
       current.revision_id !== current.head_revision_id ||
       current.can_write !== true ||
-      ((write || input.action === 'plan') && current.revision_id !== revisionId) ||
+      ((draft || input.action === 'plan') && current.revision_id !== revisionId) ||
       !Array.isArray(m.domain_documents) ||
       (frame
-        ? (write && !!current.production_phase) || m.category !== 'ai_short_drama' || !m.domain_documents.some((d) => record(d).document_type === 'project-content')
+        ? (draft && !!current.production_phase) || m.category !== 'ai_short_drama' || !m.domain_documents.some((d) => record(d).document_type === 'project-content')
         : medium === 'video'
         ? !['video', 'creative_video', 'ai_short_drama'].includes(String(m.category))
         : m.category !== medium)
@@ -123,7 +123,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
       return denied()
     // An existing production document uses its own reviewed shot workflow.
     if (
-      write &&
+      draft &&
       medium === 'video' &&
       (current.production_phase ||
         m.domain_documents.some((d) => record(d).document_type === 'project-content') ||
@@ -175,7 +175,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     return { director: result.director, tasks }
   }
   let referenceVersion: string | undefined, guideVersion: string | undefined, maskVersion: string | undefined
-  if (write) {
+  if (draft) {
     const board = record(record(manifest.extensions)['studio.workbench'])
     const row = record(board[String(object)])
     if (frame) {
@@ -253,6 +253,9 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
       (scope !== undefined && scope !== project) ||
       (args.project_id !== undefined && args.project_id !== project)
     )
+      return denied()
+    if (input.action === 'quote' && !(tool === 'music.status' && args.creation_spec === true) &&
+        ![medium + '.budget', medium + '.capabilities', medium + '.models'].includes(tool))
       return denied()
     if (tool.endsWith('.create') || tool === 'image.edit' || tool === 'image.inpaint') {
       if (maskVersion || tool === 'image.inpaint') {
@@ -409,7 +412,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
         catalog: (kind) => readCreationCatalog(kind, list, call, true, true),
       })
     } catch (error) {
-      if (write || !(error instanceof Error) || error.message !== 'NO_CREATION_RECEIPT') throw error
+      if (draft || !(error instanceof Error) || error.message !== 'NO_CREATION_RECEIPT') throw error
       result = await readSaved(medium)
     }
     if (input.action === 'status' && record(result).status === 'not_sent' &&
@@ -440,5 +443,11 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     }
   }
   await host.authorize()
+  if (input.action === 'quote') {
+    await check()
+    const row = record(result)
+    if (row.status !== 'quoted' || (medium === 'music' ? row.projectId : row.project) !== project) return denied()
+    return { status: 'quoted', projectId: project, revisionId, lines: row.lines, uncertain: row.uncertain } as Json
+  }
   return JSON.parse(JSON.stringify(result)) as Json
 }

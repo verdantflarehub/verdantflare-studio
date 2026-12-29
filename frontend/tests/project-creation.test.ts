@@ -172,7 +172,7 @@ for (const medium of ['video', 'image', 'music'])
   test(
     'project ' + medium + ' uses existing scope, verifies revision and recovers without repeated generation',
     async () => {
-      const { run, calls, opened, manifest, saved } = setup(medium)
+      const { run, calls, opened, manifest, saved, host } = setup(medium)
       const models = await run({ action: 'catalog' })
       const submit =
         medium === 'music'
@@ -187,6 +187,19 @@ for (const medium of ['video', 'image', 'music'])
               aspectRatio: models[0].aspectRatios[0],
               ...(medium === 'video' ? { durationSeconds: 6 } : {}),
             }
+      const originalCall = host.call
+      host.call = async (tool, args, scope) => {
+        if (tool !== medium + '.budget') return originalCall(tool,args,scope)
+        assert.equal(scope,projectId)
+        assert.equal(args.arguments.idempotency_key,undefined)
+        assert.equal(args.arguments.request_id,undefined)
+        return {tool:args.tool, status:'free', items:[], reason:null, points:null, estimated_at:'2026-12-29T00:00:00Z',
+          basis:{ ...args.arguments, count:1, reference_count:0, action:'generate', version_count:1 }}
+      }
+      const preview = await run({...submit,action:'quote'})
+      assert.deepEqual(preview,{status:'quoted',projectId,revisionId,lines:['本次免费'],uncertain:false})
+      assert.equal(saved.size,0)
+      host.call = originalCall
       const write = medium === 'music' ? 'music.generate' : medium + '.create'
       assert.ok(!calls.includes(write))
       assert.deepEqual(await run({ ...submit, revisionId: intentId }), { intentId, status: 'not_sent' })
