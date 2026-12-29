@@ -30,6 +30,10 @@ function fixture(files: unknown[] = [voiceFile], voiceProfile: unknown = profile
         voice_id: 'test', voice_profile: voiceProfile, engine, compatible: true, model_manifest_sha256,
         voice_source: 'project_candidate', path: 'speech/voices/test/profile.json'
       }] }
+      if (name === 'speech.budget') return {
+        tool: 'speech.create', status: 'free', estimated_at: '2026-12-29T00:00:00Z', items: [], reason: null, points: null,
+        basis: { count: 1, engine, language: 'zh-CN', candidates: 1, voice_source: 'voice_profile', characters: 3, segments: 1 }
+      }
       if (name === 'speech.create') throw new Error('connection lost')
       if (name === 'speech.status') return { task_id: task, project_id: project, status: 'pending' }
       throw new Error('unexpected tool')
@@ -241,4 +245,17 @@ test('speech preview binds revision or output name and rejects corrupted Artifac
   bytes[0]++
   await assert.rejects(run(result), /INVALID_SPEECH_AUDIO/)
   await assert.rejects(run({ ...result, version:'original' }), /INVALID_SPEECH_AUDIO/)
+})
+
+test('speech quote checks fixed inputs without a write and detects revision changes', async () => {
+  const { calls, data, run } = fixture()
+  assert.deepEqual(await run({ ...request, action: 'quote' }), { lines: ['本次免费'], uncertain: false, revision: task })
+  assert.deepEqual(calls.at(-1), ['speech.budget', { tool: 'speech.create', arguments: {
+    project_id: project, revision_id: task, voice_profile: profileID, engine, language: 'zh-CN',
+    text: request.text, utterance_id: 'studio-preview'
+  } }])
+  await assert.rejects(run({ ...request, action: 'quote', text: '不同文本' }), /INVALID_CREATION_QUOTE/)
+  await assert.rejects(run({ ...request, expectedRevision: project }), /SPEECH_REVISION_CHANGED/)
+  assert.equal(data.size, 0)
+  assert.equal(calls.some(([name]) => name === 'speech.create'), false)
 })

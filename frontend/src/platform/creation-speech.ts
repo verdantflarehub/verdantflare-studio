@@ -1,3 +1,4 @@
+import { creationBudget } from './creation-budget.ts'
 import { fixedID } from './creation-receipt.ts'
 import { digest, uploadReference, type ReferenceWriter } from './creation-reference.ts'
 import { fields, record, selected, type Row } from './creation-request.ts'
@@ -251,8 +252,8 @@ if (action === 'status' && input.taskId) {
     if (host.storage.getItem(key) === intent) host.storage.removeItem(key)
     return result
   }
-  if (action !== 'submit') throw new Error('INVALID_CREATION_ACTION')
-  fields(input, ['action', 'voiceId', 'engine', 'language', 'text', 'emotionText', 'emotionId', 'alpha'])
+  if (action !== 'submit' && action !== 'quote') throw new Error('INVALID_CREATION_ACTION')
+  fields(input, ['action', 'voiceId', 'engine', 'language', 'text', 'emotionText', 'emotionId', 'alpha', ...(action === 'submit' ? ['expectedRevision'] : [])])
   const engine = engineId(input.engine)
   const model = (await models(host)).find(m => m.engine === engine)
   if (!model) throw new Error('INVALID_SPEECH_MODEL')
@@ -276,6 +277,20 @@ if (action === 'status' && input.taskId) {
     args.emotion_reference = { artifact_id: revisionArtifact(files, path), alpha }
   }
   if (host.storage.getItem(key)) throw new Error('CHECK_PREVIOUS_SUBMISSION')
+  if (action === 'quote') {
+    const reply = await host.call('speech.budget', {
+      tool: 'speech.create',
+      arguments: { project_id, ...args, utterance_id: 'studio-preview' }
+    }, project_id)
+    const normalized = text.split(/\r\n?|\n/u).map(line => line.trim().replace(/\s+/gu, ' ')).filter(Boolean)
+    const quote = creationBudget(reply, 'speech.create', {
+      count: 1, engine, language, candidates: 1, voice_source: 'voice_profile',
+      characters: Array.from(normalized.join('\n')).length, segments: normalized.length
+    }, [engine])
+    return { ...quote, revision: scope.revision_id }
+  }
+  if (input.expectedRevision !== undefined && input.expectedRevision !== scope.revision_id)
+    throw Error('SPEECH_REVISION_CHANGED')
   const intent = host.uuid()
   host.storage.setItem(key, intent)
   try {
