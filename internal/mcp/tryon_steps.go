@@ -97,14 +97,26 @@ func (g *Gateway) resolveTryonSteps(ctx context.Context, routes map[string]resol
 			Code string `json:"code"`
 		}
 		reason := "invalid_argument"
+		status, failure := 400, project.ErrInvalid
 		if !resp.Uncompressed && len(resp.Header.Values("Content-Encoding")) == 0 && resp.Header.Get("Content-Type") == "application/json" && strictjson.Decode(resp.Body, 1024, &fault) == nil {
 			switch fault.Code {
-			case "MODEL_UNAVAILABLE", "ENGINE_UNAVAILABLE", "FACE_LOCK_UNAVAILABLE", "PRIVATE_PHOTO_UNAVAILABLE", "PHOTO_NOT_READY", "UPLOAD_DELETED", "UPLOAD_SCOPE_MISMATCH", "IMMUTABLE_INPUT_CHANGED", "RETRY_NOT_ALLOWED", "REFERENCE_FILE_MISSING", "REFERENCE_NOT_IMAGE", "CONTENT_VERSION_MISMATCH", "AMBIGUOUS_REFERENCE", "INVALID_CONTENT_VERSION", "INVALID_ARGUMENT":
+			case "STUDIO_UNAVAILABLE", "STUDIO_HTTP_ERROR", "INVALID_MCP_RESPONSE", "MCP_CALL_FAILED", "MCP_TOOL_FAILED", "RESPONSE_TOO_LARGE", "DEPENDENCY_UNAVAILABLE":
+				reason = strings.ToLower(fault.Code)
+				status, failure = 503, project.ErrDependency
+			case "FORBIDDEN", "ACCESS_DENIED":
+				reason = strings.ToLower(fault.Code)
+				status, failure = 403, project.ErrForbidden
+			case "COSTUME_SCOPE_MISMATCH", "POSE_VIEW_NOT_FOUND", "SINGLE_PERSON_POSE_REQUIRED",
+				"ASSET_KIND_MISMATCH", "ASSET_VERSION_MISMATCH", "FACE_REFERENCE_NOT_UNIQUE",
+				"MODEL_UNAVAILABLE", "ENGINE_UNAVAILABLE", "FACE_LOCK_UNAVAILABLE", "PRIVATE_PHOTO_UNAVAILABLE",
+				"PHOTO_NOT_READY", "UPLOAD_DELETED", "UPLOAD_SCOPE_MISMATCH", "IMMUTABLE_INPUT_CHANGED",
+				"RETRY_NOT_ALLOWED", "REFERENCE_FILE_MISSING", "REFERENCE_NOT_IMAGE", "CONTENT_VERSION_MISMATCH",
+				"AMBIGUOUS_REFERENCE", "INVALID_CONTENT_VERSION", "INVALID_ARGUMENT":
 				reason = strings.ToLower(fault.Code)
 			}
 		}
-		g.recordCallFailure(ctx, p.RequestID, target, "tryon_image_steps", reason, 400, started)
-		return s, 400, project.ErrInvalid
+		g.recordCallFailure(ctx, p.RequestID, target, "tryon_image_steps", reason, resp.StatusCode, started)
+		return s, status, failure
 	}
 	var raw map[string]json.RawMessage
 	if resp.StatusCode != 200 || resp.Uncompressed || len(resp.Header.Values("Content-Encoding")) != 0 || resp.Header.Get("Content-Type") != "application/json" || strictjson.Decode(resp.Body, 4096, &raw) != nil || len(raw) != 6 {

@@ -14,6 +14,8 @@ func TestTryonImageSteps(t *testing.T) {
 	p := project.Principal{SubjectID: id(), OrganizationID: id(), RequestID: id()}
 	pid := id()
 	steps := tryonSteps{Project: pid, Engine: "gemini", Model: "gemini-nano-banana-3", References: 1, Edits: 3}
+	var fault string
+	var calls int
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Header.Get("X-User-Id") != p.SubjectID || r.Header.Get("X-Organization-Id") != p.OrganizationID {
@@ -23,9 +25,15 @@ func TestTryonImageSteps(t *testing.T) {
 			if r.Header.Get("Authorization") != "Bearer "+strings.Repeat("t", 32) {
 				t.Error("tryon auth")
 			}
+			if fault != "" {
+				w.WriteHeader(400)
+				json.NewEncoder(w).Encode(map[string]string{"code": fault})
+				return
+			}
 			json.NewEncoder(w).Encode(steps)
 			return
 		}
+		calls++
 		var rpc struct {
 			Params struct {
 				Name      string
@@ -82,6 +90,13 @@ func TestTryonImageSteps(t *testing.T) {
 	}
 	if _, status, _ = g.CallVerified(t.Context(), "image.budget", args, p, id()); status != 400 {
 		t.Fatal(status)
+	}
+	before := calls
+	for code, want := range map[string]int{"STUDIO_UNAVAILABLE": 503, "INVALID_MCP_RESPONSE": 503, "MCP_TOOL_FAILED": 503, "FORBIDDEN": 403, "COSTUME_SCOPE_MISMATCH": 400, "POSE_VIEW_NOT_FOUND": 400, "UNRECOGNIZED": 400} {
+		fault = code
+		if _, status, err := g.CallVerified(t.Context(), "image.budget", args, p, ""); status != want || err == nil || calls != before {
+			t.Fatalf("%s: got %d %v, extra image calls %d", code, status, err, calls-before)
+		}
 	}
 }
 
