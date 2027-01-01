@@ -404,6 +404,10 @@ func (d *Dashboards) Request(ctx context.Context, token, sessionID string, in da
 	if err != nil {
 		return dashboardError(err, result.RequestID)
 	}
+	if status == 200 && in.Path == "/api/v1/project/open" && slices.Contains(binding.Grants, "artifact.read") {
+		gateway, _ := ctx.Value(runStatusKey{}).(DashboardContentGateway)
+		data = withRecentVideo(ctx, gateway, project.Principal{SubjectID: actor.UserID, OrganizationID: actor.OrganizationID, RequestID: result.RequestID}, in.Body, data)
+	}
 	if status == 200 && in.Method == "POST" && (in.Path == "/api/v1/project/run_status" || in.Path == "/api/v1/project/shot_input") {
 		if binding.AppID != "project" {
 			return Error(403, "DASHBOARD_DENIED")
