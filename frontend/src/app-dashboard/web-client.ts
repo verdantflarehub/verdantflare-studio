@@ -306,7 +306,13 @@ export function createDashboardWebClient(
       // Fixed receipts carry status, not a mode. Bind downloads to the requested
       // version and the active session even when the peer omits mode entirely.
       if (fixedRead) {
-        const fields = download ? 'artifact_id,content_path,mime,sha256,size,status' : 'artifact_id,mime,sha256,size,status'
+        const timing = projectVideo && !download && Object.hasOwn(value, 'video_window')
+        const bounds = value.video_window
+        if (timing && (!Array.isArray(bounds) || bounds.length !== 2 ||
+            !bounds.every(n=>typeof n==='number' && Number.isSafeInteger(n) && n>0) ||
+            Number(bounds[0])>Number(bounds[1]))) return failure('INVALID_CONTENT_RESPONSE')
+        const fields = download ? 'artifact_id,content_path,mime,sha256,size,status' :
+          'artifact_id,mime,sha256,size,status' + (timing ? ',video_window' : '')
         if (Object.keys(value).sort().join(',') !== fields || value.status !== 'hit'
           || typeof value.artifact_id !== 'string' || !value.artifact_id.startsWith('vfa1_') || !uuid.test(value.artifact_id.slice(5)) || value.artifact_id[19] !== '7'
           || (projectVideo ? (!download && request?.mode !== 'metadata') || value.mime !== 'video/mp4' : value.artifact_id !== fixed) || typeof value.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.sha256)

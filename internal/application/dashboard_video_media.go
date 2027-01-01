@@ -16,6 +16,11 @@ type videoMediaReader interface {
 	DownloadVideoMedia(context.Context, project.Principal, string, string, string, project.ContentVersion) (*http.Response, int, error)
 }
 
+type projectFilmReader interface {
+	ProjectVideoMedia(context.Context, project.Principal, string, string) (project.ContentVersion, int, error)
+	VideoWindow(context.Context, project.Principal, string, project.ContentVersion) []int64
+}
+
 func videoRoleAllowed(app, role string) bool {
 	if mcp.RefVSRRole(role) {
 		return app == "video-refvsr"
@@ -52,17 +57,27 @@ func (d *Dashboards) readVideoMedia(ctx context.Context, token, session string, 
 	}
 	p := project.Principal{OrganizationID: actor.OrganizationID, SubjectID: actor.UserID, RequestID: out.RequestID}
 	run := in.VideoTask
+	var v project.ContentVersion
+	var status int
+	var err error
+	var window []int64
+	films, ok := g.(projectFilmReader)
 	if fromProject {
+		if !ok {
+			return contentFailure(503, out.RequestID)
+		}
 		in.VideoTask = projectVideoTask(ctx, g, p, in.Access, run)
 		if in.VideoTask == "" {
 			return contentFailure(403, out.RequestID)
 		}
-		in.MediaID = projectVideoResult(ctx, g, p, in.Access, in.VideoTask)
-		if in.MediaID == "" {
+		v, status, err = films.ProjectVideoMedia(ctx, p, in.Access.ProjectID, in.VideoTask)
+		in.MediaID = "vfa1_" + v.VersionID
+		if err == nil && status == 200 && videoOrderID.MatchString(run) && v.Source.RunID != run {
 			return contentFailure(403, out.RequestID)
 		}
+	} else {
+		v, status, err = reader.VideoMedia(ctx, p, in.Access.ProjectID, in.VideoTask, in.VideoRole, in.MediaID)
 	}
-	v, status, err := reader.VideoMedia(ctx, p, in.Access.ProjectID, in.VideoTask, in.VideoRole, in.MediaID)
 	if err != nil || status != 200 {
 		return contentFailure(status, out.RequestID)
 	}
@@ -72,6 +87,9 @@ func (d *Dashboards) readVideoMedia(ctx context.Context, token, session string, 
 		"vfa1_"+v.VersionID != in.MediaID ||
 		!contentHash.MatchString(v.SHA256) || v.Size <= 0 || v.Size > DashboardContentLimit {
 		return contentFailure(503, out.RequestID)
+	}
+	if fromProject && in.Mode == "metadata" {
+		window = films.VideoWindow(ctx, p, in.VideoTask, v)
 	}
 	if _, err = d.resolver.Inspect(ctx, actor, session); err != nil {
 		return dashboardError(err, out.RequestID)
@@ -84,7 +102,10 @@ func (d *Dashboards) readVideoMedia(ctx context.Context, token, session string, 
 		}
 		receipt.ContentPath = "/studio/dashboards/" + session + "/content/" + handle
 	}
-	out.Data, _ = json.Marshal(receipt)
+	out.Data, _ = json.Marshal(struct {
+		dashboardMediaReceipt
+		Window []int64 `json:"video_window,omitempty"`
+	}{receipt, window})
 	return out
 }
 
@@ -128,12 +149,22 @@ func projectVideoTask(ctx context.Context, g DashboardContentGateway, p project.
 	return task
 }
 
-func projectVideoResult(ctx context.Context, g DashboardContentGateway, p project.Principal, a project.Access, task string) string {
-	raw, err := mediaCall(ctx, g, p, "video.result", map[string]any{"task_id": task}, a.ProjectID)
-	var result producerReceipt
-	if err != nil || json.Unmarshal(raw, &result) != nil || result.Project != a.ProjectID || result.Task != task || result.Status != "succeeded" ||
-		(result.Output != "" && result.Output != result.Artifact) || !strings.HasPrefix(result.Artifact, "vfa1_") || !project.ValidID(strings.TrimPrefix(result.Artifact, "vfa1_")) {
-		return ""
+// Prefer the producer run, never the provider-internal task UUID.
+func attachedVideoWindow(ctx context.Context, g DashboardContentGateway, p project.Principal, pid string, v project.ContentVersion) []int64 {
+	films, ok := g.(projectFilmReader)
+	if !ok || v.Source.ProjectID != pid || v.Source.ServiceID != "video" || v.Source.Kind != "task_output" || v.MIME != "video/mp4" {
+		return nil
 	}
-	return result.Artifact
+	task := v.Source.RunID
+	if videoOrderID.MatchString(task) {
+		output, ok := resolveVideoOrders(ctx, g, p, pid)[task]
+		if !ok || !output.confirmed(ctx, g, p, pid) {
+			return nil
+		}
+		task = output.Task
+	}
+	if !mcp.DashboardVideoTask(task) {
+		return nil
+	}
+	return films.VideoWindow(ctx, p, task, v)
 }

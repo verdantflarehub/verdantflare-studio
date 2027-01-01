@@ -288,6 +288,10 @@ func (d *Dashboards) ReadContent(ctx context.Context, token, sessionID string, i
 	if in.Mode == "download" && v.Size > DashboardContentLimit {
 		return contentFailure(413, result.RequestID)
 	}
+	var window []int64
+	if launch.AppID == "project" && in.Mode == "metadata" && in.Access.RevisionID != "" {
+		window = attachedVideoWindow(ctx, gateway, principal, in.Access.ProjectID, v)
+	}
 	if _, err := d.resolver.Inspect(ctx, actor, sessionID); err != nil {
 		return dashboardError(err, result.RequestID)
 	}
@@ -300,7 +304,11 @@ func (d *Dashboards) ReadContent(ctx context.Context, token, sessionID string, i
 	} else {
 		content.Path = ""
 	}
-	result.Data, _ = json.Marshal(content)
+	if len(window) > 0 {
+		result.Data, _ = json.Marshal(map[string]any{"mode": in.Mode, "version": v, "video_window": window})
+	} else {
+		result.Data, _ = json.Marshal(content)
+	}
 	return result
 }
 

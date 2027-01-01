@@ -176,8 +176,20 @@ type shotFilmStub struct {
 	linked   bool
 }
 
+func (g *shotFilmStub) ProjectVideoMedia(ctx context.Context, p project.Principal, pid, task string) (project.ContentVersion, int, error) {
+	return g.VideoMedia(ctx, p, pid, task, "", "vfa1_"+g.version.VersionID)
+}
+func (g *shotFilmStub) VideoWindow(_ context.Context, _ project.Principal, task string, v project.ContentVersion) []int64 {
+	if task != g.comfyTask || v.ContentRef != g.version.ContentRef {
+		g.t.Fatal("wrong timing scope")
+	}
+	return []int64{1000, 2000}
+}
 func (g *shotFilmStub) CallVerified(_ context.Context, name string, args map[string]any, p project.Principal, scope string) (any, int, error) {
-	pid, task := g.version.Source.ProjectID, g.version.Source.RunID
+	if name == "artifact.read" {
+		return g.contentGatewayStub.CallVerified(context.Background(), name, args, p, scope)
+	}
+	pid, task := g.version.Source.ProjectID, g.comfyTask
 	var data any
 	run := task
 	if g.order != "" {
@@ -193,7 +205,7 @@ func (g *shotFilmStub) CallVerified(_ context.Context, name string, args map[str
 	} else if scope == pid && name == "video.result" && args["task_id"] == task && args["execution_proof_only"] == true {
 		data = map[string]any{"execution_proof": map[string]any{"order_id": run, "task_id": task, "status": "succeeded", "sha256": strings.Repeat("a", 64)}}
 	} else if scope == pid && name == "video.result" && args["task_id"] == task {
-		data = map[string]any{"project_id": pid, "task_id": task, "artifact_id": "vfa1_" + g.version.VersionID, "status": "succeeded"}
+		g.t.Fatal("playback must not trigger video.result collection")
 	} else {
 		return nil, 403, project.ErrForbidden
 	}
@@ -213,9 +225,9 @@ func testProjectVideoPlayback(t *testing.T, order string) {
 		task = "video_task_" + strings.Repeat("b", 32)
 		run = order
 	}
-	stub.version.Source = project.Source{Kind: "task_output", ServiceID: "video", RunID: task, ProjectID: pid}
+	stub.version.Source = project.Source{Kind: "task_output", ServiceID: "video", RunID: run, ProjectID: pid}
 	stub.version.MIME = "video/mp4"
-	g := &shotFilmStub{order, &videoStub{contentGatewayStub: stub}, stub.input.Access.RevisionID, true}
+	g := &shotFilmStub{order, &videoStub{contentGatewayStub: stub, comfyTask: task}, stub.input.Access.RevisionID, true}
 	source.binding.AppID = "project"
 	source.binding.Declaration.AppID = "project"
 	ctx, actor, _ := f.service.begin(t.Context(), "test-session")
@@ -232,8 +244,14 @@ func testProjectVideoPlayback(t *testing.T, order string) {
 	}
 	var info dashboardMediaReceipt
 	if out := f.service.ReadContent(ctx, "test-session", sid, probe, g); out.Status != 200 || json.Unmarshal(out.Data, &info) != nil ||
-		info.ArtifactID != "vfa1_"+g.version.VersionID || info.ContentPath != "" || g.transfers != 0 {
+		!strings.Contains(string(out.Data), `"video_window":[1000,2000]`) || info.ArtifactID != "vfa1_"+g.version.VersionID || info.ContentPath != "" || g.transfers != 0 {
 		t.Fatal("metadata", out.Status)
+	}
+	g.mode = "metadata"
+	attached := g.input
+	attached.Mode = "metadata"
+	if out := f.service.ReadContent(ctx, "test-session", sid, attached, g); out.Status != 200 || !strings.Contains(string(out.Data), `"video_window":[1000,2000]`) || g.transfers != 0 {
+		t.Fatal("attached timing", out.Status)
 	}
 	probe.VideoTask = "vec-20261230102430-0002"
 	if out := f.service.ReadContent(ctx, "test-session", sid, probe, g); out.Status != 403 {
