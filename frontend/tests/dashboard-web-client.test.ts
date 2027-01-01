@@ -448,10 +448,16 @@ test('project task playback requires an MP4 receipt bound to this dashboard sess
   const input={mode:'download',project_video_run_id:'vec-20261201000000-0012',project_id:installationId,project_revision_id:installationId}
   const receipt={status:'hit',artifact_id:'vfa1_'+installationId,size:35,mime:'video/mp4',sha256:'a'.repeat(64),
     content_path:'/studio/dashboards/'+sessionId+'/content/'+sessionId}
-  let response=receipt
+  let response:Partial<typeof receipt>=receipt
   const client=createDashboardWebClient('https://studio.invalid',async()=>json(response))
   const read=()=>client.capability(sessionId,'artifact.read',input)
   assert.deepEqual(await read(),receipt)
+  const probe=()=>client.capability(sessionId,'artifact.read',{...input,mode:'metadata'})
+  await assert.rejects(probe(),{code:'INVALID_CONTENT_RESPONSE'})
+  const {content_path,...metadata}=receipt
+  response=metadata
+  assert.deepEqual(await probe(),metadata)
+  await assert.rejects(read(),{code:'INVALID_CONTENT_RESPONSE'})
   for(const change of [{mime:'image/png'},{sha256:''},{content_path:receipt.content_path.replace(sessionId,installationId)},{size:0}]){
     response={...receipt,...change}
     await assert.rejects(read(),{code:'INVALID_CONTENT_RESPONSE'})

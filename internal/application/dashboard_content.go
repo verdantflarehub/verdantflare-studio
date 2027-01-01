@@ -58,7 +58,7 @@ func DecodeDashboardContent(body io.Reader) (DashboardContentInput, error) {
 			Project  string `json:"project_id"`
 			Revision string `json:"project_revision_id"`
 		}
-		if strictjson.Decode(bytes.NewReader(raw), 4096, &req) != nil || req.Mode != "download" || !project.ValidID(req.Project) || !project.ValidID(req.Revision) || (!mcp.DashboardVideoTask(req.Run) && !videoOrderID.MatchString(req.Run)) {
+		if strictjson.Decode(bytes.NewReader(raw), 4096, &req) != nil || (req.Mode != "download" && req.Mode != "metadata") || !project.ValidID(req.Project) || !project.ValidID(req.Revision) || (!mcp.DashboardVideoTask(req.Run) && !videoOrderID.MatchString(req.Run)) {
 			return in, dashboard.ErrDenied
 		}
 		return DashboardContentInput{Mode: req.Mode, VideoTask: req.Run, Access: project.Access{ProjectID: req.Project, RevisionID: req.Revision}}, nil

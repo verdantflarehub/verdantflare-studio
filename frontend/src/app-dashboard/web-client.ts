@@ -309,7 +309,7 @@ export function createDashboardWebClient(
         const fields = download ? 'artifact_id,content_path,mime,sha256,size,status' : 'artifact_id,mime,sha256,size,status'
         if (Object.keys(value).sort().join(',') !== fields || value.status !== 'hit'
           || typeof value.artifact_id !== 'string' || !value.artifact_id.startsWith('vfa1_') || !uuid.test(value.artifact_id.slice(5)) || value.artifact_id[19] !== '7'
-          || (projectVideo ? !download || value.mime !== 'video/mp4' : value.artifact_id !== fixed) || typeof value.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.sha256)
+          || (projectVideo ? (!download && request?.mode !== 'metadata') || value.mime !== 'video/mp4' : value.artifact_id !== fixed) || typeof value.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.sha256)
           || typeof value.size !== 'number' || !Number.isSafeInteger(value.size) || value.size <= 0
           || typeof value.mime !== 'string' || !value.mime) return failure('INVALID_CONTENT_RESPONSE')
       }

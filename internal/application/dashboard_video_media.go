@@ -35,7 +35,7 @@ func (in DashboardContentInput) validVideoMedia() bool {
 }
 
 func (d *Dashboards) readVideoMedia(ctx context.Context, token, session string, in DashboardContentInput, g DashboardContentGateway) Result {
-	fromProject := in.Access.RevisionID != "" && in.VideoTask != "" && in.MediaID == "" && in.VideoRole == "" && in.Mode == "download"
+	fromProject := in.Access.RevisionID != "" && in.VideoTask != "" && in.MediaID == "" && in.VideoRole == "" && (in.Mode == "download" || in.Mode == "metadata")
 	if !fromProject && !in.validVideoMedia() {
 		return Error(400, "INVALID_CONTENT_REQUEST")
 	}

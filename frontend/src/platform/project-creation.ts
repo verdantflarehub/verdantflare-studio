@@ -87,7 +87,8 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
   const { projectId, revisionId, medium, object, ...input } = record(value)
   const sharedLook = medium === 'image' && typeof object === 'string' && /^look(\/[A-Za-z0-9_-]{1,128}){2}$/.test(object)
   const look = sharedLook || medium === 'image' && typeof object === 'string' && /^look(\/[A-Za-z0-9_-]{1,128}){4}$/.test(object)
-  const frame = look || medium === 'image' && typeof object === 'string' && /^frame(\/[A-Za-z0-9_-]{1,64}){3}$/.test(object)
+  const filmFrame = medium === 'image' && typeof object === 'string' && /^frame\/[A-Za-z0-9_-]{1,128}$/.test(object)
+  const frame = filmFrame || look || medium === 'image' && typeof object === 'string' && /^frame(\/[A-Za-z0-9_-]{1,64}){3}$/.test(object)
   if (
     context.appId !== 'project' ||
     typeof projectId !== 'string' ||
@@ -117,7 +118,9 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
       ((draft || input.action === 'plan') && current.revision_id !== revisionId) ||
       !Array.isArray(m.domain_documents) ||
       (frame
-        ? (draft && !!current.production_phase) || m.category !== 'ai_short_drama' || !m.domain_documents.some((d) => record(d).document_type === 'project-content')
+        ? (draft && !!current.production_phase) ||
+          (filmFrame ? m.category !== 'video' && m.category !== 'creative_video' : m.category !== 'ai_short_drama') ||
+          !m.domain_documents.some((d) => record(d).document_type === 'project-content')
         : medium === 'video'
         ? !['video', 'creative_video', 'ai_short_drama'].includes(String(m.category))
         : m.category !== medium)

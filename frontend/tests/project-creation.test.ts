@@ -414,10 +414,15 @@ test('a long human decision is never dropped or truncated to request a director 
   assert.equal(queries.length, 1)
 })
 
-for (const look of [false,true,'default']) for (const guide of [true,false]) for (const edit of [true, false]) test((look==='default'?'drama default portrait ':look?'drama appearance ':'drama frame ')+(guide?'with a guide ':'')+'binds the saved reference to ' + (edit ? 'image.edit' : 'image.create'), async () => {
+for (const [label, category, object] of [
+  ['drama frame', 'ai_short_drama', 'frame/E2/S1/SH003'],
+  ['drama appearance', 'ai_short_drama', 'look/E2/S1/SH003/coat'],
+  ['drama default portrait', 'ai_short_drama', 'look/coat/day'],
+  ['creative frame', 'creative_video', 'frame/SH003'],
+  ['legacy frame', 'video', 'frame/SH003'],
+]) for (const guide of [true,false]) for (const edit of [true, false]) test(label+' '+(guide?'with a guide ':'')+'binds the saved reference to ' + (edit ? 'image.edit' : 'image.create'), async () => {
   const { host, manifest, run, calls, opened } = setup('image')
-  const object = look==='default'?'look/coat/day':look?'look/E2/S1/SH003/coat':'frame/E2/S1/SH003'
-  manifest.category = 'ai_short_drama'
+  manifest.category = category
   manifest.domain_documents.push({ document_type:'project-content', file_id:projectId })
   manifest.files = [
     { file_id:projectId, path:'content.json', content_ref:{version_id:revisionId} },
@@ -427,7 +432,7 @@ for (const look of [false,true,'default']) for (const guide of [true,false]) for
     source: { value:revisionId, human:true }, prompt:{value:'改风灯', human:true},
     reference:{ value:revisionId, file_version:intentId, human:true },
   }
-  if(look){
+  if(object.startsWith('look/')){
     row.look_state={value:'day',human:true}
     row.look_version={value:'v1',human:true}
     for(const field of Object.values(row))field.version=revisionId
@@ -782,14 +787,16 @@ test('approved shooting verifies the latest shot, confirms submit pricing and re
   assert.equal(submits,1)
 })
 
-test('first storyboard generation requires a single saved empty base and matching document',async()=>{
+for (const category of ['ai_short_drama','creative_video','video']) test(category+' first storyboard generation requires a single saved empty base and matching document',async()=>{
   const {run,host,manifest}=setup('image')
-  const object='frame/E1/S1/SH01'
-  manifest.category='ai_short_drama'
+  const object=category==='ai_short_drama'?'frame/E1/S1/SH01':'frame/SH01'
+  manifest.category=category
   manifest.domain_documents=[{document_type:'project-content',file_id:projectId}]
   manifest.files=[{file_id:projectId,path:'content.json',content_ref:{version_id:revisionId}}]
   const human=value=>({human:true,value,version:revisionId})
   const row=manifest.extensions['studio.workbench'][object]={source:human(revisionId),prompt:human('风灯'),reference:human('')}
+  const other=category==='ai_short_drama'?'frame/SH01':'frame/E1/S1/SH01'
+  await assert.rejects(run({action:'catalog',object:other}))
   const [model]=await run({action:'catalog',object})
   const req={action:'submit',object,intentId,prompt:'风灯',path:model.path,model:model.model,revision:model.revision,aspectRatio:model.aspectRatios[0]}
   row.reference.version=intentId

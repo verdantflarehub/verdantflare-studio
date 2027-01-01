@@ -224,7 +224,22 @@ func testProjectVideoPlayback(t *testing.T, order string) {
 		t.Fatal(err)
 	}
 	sid := launch.DashboardSessionID
-	req := map[string]string{"mode": "download", "project_id": pid, "project_revision_id": g.revision, "project_video_run_id": run}
+	req := map[string]string{"mode": "metadata", "project_id": pid, "project_revision_id": g.revision, "project_video_run_id": run}
+	metadata, _ := json.Marshal(req)
+	probe, err := DecodeDashboardContent(strings.NewReader(string(metadata)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var info dashboardMediaReceipt
+	if out := f.service.ReadContent(ctx, "test-session", sid, probe, g); out.Status != 200 || json.Unmarshal(out.Data, &info) != nil ||
+		info.ArtifactID != "vfa1_"+g.version.VersionID || info.ContentPath != "" || g.transfers != 0 {
+		t.Fatal("metadata", out.Status)
+	}
+	probe.VideoTask = "vec-20261230102430-0002"
+	if out := f.service.ReadContent(ctx, "test-session", sid, probe, g); out.Status != 403 {
+		t.Fatal("unlinked metadata", out.Status)
+	}
+	req["mode"] = "download"
 	data, _ := json.Marshal(req)
 	in, err := DecodeDashboardContent(strings.NewReader(string(data)))
 	if err != nil {
