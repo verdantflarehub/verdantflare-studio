@@ -35,14 +35,15 @@ func (in DashboardContentInput) validVideoMedia() bool {
 }
 
 func (d *Dashboards) readVideoMedia(ctx context.Context, token, session string, in DashboardContentInput, g DashboardContentGateway) Result {
-	if !in.validVideoMedia() {
+	fromProject := in.Access.RevisionID != "" && in.VideoTask != "" && in.MediaID == "" && in.VideoRole == "" && in.Mode == "download"
+	if !fromProject && !in.validVideoMedia() {
 		return Error(400, "INVALID_CONTENT_REQUEST")
 	}
 	ctx, actor, launch, out := d.contentBegin(ctx, token, session)
 	if out.Status != 200 {
 		return out
 	}
-	if !videoRoleAllowed(launch.AppID, in.VideoRole) {
+	if (fromProject && launch.AppID != "project") || (!fromProject && !videoRoleAllowed(launch.AppID, in.VideoRole)) {
 		return contentFailure(403, out.RequestID)
 	}
 	reader, ok := g.(videoMediaReader)
@@ -50,6 +51,17 @@ func (d *Dashboards) readVideoMedia(ctx context.Context, token, session string, 
 		return contentFailure(503, out.RequestID)
 	}
 	p := project.Principal{OrganizationID: actor.OrganizationID, SubjectID: actor.UserID, RequestID: out.RequestID}
+	run := in.VideoTask
+	if fromProject {
+		in.VideoTask = projectVideoTask(ctx, g, p, in.Access, run)
+		if in.VideoTask == "" {
+			return contentFailure(403, out.RequestID)
+		}
+		in.MediaID = projectVideoResult(ctx, g, p, in.Access, in.VideoTask)
+		if in.MediaID == "" {
+			return contentFailure(403, out.RequestID)
+		}
+	}
 	v, status, err := reader.VideoMedia(ctx, p, in.Access.ProjectID, in.VideoTask, in.VideoRole, in.MediaID)
 	if err != nil || status != 200 {
 		return contentFailure(status, out.RequestID)
@@ -66,7 +78,7 @@ func (d *Dashboards) readVideoMedia(ctx context.Context, token, session string, 
 	}
 	receipt := dashboardMediaReceipt{Status: "hit", ArtifactID: in.MediaID, MIME: v.MIME, SHA256: v.SHA256, Size: v.Size}
 	if in.Mode == "download" {
-		handle, err := d.content.Add(dashboard.ContentHandle{Actor: actor, SessionID: session, Version: v, Access: in.Access, VideoTask: in.VideoTask, VideoRole: in.VideoRole, ExpiresAt: launch.ExpiresAt})
+		handle, err := d.content.Add(dashboard.ContentHandle{Actor: actor, SessionID: session, Version: v, Access: in.Access, VideoTask: run, VideoRole: in.VideoRole, ExpiresAt: launch.ExpiresAt})
 		if err != nil {
 			return dashboardError(err, out.RequestID)
 		}
@@ -74,4 +86,54 @@ func (d *Dashboards) readVideoMedia(ctx context.Context, token, session string, 
 	}
 	out.Data, _ = json.Marshal(receipt)
 	return out
+}
+
+// A project may contain the producer run before its output has been attached.
+// Check the fixed revision on both handle creation and download. No browser
+// supplied artifact or URL is used to resolve the output.
+func projectVideoTask(ctx context.Context, g DashboardContentGateway, p project.Principal, a project.Access, task string) string {
+	if g == nil || !project.ValidID(a.ProjectID) || !project.ValidID(a.RevisionID) || (!mcp.DashboardVideoTask(task) && !videoOrderID.MatchString(task)) {
+		return ""
+	}
+	raw, err := mediaCall(ctx, g, p, "project.open", map[string]any{"project_id": a.ProjectID, "revision_id": a.RevisionID}, a.ProjectID)
+	var opened struct {
+		Project  string `json:"project_id"`
+		Revision string `json:"revision_id"`
+		Manifest struct {
+			Runs []struct {
+				Service string `json:"service_id"`
+				Run     string `json:"run_id"`
+			} `json:"run_refs"`
+		} `json:"manifest"`
+	}
+	if err != nil || json.Unmarshal(raw, &opened) != nil || opened.Project != a.ProjectID || opened.Revision != a.RevisionID {
+		return ""
+	}
+	matches := 0
+	for _, r := range opened.Manifest.Runs {
+		if r.Service == "video" && r.Run == task {
+			matches++
+		}
+	}
+	if matches != 1 {
+		return ""
+	}
+	if videoOrderID.MatchString(task) {
+		output, ok := resolveVideoOrders(ctx, g, p, a.ProjectID)[task]
+		if !ok || !output.confirmed(ctx, g, p, a.ProjectID) {
+			return ""
+		}
+		return output.Task
+	}
+	return task
+}
+
+func projectVideoResult(ctx context.Context, g DashboardContentGateway, p project.Principal, a project.Access, task string) string {
+	raw, err := mediaCall(ctx, g, p, "video.result", map[string]any{"task_id": task}, a.ProjectID)
+	var result producerReceipt
+	if err != nil || json.Unmarshal(raw, &result) != nil || result.Project != a.ProjectID || result.Task != task || result.Status != "succeeded" ||
+		(result.Output != "" && result.Output != result.Artifact) || !strings.HasPrefix(result.Artifact, "vfa1_") || !project.ValidID(strings.TrimPrefix(result.Artifact, "vfa1_")) {
+		return ""
+	}
+	return result.Artifact
 }

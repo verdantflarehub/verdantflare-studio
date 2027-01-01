@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/verdantflarehub/verdantflare-studio/internal/dashboard"
+	"github.com/verdantflarehub/verdantflare-studio/internal/mcp"
 	"github.com/verdantflarehub/verdantflare-studio/internal/project"
 	"github.com/verdantflarehub/verdantflare-studio/internal/strictjson"
 )
@@ -49,6 +50,18 @@ func DecodeDashboardContent(body io.Reader) (DashboardContentInput, error) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil {
 		return in, dashboard.ErrDenied
+	}
+	if _, ok := fields["project_video_run_id"]; ok {
+		var req struct {
+			Mode     string `json:"mode"`
+			Run      string `json:"project_video_run_id"`
+			Project  string `json:"project_id"`
+			Revision string `json:"project_revision_id"`
+		}
+		if strictjson.Decode(bytes.NewReader(raw), 4096, &req) != nil || req.Mode != "download" || !project.ValidID(req.Project) || !project.ValidID(req.Revision) || (!mcp.DashboardVideoTask(req.Run) && !videoOrderID.MatchString(req.Run)) {
+			return in, dashboard.ErrDenied
+		}
+		return DashboardContentInput{Mode: req.Mode, VideoTask: req.Run, Access: project.Access{ProjectID: req.Project, RevisionID: req.Revision}}, nil
 	}
 	if _, ok := fields["video_task_id"]; ok {
 		var req struct {
@@ -342,7 +355,11 @@ func (d *Dashboards) DownloadContent(ctx context.Context, token, sessionID, hand
 	var status int
 	if launch.AppID == "video-mcp" || item.VideoTask != "" || item.VideoRole != "" {
 		reader, ok := gateway.(videoMediaReader)
-		if !ok || !videoRoleAllowed(launch.AppID,item.VideoRole) || item.VideoTask == "" {
+		projectVideo := launch.AppID == "project" && item.VideoRole == ""
+		if projectVideo {
+			item.VideoTask = projectVideoTask(ctx, gateway, p, a, item.VideoTask)
+		}
+		if !ok || (!projectVideo && !videoRoleAllowed(launch.AppID, item.VideoRole)) || item.VideoTask == "" {
 			return nil, contentFailure(403, result.RequestID)
 		}
 		resp, status, err = reader.DownloadVideoMedia(ctx, p, a.ProjectID, item.VideoTask, item.VideoRole, v)

@@ -236,7 +236,7 @@ export function createAppSDK(launch: DashboardLaunch, initial: AppContext, adapt
       if (gallery && !adapters.hasUserActivation()) fail('USER_ACTIVATION_REQUIRED')
       if(name==='project.creation'){
         if(launch.appId!=='project'||!body||typeof body!=='object'||Array.isArray(body))return fail('CAPABILITY_DENIED')
-        if((body.action==='submit'||body.action==='plan')&&!adapters.hasUserActivation())return fail('USER_ACTIVATION_REQUIRED')
+        if((body.action==='submit'||body.action==='shoot'||body.action==='plan')&&!adapters.hasUserActivation())return fail('USER_ACTIVATION_REQUIRED')
         return invoke(signal=>adapters.callCapability(name,body,signal),true,options?.signal,60_000)
       }
       if (name === 'image.creation' || name === 'video.creation' || name === 'speech.creation' || name === 'music.creation') {

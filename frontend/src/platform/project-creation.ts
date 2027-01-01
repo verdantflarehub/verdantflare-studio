@@ -2,6 +2,7 @@ import type { AppContext, Json } from '../app-dashboard/types'
 import { fields, record, type Row } from './creation-request.ts'
 import { readCreationCatalog } from './creation-catalog.ts'
 import { receipt, projectResult, validTask } from './creation-receipt.ts'
+import { creationBudget } from './creation-budget.ts'
 import { runCreation } from './creation-flow.ts'
 import { runMusicCreation } from './creation-music.ts'
 
@@ -43,6 +44,7 @@ function currentPrompt(category: string, row: Row) {
 }
 
 interface Host {
+  confirmShot?(message:string): boolean
   authorize(): Promise<void>
   list(): Promise<unknown[]>
   call(tool: string, args: Row, project?: string): Promise<unknown>
@@ -95,7 +97,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     typeof object !== 'string' ||
     !/^[A-Za-z0-9_-]{1,128}(\/[A-Za-z0-9_-]{1,128}){0,4}$/.test(object) ||
     (medium !== 'image' && medium !== 'video' && medium !== 'music') ||
-    !['plan', 'catalog', 'quote', 'submit', 'status', 'result', 'recover'].includes(String(input.action)) ||
+    !['shoot_info', 'shoot', 'shoot_status', 'plan', 'catalog', 'quote', 'submit', 'status', 'result', 'recover'].includes(String(input.action)) ||
     'reference' in input ||
     'references' in input ||
     ('inpaint' in input && (!frame || !['quote','submit'].includes(String(input.action)) || input.inpaint !== true || 'edit' in input)) ||
@@ -133,6 +135,11 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     return m
   }
   const manifest = await check()
+  if(input.action==='shoot_info' || input.action==='shoot' || input.action==='shoot_status'){
+    if(medium!=='video' || manifest.category!=='creative_video' || Object.keys(input).length!==1 ||
+       !/^shot\/[A-Za-z0-9_-]{1,64}$/.test(object))return denied()
+    return approvedShot(host,context,project,revisionId,object.slice(5),input.action)
+  }
   if (input.action === 'plan') {
     if (medium !== 'video' || Object.keys(input).length !== 1) return denied()
     const row = record(record(record(manifest.extensions)['studio.workbench'])[object])
@@ -186,7 +193,13 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
       const source = record(row.source)
       if (docs.length !== 1 || !doc || source.human !== true || !id.test(String(source.value)) ||
           source.value !== record(doc.content_ref).version_id || record(row.prompt).human !== true ||
-          (!look && !record(row.reference).value) || record(row.reference).human !== true) return denied()
+          record(row.reference).human !== true) return denied()
+      if (!look && !record(row.reference).value) {
+        const base = record(row.reference)
+        if (base.value !== '' || base.file_version || input.edit || input.inpaint ||
+            !id.test(String(source.version)) || base.version !== source.version ||
+            record(row.prompt).version !== source.version || (row.guide && record(row.guide).value)) return denied()
+      }
       if (look) {
         const ref=record(row.reference)
         if ((sharedLook && String(object).split('/')[2] !== record(row.look_state).value) ||
@@ -450,4 +463,60 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     return { status: 'quoted', projectId: project, revisionId, lines: row.lines, uncertain: row.uncertain } as Json
   }
   return JSON.parse(JSON.stringify(result)) as Json
+}
+
+// The approved project attempt is the only submit key. A lost response or
+// repeated click must query that attempt, never start a draft or a new order.
+async function approvedShot(host:Host,context:AppContext,project:string,revision:string,shot:string,action:'shoot_info'|'shoot'|'shoot_status'):Promise<Json>{
+  const scope=JSON.stringify([context.stationId,context.organizationId,context.userId,project,shot])
+  return host.lock('production:'+scope,async():Promise<Json>=>{
+    async function current(){
+      await host.authorize()
+      const r=record(await host.call('project.production_read',{project_id:project},project))
+      const state=record(r.production), spec=record(state.request), board=record(state.shot)
+      if(r.project_id!==project || r.revision!==revision || board.shot_id!==shot ||
+         board.schema_version!=='vf.shot.nature/1' || typeof state.attempt!=='string'||!id.test(state.attempt) ||
+         typeof state.input_digest!=='string' || !/^[a-f0-9]{64}$/.test(state.input_digest) ||
+         !state.approval || spec.project_id!==project || spec.route!=='h3-singularity' ||
+         spec.model!=='minimax-h3-ref2va' || spec.image_guidance!=='first_frame' ||
+         spec.duration_seconds!==(board.duration_seconds??6) || typeof spec.prompt!=='string')return denied()
+      return {state,spec,attempt:state.attempt,digest:state.input_digest}
+    }
+    const {state,spec,attempt,digest}=await current()
+    const key='project.shoot:'+scope
+    if(action==='shoot_info'){
+      if(!['approved','submitted'].includes(String(state.phase)))return denied()
+      return {model:String(spec.model), seconds:Number(spec.duration_seconds), prompt:String(spec.prompt),
+        pending:state.phase==='submitted' || host.storage.getItem(key)===attempt}
+    }
+    const base={project_id:project,attempt,input_digest:digest}
+    async function call(args:Row){
+      await host.authorize()
+      const r=record(await host.call('video.production_shoot',args,project))
+      if(r.attempt!==attempt || typeof r.status!=='string')return denied()
+      return r
+    }
+    if(action==='shoot_status' || state.phase!=='approved' || host.storage.getItem(key)===attempt){
+      const result=await call({...base,action:'status'})
+      if(result.status==='approved' && host.storage.getItem(key)===attempt) return {status:'check_original'}
+      return {status:String(result.status)}
+    }
+    const preview=await call({...base,action:'preflight'})
+    if(preview.status!=='validated' || preview.approved_digest!==digest || preview.prompt!==spec.prompt ||
+       typeof preview.input_digest!=='string' || !/^sha256:[0-9a-f]{64}$/.test(preview.input_digest))return denied()
+    const args={...base,action:'submit',preflight_digest:preview.input_digest}
+    const tool='video.production_shoot'
+    await host.authorize()
+    const quote=creationBudget(await host.call('video.budget',{tool,arguments:args},project),
+      tool,{count:1,action:'submit',route:spec.route},['video-engine-cluster','h3-singularity'])
+    if(!host.confirmShot?.([shot+' · '+spec.model+' · '+spec.duration_seconds+' 秒',spec.prompt,...quote.lines,
+      quote.uncertain?'存在未知费用，确认按已审核稿拍摄？':'确认按已审核稿拍摄？'].join('\n')))return {status:'cancelled'}
+    const latest=await current()
+    if(latest.attempt!==attempt || latest.digest!==digest || latest.state.phase!=='approved')return denied()
+    await host.authorize()
+    host.storage.setItem(key,attempt)
+    const result=record(await host.call(tool,args,project))
+    if(result.attempt!==attempt || typeof result.status!=='string')return denied()
+    return {status:result.status}
+  })
 }

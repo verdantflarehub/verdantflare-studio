@@ -194,7 +194,7 @@ for (const medium of ['video', 'image', 'music'])
         assert.equal(args.arguments.idempotency_key,undefined)
         assert.equal(args.arguments.request_id,undefined)
         return {tool:args.tool, status:'free', items:[], reason:null, points:null, estimated_at:'2026-12-29T00:00:00Z',
-          basis:{ ...args.arguments, count:1, reference_count:0, action:'generate', version_count:1 }}
+          basis:{ ...Object.fromEntries(Object.entries(args.arguments).filter(([key])=>['engine','model','route','duration_seconds','max_duration_seconds','mode','aspect_ratio','resolution','quality_profile','speed'].includes(key))), count:1, reference_count:0, action:'generate', version_count:1 }}
       }
       const preview = await run({...submit,action:'quote'})
       assert.deepEqual(preview,{status:'quoted',projectId,revisionId,lines:['本次免费'],uncertain:false})
@@ -737,3 +737,71 @@ for (const medium of ['image', 'video']) {
     assert.deepEqual(pages, [])
   })
 }
+
+test('approved shooting verifies the latest shot, confirms submit pricing and recovers a lost reply on the same attempt',async()=>{
+  const {run,host,opened}=setup('video')
+  const object='shot/S03', digest='a'.repeat(64), preflight='sha256:'+'b'.repeat(64)
+  let accepted=false, submits=0, cancel=true, change=false
+  const production={shot:{shot_id:'S03',schema_version:'vf.shot.nature/1'},attempt:intentId,approval:'已核对',
+    phase:'approved',input_digest:digest,request:{project_id:projectId,prompt:'保持机位',duration_seconds:6,
+      route:'h3-singularity',model:'minimax-h3-ref2va',image_guidance:'first_frame'}}
+  opened.production_phase='approved'
+  host.confirmShot=msg=>{
+    assert.match(msg,/保持机位/)
+    if(change)production.input_digest='c'.repeat(64)
+    return !cancel
+  }
+  host.call=async(name,args)=>{
+    if(name==='project.open')return opened
+    if(name==='project.production_read')return {project_id:projectId,revision:revisionId,production}
+    if(name==='video.budget'){
+      assert.equal(args.arguments.action,'submit')
+      return {tool:args.tool,basis:{count:1,action:'submit',route:'h3-singularity'},status:'free',
+        items:[],points:null,reason:null,estimated_at:'2027-01-01T00:00:00Z'}
+    }
+    assert.equal(name,'video.production_shoot')
+    assert.equal(args.input_digest,digest)
+    assert.equal(args.attempt,intentId)
+    if(args.action==='preflight')return {attempt:intentId,status:'validated',approved_digest:digest,input_digest:preflight,prompt:'保持机位'}
+    if(args.action==='status')return {attempt:intentId,status:accepted?'accepted':'approved'}
+    assert.equal(args.preflight_digest,preflight)
+    submits++;accepted=true;throw Error('lost')
+  }
+  assert.deepEqual(await run({action:'shoot_info',object}),{model:'minimax-h3-ref2va',seconds:6,prompt:'保持机位',pending:false})
+  await assert.rejects(run({action:'shoot_info',object:'shot/S04'}))
+  await assert.rejects(run({action:'shoot',object:'shot/S04'}))
+  await assert.rejects(run({action:'shoot',object,prompt:'替换已审稿'}))
+  assert.equal((await run({action:'shoot',object})).status,'cancelled')
+  cancel=false;change=true
+  await assert.rejects(run({action:'shoot',object}))
+  assert.equal(submits,0)
+  change=false;production.input_digest=digest
+  await assert.rejects(run({action:'shoot',object}),/lost/)
+  assert.equal((await run({action:'shoot_info',object})).pending,true)
+  assert.equal((await run({action:'shoot',object})).status,'accepted')
+  assert.equal(submits,1)
+})
+
+test('first storyboard generation requires a single saved empty base and matching document',async()=>{
+  const {run,host,manifest}=setup('image')
+  const object='frame/E1/S1/SH01'
+  manifest.category='ai_short_drama'
+  manifest.domain_documents=[{document_type:'project-content',file_id:projectId}]
+  manifest.files=[{file_id:projectId,path:'content.json',content_ref:{version_id:revisionId}}]
+  const human=value=>({human:true,value,version:revisionId})
+  const row=manifest.extensions['studio.workbench'][object]={source:human(revisionId),prompt:human('风灯'),reference:human('')}
+  const [model]=await run({action:'catalog',object})
+  const req={action:'submit',object,intentId,prompt:'风灯',path:model.path,model:model.model,revision:model.revision,aspectRatio:model.aspectRatios[0]}
+  row.reference.version=intentId
+  assert.equal((await run(req)).status,'not_sent')
+  row.reference.version=revisionId
+  assert.equal((await run({...req,edit:true})).status,'not_sent')
+  const call=host.call
+  let sent=false
+  host.call=async(name,args,...rest)=>{
+    if(name==='image.create'){sent=true;assert.equal(args.source_artifact_id,undefined)}
+    return call(name,args,...rest)
+  }
+  await run(req)
+  assert.ok(sent)
+})

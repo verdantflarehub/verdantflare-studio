@@ -443,3 +443,17 @@ test('video history preview includes the exact zero-based reference position', a
   })
   await client.referencePreview(sessionId,installationId,task,fixed,sha,new AbortController().signal,0)
 })
+
+test('project task playback requires an MP4 receipt bound to this dashboard session',async()=>{
+  const input={mode:'download',project_video_run_id:'vec-20261201000000-0012',project_id:installationId,project_revision_id:installationId}
+  const receipt={status:'hit',artifact_id:'vfa1_'+installationId,size:35,mime:'video/mp4',sha256:'a'.repeat(64),
+    content_path:'/studio/dashboards/'+sessionId+'/content/'+sessionId}
+  let response=receipt
+  const client=createDashboardWebClient('https://studio.invalid',async()=>json(response))
+  const read=()=>client.capability(sessionId,'artifact.read',input)
+  assert.deepEqual(await read(),receipt)
+  for(const change of [{mime:'image/png'},{sha256:''},{content_path:receipt.content_path.replace(sessionId,installationId)},{size:0}]){
+    response={...receipt,...change}
+    await assert.rejects(read(),{code:'INVALID_CONTENT_RESPONSE'})
+  }
+})

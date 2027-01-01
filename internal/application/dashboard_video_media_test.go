@@ -168,3 +168,86 @@ func TestVideoDashboardContent(t *testing.T) {
 		t.Fatal("comfy revoked", got.Status)
 	}
 }
+
+type shotFilmStub struct {
+	order string
+	*videoStub
+	revision string
+	linked   bool
+}
+
+func (g *shotFilmStub) CallVerified(_ context.Context, name string, args map[string]any, p project.Principal, scope string) (any, int, error) {
+	pid, task := g.version.Source.ProjectID, g.version.Source.RunID
+	var data any
+	run := task
+	if g.order != "" {
+		run = g.order
+	}
+	output := videoOrderOutput{Order: g.order, Task: task, Slot: "0", Generation: "completed", Collection: "stored", Integrity: "passed", Delivery: "validated"}
+	if scope == pid && name == "project.open" && args["project_id"] == pid && args["revision_id"] == g.revision && g.linked {
+		data = map[string]any{"project_id": pid, "revision_id": g.revision, "manifest": map[string]any{"run_refs": []any{map[string]any{"service_id": "video", "run_id": run}}}}
+	} else if scope == pid && name == "video.list" && g.order != "" {
+		data = map[string]any{"orders": []any{map[string]any{"order_id": run, "output_count": 1, "outputs": []any{output}}}, "total": 1, "limit": 50, "offset": 0}
+	} else if name == "video.status" && args["task_id"] == task {
+		data = map[string]any{"order_id": run, "order": output, "status": "succeeded", "task_id": task, "project_id": pid}
+	} else if scope == pid && name == "video.result" && args["task_id"] == task && args["execution_proof_only"] == true {
+		data = map[string]any{"execution_proof": map[string]any{"order_id": run, "task_id": task, "status": "succeeded", "sha256": strings.Repeat("a", 64)}}
+	} else if scope == pid && name == "video.result" && args["task_id"] == task {
+		data = map[string]any{"project_id": pid, "task_id": task, "artifact_id": "vfa1_" + g.version.VersionID, "status": "succeeded"}
+	} else {
+		return nil, 403, project.ErrForbidden
+	}
+	return map[string]any{"structuredContent": data}, 200, nil
+}
+
+func TestProjectVideoPlayback(t *testing.T) {
+	t.Run("direct", func(t *testing.T) { testProjectVideoPlayback(t, "") })
+	t.Run("stored order", func(t *testing.T) { testProjectVideoPlayback(t, "video_order_"+strings.Repeat("a", 32)) })
+}
+func testProjectVideoPlayback(t *testing.T, order string) {
+	f, _, source, stub := contentFixture(t)
+	pid := stub.input.Access.ProjectID
+	task := "vec-20261230102430-0001"
+	run := task
+	if order != "" {
+		task = "video_task_" + strings.Repeat("b", 32)
+		run = order
+	}
+	stub.version.Source = project.Source{Kind: "task_output", ServiceID: "video", RunID: task, ProjectID: pid}
+	stub.version.MIME = "video/mp4"
+	g := &shotFilmStub{order, &videoStub{contentGatewayStub: stub}, stub.input.Access.RevisionID, true}
+	source.binding.AppID = "project"
+	source.binding.Declaration.AppID = "project"
+	ctx, actor, _ := f.service.begin(t.Context(), "test-session")
+	launch, err := f.service.resolver.Open(ctx, actor, f.installation.InstallationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := launch.DashboardSessionID
+	req := map[string]string{"mode": "download", "project_id": pid, "project_revision_id": g.revision, "project_video_run_id": run}
+	data, _ := json.Marshal(req)
+	in, err := DecodeDashboardContent(strings.NewReader(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := in
+	bad.VideoTask = "vec-20261230102430-0002"
+	if out := f.service.ReadContent(ctx, "test-session", sid, bad, g); out.Status != 403 {
+		t.Fatal("unlinked", out.Status)
+	}
+	out := f.service.ReadContent(ctx, "test-session", sid, in, g)
+	var receipt dashboardMediaReceipt
+	if out.Status != 200 || json.Unmarshal(out.Data, &receipt) != nil || receipt.ArtifactID != "vfa1_"+g.version.VersionID || g.transfers != 0 {
+		t.Fatal("descriptor", out.Status)
+	}
+	key := strings.TrimPrefix(receipt.ContentPath, "/studio/dashboards/"+sid+"/content/")
+	r, got := f.service.DownloadContent(ctx, "test-session", sid, key, g)
+	if got.Status != 200 || g.transfers != 1 {
+		t.Fatal("playback", got.Status)
+	}
+	r.Body.Close()
+	g.linked = false
+	if _, got = f.service.DownloadContent(ctx, "test-session", sid, key, g); got.Status == 200 || g.transfers != 1 {
+		t.Fatal("revoked")
+	}
+}

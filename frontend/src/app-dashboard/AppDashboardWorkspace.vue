@@ -222,6 +222,7 @@ function createDashboardBinding(opened: OpenedDashboard) {
       if(name==='project.creation'){
         if(new URLSearchParams(location.search).get('host')==='desktop') throw Error('WEB_REQUIRED')
         return projectCreation(input,opened.context,{
+          confirmShot:message=>window.confirm(message),
           authorize:()=>authorizeCapability(name,signal), list:listWebMCPTools, uuid:uuidv7,
           call:(tool,args,project)=>callTool(tool,args,project,signal),storage:localStorage,
           async lock<T>(key:string,run:()=>Promise<T>):Promise<T>{return navigator.locks.request(key,async()=>run())}

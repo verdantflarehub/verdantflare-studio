@@ -308,7 +308,7 @@ test('Project workbench requires its installation grant and a user action to sub
   for (const session of [noGrant, other]) {
     await assert.rejects(session.sdk.capabilities.call(name, { action: 'catalog' }), { code: 'CAPABILITY_DENIED' })
   }
-  for (const action of ['plan', 'submit']) {
+  for (const action of ['plan', 'submit', 'shoot']) {
     await assert.rejects(project.sdk.capabilities.call(name, { action }), { code: 'USER_ACTIVATION_REQUIRED' })
   }
   assert.deepEqual(calls, [])

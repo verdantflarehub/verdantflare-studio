@@ -291,7 +291,8 @@ export function createDashboardWebClient(
       // Bind the receipt to the request before yielding to the network.
       const request = input && typeof input === 'object' && !Array.isArray(input) ? input : undefined
       const media = name === 'artifact.write' && request?.mode === 'prepare_media' ? mediaDeclaration(request) : undefined
-      const fixedRead = name === 'artifact.read' && request && Object.hasOwn(request, 'artifact_id')
+      const projectVideo = name === 'artifact.read' && request && Object.hasOwn(request,'project_video_run_id')
+      const fixedRead = projectVideo || (name === 'artifact.read' && request && Object.hasOwn(request, 'artifact_id'))
       const fixed = request?.artifact_id
       const download = request?.mode === 'download'
       const requested = request?.representation
@@ -307,8 +308,8 @@ export function createDashboardWebClient(
       if (fixedRead) {
         const fields = download ? 'artifact_id,content_path,mime,sha256,size,status' : 'artifact_id,mime,sha256,size,status'
         if (Object.keys(value).sort().join(',') !== fields || value.status !== 'hit'
-          || typeof fixed !== 'string' || !fixed.startsWith('vfa1_') || !uuid.test(fixed.slice(5)) || fixed[19] !== '7'
-          || value.artifact_id !== fixed || typeof value.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.sha256)
+          || typeof value.artifact_id !== 'string' || !value.artifact_id.startsWith('vfa1_') || !uuid.test(value.artifact_id.slice(5)) || value.artifact_id[19] !== '7'
+          || (projectVideo ? !download || value.mime !== 'video/mp4' : value.artifact_id !== fixed) || typeof value.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.sha256)
           || typeof value.size !== 'number' || !Number.isSafeInteger(value.size) || value.size <= 0
           || typeof value.mime !== 'string' || !value.mime) return failure('INVALID_CONTENT_RESPONSE')
       }
