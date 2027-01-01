@@ -867,3 +867,62 @@ test('review only confirms the current preview and can replay a lost approval wi
   assert.deepEqual(await review(),{status:'reviewed'})
   assert.deepEqual(approvals,[intentId,intentId])
 })
+
+for (const [category, object] of [['creative_video','shot/S2'], ['ai_short_drama','shot/E1/C1/S2'], ['video','board/S2']]) {
+  test(category + ' binds personal video to one confirmed frame, rechecks at dispatch and resumes only the original', async () => {
+    const { run, calls, opened, manifest, host } = setup('video')
+    manifest.category = category
+    manifest.domain_documents.push({document_type:'project-content',file_id:revisionId})
+    const frame = object.replace(/^[^/]+\//, 'frame/')
+    const board = manifest.extensions['studio.workbench']
+    board[object] = {prompt:{human:true,value:'提灯走近'}}
+    board[frame] = {adopted:{human:true,value:projectId,version:revisionId,file_version:intentId}}
+    manifest.files = [{path:'frame.png',file_id:projectId,content_ref:{version_id:intentId}}]
+    const call = host.call
+    let changed = false
+    host.call = async (tool, args, scope) => {
+      if (tool === 'project.open' && args.shot_object) assert.equal(args.shot_object,object)
+      if (tool === 'video.budget') {
+        const {route,model,mode,duration_seconds,aspect_ratio,references} = args.arguments
+        assert.equal(references.images[0].artifact_id,'vfa1_'+intentId)
+        return {tool:args.tool,status:'free',items:[],reason:null,points:null,estimated_at:'2026-12-29T00:00:00Z',
+          basis:{route,model,mode,duration_seconds,aspect_ratio,count:1,reference_count:1}}
+      }
+      const reply = await call(tool,args,scope)
+      if (tool === 'video.capabilities') reply.routes[0].modes.push('image_to_video','reference_to_video')
+      if (tool === 'video.preflight' && changed) delete opened.independent_shots
+      if (tool === 'video.create' || tool === 'video.preflight') {
+        assert.equal(args.mode,'image_to_video')
+        assert.deepEqual(args.references.images,[{artifact_id:'vfa1_'+intentId,purpose:'first_frame'}])
+      }
+      return reply
+    }
+    const catalog = () => run({action:'catalog',object})
+    opened.independent_shots = {'shot/other':intentId}
+    assert.equal((await catalog()).status,'needs_review')
+    opened.independent_shots = {[object]:intentId}
+    const models = await catalog()
+    assert.deepEqual(models.map(m=>m.mode),['image_to_video','reference_to_video'])
+    const {model,path,revision} = models[0]
+    const args = {object,action:'submit',intentId,prompt:'提灯走近',model,path,revision,aspectRatio:'16:9',durationSeconds:6}
+    assert.equal((await run({...args,action:'quote'})).status,'quoted')
+    opened.production_phase = 'approved'
+    assert.equal((await run(args)).status,'not_sent')
+    delete opened.production_phase
+    board[frame].adopted.file_version=revisionId
+    assert.equal((await run(args)).status,'not_sent')
+    board[frame].adopted.file_version=intentId
+    assert.equal((await run({...args,object:'draft/x'})).status,'not_sent')
+    changed = true
+    assert.equal((await run(args)).status,'not_sent')
+    assert.ok(calls.includes('video.preflight'))
+    assert.ok(!calls.includes('video.create'))
+    changed = false
+    opened.independent_shots = {[object]:intentId}
+    const retry = {...args,intentId:revisionId}
+    assert.equal((await run(retry)).status,'running')
+    delete opened.independent_shots
+    assert.equal((await run({object,action:'status',intentId:revisionId})).status,'running')
+    assert.equal(calls.filter(v=>v==='video.create').length,1)
+  })
+}

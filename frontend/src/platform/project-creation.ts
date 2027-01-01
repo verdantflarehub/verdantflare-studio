@@ -107,9 +107,11 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     return denied()
   const project = projectId
   const draft = input.action === 'submit' || input.action === 'quote'
+  const shot = medium === 'video' && /^(shot|board)\//.test(object) && (draft || input.action === 'catalog') ? object : ''
+  let shotVersion: string | undefined
   async function check() {
     await host.authorize()
-    const current = record(await host.call('project.open', { project_id: project }, project))
+    const current = record(await host.call('project.open', { project_id: project, ...(shot ? { shot_object: shot } : {}) }, project))
     const m = record(current.manifest)
     if (
       current.project_id !== project ||
@@ -126,7 +128,23 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
         : m.category !== medium)
     )
       return denied()
-    // An existing production document uses its own reviewed shot workflow.
+    // Only Project can confirm the absence of a prior director handoff.
+    // Revalidate the adopted frame on every read, including right before create.
+    if (shot) {
+      if (current.revision_id !== revisionId || current.production_phase ||
+          !m.domain_documents.some(d => record(d).document_type === 'project-content')) return denied()
+      const confirmed = record(current.independent_shots ?? {})[shot]
+      if (!confirmed && input.action === 'catalog') return m
+      const board = record(record(m.extensions)['studio.workbench'])
+      const pin = record(record(board[shot.replace(/^[^/]+\//, 'frame/')]).adopted)
+      const file = Array.isArray(m.files) && m.files.map(record).find(f => f.file_id === pin.value)
+      if (typeof confirmed !== 'string' || !id.test(confirmed) || (shotVersion && confirmed !== shotVersion) ||
+          pin.human !== true || !id.test(String(pin.version)) || pin.file_version !== confirmed ||
+          !file || typeof file.path !== 'string' || file.path.startsWith('workbench/mask/') ||
+          !/[.](png|jpe?g|webp)$/i.test(file.path) || record(file.content_ref).version_id !== confirmed) return denied()
+      shotVersion = confirmed
+      return m
+    }
     if (
       draft &&
       medium === 'video' &&
@@ -138,6 +156,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     return m
   }
   const manifest = await check()
+  if (shot && input.action === 'catalog' && !shotVersion) return { status: 'needs_review' }
   if(input.action==='shoot_info' || input.action==='shoot_approve' || input.action==='shoot' || input.action==='shoot_status'){
     if(medium!=='video' || manifest.category!=='creative_video' || Object.keys(input).length!==1 ||
        !/^shot\/[A-Za-z0-9_-]{1,64}$/.test(object))return denied()
@@ -241,6 +260,10 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
           record(file.content_ref).version_id !== mask.file_version) return denied()
       maskVersion=mask.file_version
     }
+    if (shot) {
+      if (record(row.prompt).human !== true || !shotVersion) return denied()
+      referenceVersion = shotVersion
+    }
     if (row.reference) {
       const reference = record(row.reference)
       if (reference.value) {
@@ -252,7 +275,8 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
           !/[.](png|jpe?g|webp)$/i.test(file.path) ||
           typeof version !== 'string' ||
           !id.test(version) ||
-          version !== reference.file_version
+          version !== reference.file_version ||
+          (shot && (version !== shotVersion || reference.value !== record(record(board[shot.replace(/^[^/]+\//, 'frame/')]).adopted).value))
         )
           return denied()
         referenceVersion = version
@@ -425,7 +449,11 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
         call,
         project: { id: project, object, referenceVersion, guideVersion, maskVersion },
         pick: async () => denied(),
-        catalog: (kind) => readCreationCatalog(kind, list, call, true, true),
+        catalog: async (kind) => {
+          const models = await readCreationCatalog(kind, list, call, true, true)
+          return shot ? models.filter(m => m.referenceCount === 1 &&
+            (m.mode === 'image_to_video' || m.mode === 'reference_to_video')) : models
+        },
       })
     } catch (error) {
       if (draft || !(error instanceof Error) || error.message !== 'NO_CREATION_RECEIPT') throw error
