@@ -747,8 +747,10 @@ test('approved shooting verifies the latest shot, confirms submit pricing and re
   const {run,host,opened}=setup('video')
   const object='shot/S03', digest='a'.repeat(64), preflight='sha256:'+'b'.repeat(64)
   let accepted=false, submits=0, cancel=true, change=false
-  const production={shot:{shot_id:'S03',schema_version:'vf.shot.nature/1'},attempt:intentId,approval:'已核对',
-    phase:'approved',input_digest:digest,request:{project_id:projectId,prompt:'保持机位',duration_seconds:6,
+  const frame='vfa1_'+revisionId
+  opened.manifest.files=[{file_id:projectId,path:'Production/S03/'+intentId+'/start.png',content_ref:{version_id:revisionId}}]
+  const production={draft_id:intentId,shot:{shot_id:'S03',schema_version:'vf.shot.nature/1',frame:{artifact_id:frame}},attempt:intentId,approval:'已核对',
+    phase:'approved',input_digest:digest,request:{project_id:projectId,prompt:'保持机位',duration_seconds:6,references:{images:[{artifact_id:frame,purpose:'first frame'}]},
       route:'h3-singularity',model:'minimax-h3-ref2va',image_guidance:'first_frame'}}
   opened.production_phase='approved'
   host.confirmShot=msg=>{
@@ -767,13 +769,20 @@ test('approved shooting verifies the latest shot, confirms submit pricing and re
     assert.equal(name,'video.production_shoot')
     assert.equal(args.input_digest,digest)
     assert.equal(args.attempt,intentId)
-    if(args.action==='preflight')return {attempt:intentId,status:'validated',approved_digest:digest,input_digest:preflight,prompt:'保持机位'}
+    if(args.action==='preflight')return {attempt:intentId,status:'validated',approved_digest:digest,input_digest:preflight,prompt:'保持机位',reference_mapping:[{tag:'<Picture 1>',artifact_id:frame}]}
     if(args.action==='status')return {attempt:intentId,status:accepted?'accepted':'approved'}
     assert.equal(args.preflight_digest,preflight)
     submits++;accepted=true;throw Error('lost')
   }
-  assert.deepEqual(await run({action:'shoot_info',object}),{model:'minimax-h3-ref2va',seconds:6,prompt:'保持机位',pending:false})
-  await assert.rejects(run({action:'shoot_info',object:'shot/S04'}))
+  assert.deepEqual(await run({action:'shoot_info',object}),{model:'minimax-h3-ref2va',seconds:6,prompt:'保持机位',pending:false,status:'approved',frameFile:projectId,frameVersion:revisionId})
+  assert.deepEqual(await run({action:'shoot_info',object:'shot/S04'}),{status:'other_shot'})
+  accepted=true
+  assert.equal((await run({action:'shoot_info',object})).pending,true)
+  accepted=false
+  opened.manifest.files[0].content_ref.version_id=intentId
+  await assert.rejects(run({action:'shoot',object}))
+  opened.manifest.files[0].content_ref.version_id=revisionId
+  await assert.rejects(run({action:'shoot_approve',object}))
   await assert.rejects(run({action:'shoot',object:'shot/S04'}))
   await assert.rejects(run({action:'shoot',object,prompt:'替换已审稿'}))
   assert.equal((await run({action:'shoot',object})).status,'cancelled')
@@ -811,4 +820,50 @@ for (const category of ['ai_short_drama','creative_video','video']) test(categor
   }
   await run(req)
   assert.ok(sent)
+})
+
+
+test('review only confirms the current preview and can replay a lost approval without starting a video',async()=>{
+  const {run,host,opened}=setup('video')
+  const object='shot/S03', digest='d'.repeat(64), frame='vfa1_'+revisionId
+  opened.production_phase='preview'
+  opened.manifest.files=[{file_id:projectId,path:'Production/S03/'+projectId+'/start.png',content_ref:{version_id:revisionId}}]
+  const production={phase:'preview',draft_id:projectId,input_digest:digest,
+    shot:{shot_id:'S03',schema_version:'vf.shot.nature/1',frame:{artifact_id:frame}},
+    request:{project_id:projectId,prompt:'保留水纹',duration_seconds:6,route:'h3-singularity',model:'minimax-h3-ref2va',
+      image_guidance:'first_frame',references:{images:[{artifact_id:frame,purpose:'first frame'}]}}}
+  const approvals=[]
+  let decision='cancel'
+  host.confirmShot=msg=>{
+    assert.match(msg,/保留水纹/)
+    assert.match(msg,/不会开始拍摄/)
+    if(decision==='changed') production.input_digest='b'.repeat(64)
+    return decision!=='cancel'
+  }
+  host.call=async(name,args)=>{
+    if(name==='project.open')return opened
+    if(name==='project.production_read')return {project_id:projectId,revision:revisionId,production}
+    assert.equal(name,'project.production_apply')
+    assert.equal(args.action,'approve')
+    assert.equal(args.expected_revision_id,revisionId)
+    assert.equal(args.input_digest,digest)
+    approvals.push(args.operation_id)
+    if(approvals.length===1)throw Error('lost')
+    return {project_id:projectId,revision:intentId,production:{...production,phase:'approved',attempt:args.operation_id}}
+  }
+  const review=()=>run({action:'shoot_approve',object})
+  assert.equal((await run({action:'shoot_info',object})).status,'preview')
+  await assert.rejects(run({action:'shoot',object}))
+  await assert.rejects(run({action:'shoot_approve',object,input_digest:digest}))
+  await assert.rejects(run({action:'shoot_approve',object:'shot/S04'}))
+  assert.deepEqual(await review(),{status:'cancelled'})
+  decision='changed'
+  await assert.rejects(review())
+  assert.equal(approvals.length,0)
+  production.input_digest=digest
+  decision='approve'
+  await assert.rejects(review(),/lost/)
+  host.uuid=()=>{throw Error('must reuse the approval')}
+  assert.deepEqual(await review(),{status:'reviewed'})
+  assert.deepEqual(approvals,[intentId,intentId])
 })
