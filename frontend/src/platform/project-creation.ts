@@ -57,6 +57,35 @@ const denied = (): never => {
   throw Error('PROJECT_CREATION_DENIED')
 }
 
+// Project resolves the ordered images and all saved per-shot instructions.
+// The Dashboard cannot supply its own list or drop a reference to fit a route.
+function readRange(data:unknown, m:Row, object:string) {
+  const { shot_keys:keys, images, prompt, seconds, versions, object:key }=record(data)
+  const [,ep,scene,first,last]=object.split('/')
+  const work=record(record(m.extensions)['studio.workbench'])
+  const row=record(work[object])
+  if (m.category!=='ai_short_drama' || key!==object || !Array.isArray(keys) || keys.length<2 ||
+      keys[0]!==first || keys.at(-1)!==last || new Set(keys).size!==keys.length ||
+      record(row.order).human!==true || record(row.order).value!==JSON.stringify(keys) ||
+      record(row.requirement).human!==true || typeof prompt!=='string' || !prompt.trim() ||
+      typeof seconds!=='number' || !Number.isSafeInteger(seconds) || seconds<=0 ||
+      typeof versions!=='string' || !/^[a-f0-9]{64}$/.test(versions) ||
+      !Array.isArray(images) || !images.length || new Set(images).size!==images.length ||
+      !Array.isArray(m.files)) return denied()
+  const files=m.files.map(record)
+  for (const version of images) {
+    if (typeof version!=='string' || !id.test(version) || !files.some(f=>record(f.content_ref).version_id===version &&
+        typeof f.path==='string' && !f.path.startsWith('workbench/mask/') && /[.](png|webp|jpe?g)$/i.test(f.path))) return denied()
+  }
+  for (const shot of keys) {
+    if (typeof shot!=='string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(shot)) return denied()
+    const pin=record(record(work[['frame',ep,scene,shot].join('/')]).adopted)
+    if (pin.human!==true || !images.includes(pin.file_version) ||
+        !files.some(f=>f.file_id===pin.value && record(f.content_ref).version_id===pin.file_version)) return denied()
+  }
+  return {prompt,seconds,versions,images:images as string[]}
+}
+
 // The app selects an object and an action. Only the host chooses MCP tools,
 // project scope, preflight checks and the task's idempotency key.
 export async function projectCreation(value: Json, context: AppContext, host: Host): Promise<Json> {
@@ -108,10 +137,13 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
   const project = projectId
   const draft = input.action === 'submit' || input.action === 'quote'
   const shot = medium === 'video' && /^(shot|board)\//.test(object) && (draft || input.action === 'catalog') ? object : ''
+  const range = medium==='video' && /^range(\/[A-Za-z0-9_-]{1,128}){4}$/.test(object) &&
+    (draft || input.action==='catalog') ? object : ''
+  let spec: ReturnType<typeof readRange> | undefined
   let shotVersion: string | undefined
   async function check() {
     await host.authorize()
-    const current = record(await host.call('project.open', { project_id: project, ...(shot ? { shot_object: shot } : {}) }, project))
+    const current = record(await host.call('project.open', { project_id: project, ...(shot || range ? { shot_object: shot || range } : {}) }, project))
     const m = record(current.manifest)
     if (
       current.project_id !== project ||
@@ -128,6 +160,15 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
         : m.category !== medium)
     )
       return denied()
+    if (range) {
+      if (current.revision_id!==revisionId || current.production_phase || m.category!=='ai_short_drama' ||
+          !m.domain_documents.some(d=>record(d).document_type==='project-content')) return denied()
+      if (!current.independent_range && input.action==='catalog') return m
+      const next=readRange(current.independent_range,m,range)
+      if (spec && JSON.stringify(spec)!==JSON.stringify(next)) return denied()
+      spec=next
+      return m
+    }
     // Only Project can confirm the absence of a prior director handoff.
     // Revalidate the adopted frame on every read, including right before create.
     if (shot) {
@@ -156,7 +197,7 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     return m
   }
   const manifest = await check()
-  if (shot && input.action === 'catalog' && !shotVersion) return { status: 'needs_review' }
+  if ((shot && !shotVersion || range && !spec) && input.action === 'catalog') return { status: 'needs_review' }
   if(input.action==='shoot_info' || input.action==='shoot_approve' || input.action==='shoot' || input.action==='shoot_status'){
     if(medium!=='video' || manifest.category!=='creative_video' || Object.keys(input).length!==1 ||
        !/^shot\/[A-Za-z0-9_-]{1,64}$/.test(object))return denied()
@@ -233,7 +274,11 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
             typeof ref.value !== 'string') return denied()
       }
     }
-    const prompt = frame ? record(row.prompt).value : currentPrompt(String(manifest.category), row)
+    const prompt = spec ? spec.prompt : frame ? record(row.prompt).value : currentPrompt(String(manifest.category), row)
+    if (range) {
+      if (!spec || input.durationSeconds!==spec.seconds || row.reference) return denied()
+      referenceVersion=spec.images[0]
+    }
     if ((medium === 'music' ? input.style : input.prompt) !== prompt) return denied()
     if (medium === 'music' && input.lyrics !== record(row.lyrics).value) return denied()
     if (frame && row.guide) {
@@ -447,10 +492,16 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
         context,
         space,
         call,
-        project: { id: project, object, referenceVersion, guideVersion, maskVersion },
+        project: { id: project, object, referenceVersion, rangeImages: spec?.images, guideVersion, maskVersion },
         pick: async () => denied(),
         catalog: async (kind) => {
-          const models = await readCreationCatalog(kind, list, call, true, true)
+          const models = await readCreationCatalog(kind, list, call, true, true, spec?.images.length)
+          if (spec) {
+            const {seconds}=spec
+            return models.filter(m=>m.channel && m.mode==='reference_to_video' && m.acceptsUpload &&
+              !m.personalBlockers.length && m.seconds && m.seconds.minimum<=seconds && seconds<=m.seconds.maximum &&
+              (!m.durations || m.durations.includes(seconds)))
+          }
           return shot ? models.filter(m => m.referenceCount === 1 &&
             (m.mode === 'image_to_video' || m.mode === 'reference_to_video')) : models
         },
@@ -492,6 +543,10 @@ async function execute(value: Json, context: AppContext, host: Host, dispatch: (
     const row = record(result)
     if (row.status !== 'quoted' || (medium === 'music' ? row.projectId : row.project) !== project) return denied()
     return { status: 'quoted', projectId: project, revisionId, lines: row.lines, uncertain: row.uncertain } as Json
+  }
+  if (range && spec && input.action==='catalog') {
+    const {seconds,prompt,versions,images}=spec
+    return JSON.parse(JSON.stringify({models:result,seconds,prompt,versions,imageCount:images.length})) as Json
   }
   return JSON.parse(JSON.stringify(result)) as Json
 }

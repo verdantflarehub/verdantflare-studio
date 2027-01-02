@@ -78,7 +78,7 @@ export async function readCreationCatalog(
   medium: Medium,
   list: () => Promise<unknown[]>,
   call: (name: string, args: Row) => Promise<unknown>,
-  includeDirectory = false, projectScoped = false
+  includeDirectory = false, projectScoped = false, rangeImages?: number
 ): Promise<CreationCandidate[]> {
   const tools = new Map<string, Row>()
   for (const entry of (await list()).map(row)) {
@@ -166,9 +166,10 @@ export async function readCreationCatalog(
         const reference = { ...ref, ...row(row(ref.by_mode)[mode]) }
         const minimum = limits.min_reference_images ?? (image ? 0 : reference.minimum_total ?? (channel ? references : undefined))
         const maximum = limits.max_reference_images ?? (image ? specific.max_reference_images ?? 0 : reference.images ?? (references === 0 ? 0 : undefined))
+        const requiredImages = mode === 'reference_to_video' ? rangeImages ?? references : references
         if (!Number.isSafeInteger(minimum) || !Number.isSafeInteger(maximum) ||
-          Number(minimum) < 0 || Number(minimum) > references || Number(maximum) < references ||
-          (!image && reference.total !== undefined && (!Number.isSafeInteger(reference.total) || Number(reference.total) < references))) {
+          Number(minimum) < 0 || Number(minimum) > requiredImages || Number(maximum) < requiredImages ||
+          (!image && reference.total !== undefined && (!Number.isSafeInteger(reference.total) || Number(reference.total) < requiredImages))) {
           reasons.push('参考数量未确认')
         }
         const readiness = text(entry.readiness ?? item.readiness)

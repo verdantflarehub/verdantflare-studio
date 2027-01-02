@@ -926,3 +926,73 @@ for (const [category, object] of [['creative_video','shot/S2'], ['ai_short_drama
     assert.equal(calls.filter(v=>v==='video.create').length,1)
   })
 }
+
+test('one contiguous drama range quotes and preflights all fixed images, or never dispatches',async()=>{
+  const {run,opened,manifest,host,calls}=setup('video')
+  const object='range/E1/C1/A/B', prompt='连续拍摄，先接绳，再灭灯'
+  manifest.category='ai_short_drama'
+  manifest.domain_documents=[{document_type:'project-content',file_id:revisionId}]
+  const board=manifest.extensions['studio.workbench']
+  board[object]={order:{value:'["A","B"]',human:true},requirement:{value:'连续拍摄',human:true}}
+  const keys=['A','B'],images=[intentId,revisionId]
+  manifest.files=images.map((version_id,i)=>({file_id:version_id,path:'boards/'+i+'.png',content_ref:{version_id}}))
+  keys.forEach((key,i)=>{board['frame/E1/C1/'+key]={adopted:{value:images[i],file_version:images[i],human:true}}})
+  const action='catalog', catalog=()=>run({action,object})
+  assert.equal((await catalog()).status,'needs_review')
+  const spec={object,shot_keys:keys,images,seconds:8,prompt,versions:'a'.repeat(64)}
+  opened.independent_range=spec
+  const list=host.list,call=host.call
+  host.list=async()=> (await list()).map(t=>{
+    t.inputSchema.properties.references={type:'object'}
+    return t
+  })
+  let limit=1,changed=false
+  const verified=[]
+  host.call=async(tool,args,scope)=>{
+    if(tool==='project.open'&&args.shot_object)assert.equal(args.shot_object,object)
+    if(tool==='video.budget'){
+      const {route,model,mode,duration_seconds,aspect_ratio,references}=args.arguments
+      verified.push(references.images)
+      return {tool:args.tool,status:'free',items:[],reason:null,points:null,estimated_at:'2027-01-02T00:00:00Z',
+        basis:{route,model,mode,duration_seconds,aspect_ratio,count:1,reference_count:2}}
+    }
+    const result=await call(tool,args,scope)
+    if(tool==='video.capabilities'){
+      result.routes[0].modes.push('image_to_video','reference_to_video')
+      result.routes[0].reference_limits={images:3,total:limit}
+    }
+    if(tool==='video.preflight'||tool==='video.create'){
+      assert.equal(args.prompt,prompt)
+      assert.equal(args.duration_seconds,8)
+      assert.equal(args.mode,'reference_to_video')
+      verified.push(args.references.images)
+      if(changed)delete opened.independent_range
+    }
+    return result
+  }
+  assert.deepEqual((await catalog()).models,[])
+  limit=2
+  spec.seconds=7
+  assert.deepEqual((await catalog()).models,[])
+  spec.seconds=8
+  const result=await catalog()
+  assert.equal(result.models.length,1)
+  assert.equal(result.imageCount,2)
+  const {model,path,revision}=result.models[0]
+  const request={object,action:'submit',intentId,prompt,model,path,revision,aspectRatio:'16:9',durationSeconds:8}
+  for(const bad of [{prompt:'只拍第一镜'},{durationSeconds:6},{references:[]}]){
+    assert.equal((await run({...request,...bad})).status,'not_sent')
+  }
+  assert.equal((await run({...request,action:'quote'})).status,'quoted')
+  changed=true
+  assert.equal((await run(request)).status,'not_sent')
+  assert.ok(!calls.includes('video.create'))
+  changed=false
+  opened.independent_range=spec
+  assert.equal((await run({...request,intentId:revisionId})).status,'running')
+  assert.equal(calls.filter(k=>k==='video.create').length,1)
+  assert.equal(verified.length,4)
+  for(const batch of verified)assert.deepEqual(batch,images.map(v=>({artifact_id:'vfa1_'+v,purpose:'画面参考'})))
+  delete opened.independent_range
+  assert.equal((await run({object,action:'status',intentId:revisionId})).status,'running')
+})

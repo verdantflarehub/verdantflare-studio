@@ -7,7 +7,7 @@ import { fixedID, mossOutput, projectResult, receipt, resultSummary, validTask }
 
 type Context = { stationId: string; organizationId: string; userId: string; installationId: string; appId: string }
 interface Dependencies {
-  project?: { id:string; object:string; referenceVersion?:string; guideVersion?:string; maskVersion?:string }
+  project?: { id:string; object:string; referenceVersion?:string; rangeImages?:string[]; guideVersion?:string; maskVersion?:string }
   writeReference?: ReferenceWriter
   context: Context
   storage: Pick<Storage, 'getItem' | 'setItem'>
@@ -128,7 +128,7 @@ async function mediaQuote(medium: Medium, tool: string, args: Row, deps: Depende
     ? { engine: route, action: tool === 'image.create' ? 'generate' : tool.slice(6),
         reference_count: Array.isArray(args.reference_artifact_ids) ? args.reference_artifact_ids.length : 0 }
     : { route, duration_seconds: args.duration_seconds, mode: args.mode,
-        reference_count: Array.isArray(record(args.references).images) ? 1 : 0 }
+        reference_count: Array.isArray(record(args.references).images) ? (record(args.references).images as unknown[]).length : 0 }
   for (const k of ['model', 'aspect_ratio', 'resolution', 'quality_profile', 'speed']) {
     if (args[k] !== undefined) expected[k] = args[k]
   }
@@ -428,7 +428,11 @@ export async function runCreation(medium: Medium, value: unknown, deps: Dependen
       verifyPicked?.()
       if (!reference && args.mode !== 'text_to_video') throw new Error('REFERENCE_REQUIRED')
       const purpose = args.mode === 'image_to_video' ? 'first_frame' : '画面参考'
-      args.references = reference ? { images: [{ artifact_id: reference.artifactID, purpose }] } : {}
+      const range = deps.project?.rangeImages
+      if (range && (args.mode !== 'reference_to_video' || !request.channel || !range.length ||
+          range[0] !== deps.project?.referenceVersion || range.some(v=>!fixedID.test('vfa1_'+v)))) throw Error('REFERENCE_MISMATCH')
+      const ids = range?.map(v=>'vfa1_'+v) ?? (reference ? [reference.artifactID] : [])
+      args.references = ids.length ? { images: ids.map(artifact_id=>({artifact_id,purpose})) } : {}
     } else if (reference) {
       if (deps.project?.maskVersion) {
         const mask = 'vfa1_' + deps.project.maskVersion
